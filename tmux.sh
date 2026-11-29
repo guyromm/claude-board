@@ -203,6 +203,9 @@ create()  {
         done
     done
     sleep 1
+    # a new session (and often a new tmux server) reuses pane ids from %0: the old title:pane map would make
+    # start X kill whichever new pane got X's old id (11-29: ui-prod's pane was killed by a later start, site 502)
+    : > "$PANE_MAP_FILE"
     tmux new-session -d -s "$session" -n postgrest "${WORKERS[postgrest]}; exec bash"
     tmux select-pane -t "$session:postgrest" -T postgrest
     sleep 2
