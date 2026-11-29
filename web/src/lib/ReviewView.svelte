@@ -293,6 +293,7 @@
 	<div onmouseup={onSelect}>
 		{#each shown as f, fi (fi + ":" + f.path)}
 			{@const lang = langOf(f.path)}
+			{@const nf = f.status === 'added' && f.dels === 0 /* brand-new file: shown as a plain file, nothing to compare (guy 11-29) */}
 			<section class="file panel" id={anchor(f.path)}>
 				<header>
 					<button class="link" onclick={() => toggle(f.path)}>{collapsed.has(f.path) ? '▸' : '▾'}</button>
@@ -316,12 +317,12 @@
 					{:else}
 						<div class="wrap"><table class="diff"><tbody>
 							{#each f.hunks as h}
-								<tr class="hunk"><td colspan="3" class="mono">{h.header}</td></tr>
+								{#if !nf}<tr class="hunk"><td colspan="3" class="mono">{h.header}</td></tr>{/if}
 								{#each h.lines as l}
 									{#if l.t === '\\'}<tr class="nl"><td></td><td></td><td class="t muted">{l.text}</td></tr>
 									{:else}
 										{@const cs = lineComments(f.path, l)}
-										<tr class="l{l.t === '+' ? ' add' : l.t === '-' ? ' del' : ''}" data-path={f.path} data-side={sideOf(l)} data-line={numOf(l)}>
+										<tr class="l{nf ? ' nf' : l.t === '+' ? ' add' : l.t === '-' ? ' del' : ''}" data-path={f.path} data-side={sideOf(l)} data-line={numOf(l)}>
 											<td class="n"><button class="ln" onclick={() => startLine(f.path, l)} title="comment on this line">{l.old ?? ''}</button></td>
 											<td class="n"><button class="ln" onclick={() => startLine(f.path, l)} title="comment on this line">{l.new ?? ''}</button></td>
 											<td class="t hljs">{#if l.segs}{#each l.segs as s}{#if s.op === 'eq'}{@html code(s.text, lang)}{:else}<mark class={s.op}>{@html code(s.text, lang)}</mark>{/if}{/each}{:else}{@html code(l.text, lang)}{/if}</td>
@@ -384,6 +385,7 @@
 	button.ln { all: unset; cursor: pointer; padding: 0 0.15rem; }
 	button.ln:hover { color: #0969da; text-decoration: underline; }
 	td.t { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 0.5rem; }
+	tr.nf td.n:first-child { display: none; }
 	tr.add td { background: var(--diff-add-bg, #e6ffec); } tr.del td { background: var(--diff-del-bg, #ffebe9); }
 	mark { color: inherit; border-radius: 2px; }
 	mark.add { background: var(--diff-add-mark, #abf2bc); } mark.del { background: var(--diff-del-mark, #ffc1bc); }
