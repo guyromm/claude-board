@@ -8,6 +8,10 @@
 	import { api, ago, fmtTime, session } from '#lib/api.svelte.ts';
 	import { parseDiff, type DFile, type DLine } from '#lib/udiff.ts';
 	import { head } from '#lib/title.svelte.ts';
+	import { hl, langOf } from '#lib/hl.ts';
+	const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+	// syntax-highlighted HTML for a line or word segment (guy 11-29); plain escaped text for unknown file types
+	const code = (t: string, lang: string | null) => hl(t, lang) ?? esc(t);
 
 	type R = { id: number; agent: string; repo: string; repo_name: string; remote: string | null; branch: string; base: string; title: string; description: string;
 		compare_url: string | null; task_path: string | null; status: string; decided_by: string | null; decided_at: string | null;
@@ -288,6 +292,7 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div onmouseup={onSelect}>
 		{#each shown as f, fi (fi + ":" + f.path)}
+			{@const lang = langOf(f.path)}
 			<section class="file panel" id={anchor(f.path)}>
 				<header>
 					<button class="link" onclick={() => toggle(f.path)}>{collapsed.has(f.path) ? '▸' : '▾'}</button>
@@ -319,7 +324,7 @@
 										<tr class="l{l.t === '+' ? ' add' : l.t === '-' ? ' del' : ''}" data-path={f.path} data-side={sideOf(l)} data-line={numOf(l)}>
 											<td class="n"><button class="ln" onclick={() => startLine(f.path, l)} title="comment on this line">{l.old ?? ''}</button></td>
 											<td class="n"><button class="ln" onclick={() => startLine(f.path, l)} title="comment on this line">{l.new ?? ''}</button></td>
-											<td class="t">{#if l.segs}{#each l.segs as s}{#if s.op === 'eq'}{s.text}{:else}<mark class={s.op}>{s.text}</mark>{/if}{/each}{:else}{l.text}{/if}</td>
+											<td class="t hljs">{#if l.segs}{#each l.segs as s}{#if s.op === 'eq'}{@html code(s.text, lang)}{:else}<mark class={s.op}>{@html code(s.text, lang)}</mark>{/if}{/each}{:else}{@html code(l.text, lang)}{/if}</td>
 										</tr>
 										{#if cs.length}<tr class="cmrow"><td colspan="3">{@render thread(cs)}</td></tr>{/if}
 										{#if compose && compose.path === f.path && compose.line === numOf(l) && compose.side === sideOf(l)}
@@ -382,6 +387,20 @@
 	tr.add td { background: var(--diff-add-bg, #e6ffec); } tr.del td { background: var(--diff-del-bg, #ffebe9); }
 	mark { color: inherit; border-radius: 2px; }
 	mark.add { background: var(--diff-add-mark, #abf2bc); } mark.del { background: var(--diff-del-mark, #ffc1bc); }
+	/* syntax colours (highlight.js classes; GitHub-like palette, own steps for dark) */
+	td.t :global(.hljs-keyword), td.t :global(.hljs-built_in), td.t :global(.hljs-selector-tag), td.t :global(.hljs-doctag) { color: var(--hl-kw); }
+	td.t :global(.hljs-string), td.t :global(.hljs-regexp), td.t :global(.hljs-attr-value), td.t :global(.hljs-template-tag) { color: var(--hl-str); }
+	td.t :global(.hljs-comment), td.t :global(.hljs-quote), td.t :global(.hljs-meta) { color: var(--hl-cmt); font-style: italic; }
+	td.t :global(.hljs-number), td.t :global(.hljs-literal), td.t :global(.hljs-symbol), td.t :global(.hljs-variable.language_) { color: var(--hl-num); }
+	td.t :global(.hljs-title), td.t :global(.hljs-title.function_), td.t :global(.hljs-section) { color: var(--hl-fn); }
+	td.t :global(.hljs-name), td.t :global(.hljs-tag), td.t :global(.hljs-selector-class), td.t :global(.hljs-selector-id) { color: var(--hl-tag); }
+	td.t :global(.hljs-attr), td.t :global(.hljs-attribute), td.t :global(.hljs-property), td.t :global(.hljs-params) { color: var(--hl-attr); }
+	td.t :global(.hljs-type), td.t :global(.hljs-title.class_) { color: var(--hl-type); }
+	:global(:root) { --hl-kw: #cf222e; --hl-str: #0a3069; --hl-cmt: #6e7781; --hl-num: #0550ae; --hl-fn: #8250df; --hl-tag: #116329; --hl-attr: #0550ae; --hl-type: #953800; }
+	@media (prefers-color-scheme: dark) {
+		:global(:root:not([data-theme='light'])) { --hl-kw: #ff7b72; --hl-str: #a5d6ff; --hl-cmt: #8b949e; --hl-num: #79c0ff; --hl-fn: #d2a8ff; --hl-tag: #7ee787; --hl-attr: #79c0ff; --hl-type: #ffa657; }
+	}
+	:global(:root[data-theme='dark']) { --hl-kw: #ff7b72; --hl-str: #a5d6ff; --hl-cmt: #8b949e; --hl-num: #79c0ff; --hl-fn: #d2a8ff; --hl-tag: #7ee787; --hl-attr: #79c0ff; --hl-type: #ffa657; }
 	tr.hunk td { background: color-mix(in srgb, #0969da 10%, transparent); color: var(--muted, #666); padding: 0.1rem 0.5rem; }
 	tr.cmrow td { padding: 0.3rem 0.6rem; background: var(--bg, #fff); font-family: system-ui, sans-serif; font-size: 0.85rem; }
 	.cm { border: 1px solid var(--line); border-left: 3px solid #e0a800; border-radius: 6px; padding: 0.35rem 0.55rem; margin: 0.25rem 0; }

@@ -27,6 +27,7 @@
 	},
 	"dependencies": {
 		"dompurify": "3.4.16",
+		"highlight.js": "11.11.1",
 		"marked": "18.0.14",
 		"pg": "8.13.1",
 		"rehype-stringify": "10.0.1",
