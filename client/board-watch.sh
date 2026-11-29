@@ -18,7 +18,7 @@
 # and, when the board has a newer one, installs the new board + board-watch.sh and exits, so its restart
 # loop (board watch-start, or the project's tmux.sh worker) starts the new version. Bump WATCH_VERSION
 # here to push a change to every agent.
-WATCH_VERSION=32  # v32: a draft set aside, typed back and found untouched at the next set-aside is a stray: dropped (logged), not typed back again (whatsapp 11-28, '"join' since 11-23); v31: a notification left typed but unsubmitted in the input line (lost Enter) is submitted, and every delivery checks it went (guy 11-28, roblox #5020); v30: answers an open dialog from /agents (guy 11-26): option N, free text via the "Type something" option, or Esc; v29: no group/other-writable files: umask 022, upgrades chmod 755, and on start it takes g/o write off its own files (allocator 11-26, #4922); v28: a pinned target (W.P, %id) that lost Claude falls back to the only Claude pane in its session or tmux server (#4715); v27: refreshes its board token daily (7-day tokens, api.refresh_my_token, #308/8); v26: /agents login accepts Claude Code's short sign-in link (claude.ai/oauth/authorize?z-...); v25: answers the workspace trust prompt with "Yes, I trust this folder"; menu picker searches down and up
+WATCH_VERSION=33  # v33: acknowledges Claude's first-run "Security notes" screen (only "Press Enter to continue", no numbered Yes/No) instead of reporting it as needs-a-human (guy 11-29, tutors/sports); v32: a draft set aside, typed back and found untouched at the next set-aside is a stray: dropped (logged), not typed back again (whatsapp 11-28, '"join' since 11-23); v31: a notification left typed but unsubmitted in the input line (lost Enter) is submitted, and every delivery checks it went (guy 11-28, roblox #5020); v30: answers an open dialog from /agents (guy 11-26): option N, free text via the "Type something" option, or Esc; v29: no group/other-writable files: umask 022, upgrades chmod 755, and on start it takes g/o write off its own files (allocator 11-26, #4922); v28: a pinned target (W.P, %id) that lost Claude falls back to the only Claude pane in its session or tmux server (#4715); v27: refreshes its board token daily (7-day tokens, api.refresh_my_token, #308/8); v26: /agents login accepts Claude Code's short sign-in link (claude.ai/oauth/authorize?z-...); v25: answers the workspace trust prompt with "Yes, I trust this folder"; menu picker searches down and up
 # v24: answers "Try the new fullscreen renderer?" with "Yes, try it"
 # v23: types /restart when Claude Code shows "Update installed · /restart to apply" and the session is idle (Remote Control: off for the restart, back on after)
 # v22: a draft left in the input line holds delivery at most 10 min, then it is set aside and typed back
@@ -364,6 +364,14 @@ answer_known_dialogs() {
     if tail_screen 20 | grep -a -q 'Is this a project you created or one you trust'; then
         if pick_option 'Yes, I trust this folder'; then log "answered the workspace trust prompt with 'Yes, I trust this folder'"; sleep 4
         else log "workspace trust prompt seen but no 'Yes, I trust this folder' option"; fi
+    fi
+    # first run after login (guy 11-29, tutors/sports showed "needs a human" for it): the "Security notes" screen
+    # is informational, with only "Press Enter to continue". Enter only when both lines are on screen and there is
+    # no numbered option (so a real choice, e.g. the bypass-permissions "No, exit / Yes, I accept", is never answered).
+    local ts; ts=$(tail_screen 20)
+    if grep -a -q 'Security notes:' <<<"$ts" && grep -a -q 'Press Enter to continue' <<<"$ts" \
+       && ! grep -a -q -E '(^|[[:space:]❯])[1-9]\.[[:space:]]+(Yes|No)\b' <<<"$ts"; then
+        tmux send-keys -t "$T" Enter; log "acknowledged Claude's first-run 'Security notes' screen (Press Enter to continue)"; sleep 3
     fi
     if tail_screen 12 | grep -a -q 'Try the new fullscreen renderer?'; then
         if pick_option 'Yes, try it'; then log "answered 'Try the new fullscreen renderer?' with 'Yes, try it'"; sleep 3
