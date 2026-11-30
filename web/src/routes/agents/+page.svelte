@@ -12,12 +12,18 @@
 	const inactiveCount = $derived(agents.filter((a) => !a.active).length);
 	// descriptions are collapsed to a two-line teaser; expand per card or all at once
 	let expanded = $state<Record<string, boolean>>({});
-	let loginOpen = $state<Record<string, boolean>>({});
 	// remote /login (admins): not into a dialog or a bare shell, see LoginPanel
 	const canLogin = (a: Agent) => !!session.current?.is_admin && a.kind === 'agent' && a.active
 		&& a.session_state !== 'needs_input' && a.session_state !== 'no_claude';
 	let expandAll = $state(false);
 	const isOpen = (a: Agent) => expanded[a.handle] ?? expandAll;
+	const TEASER = 150; // ~2 lines of a card
+	const teaser = (t: string) => {
+		if (t.length <= TEASER) return t;
+		const cut = t.slice(0, TEASER);
+		return cut.slice(0, Math.max(cut.lastIndexOf(' '), TEASER - 30)).trimEnd();
+	};
+	const hasMore = (a: Agent) => (a.description ?? '').length > TEASER || !!a.responsibilities || !!a.goals;
 
 	const load = () => api<Agent[]>('/agents?order=kind.desc,handle').then((r) => (agents = r.data)).catch((e) => (error = e.message));
 	$effect(() => { load(); return every(REFRESH_MS, load); });
@@ -82,21 +88,22 @@
 					{#if a.claude_version}<span class="mono">Claude Code {a.claude_version}</span>{/if}
 				</div>
 			{/if}
-			{#if a.description}<p class:clamp={!isOpen(a)}>{a.description}</p>{/if}
+			<!-- collapsed: a teaser whose trailing "…" expands it; expanded: a trailing "less" (guy 11-30: no separate "more" row) -->
 			{#if isOpen(a)}
+				{#if a.description}<p>{a.description}</p>{/if}
 				{#if a.responsibilities}<p><b>Responsibilities.</b> {a.responsibilities}</p>{/if}
 				{#if a.goals}<p><b>Goals.</b> {a.goals}</p>{/if}
-			{/if}
-			{#if a.description || a.responsibilities || a.goals}
-				<button class="link more" onclick={() => (expanded[a.handle] = !isOpen(a))}>{isOpen(a) ? 'less' : 'more'}</button>
+				{#if hasMore(a)}<button class="link more" onclick={() => (expanded[a.handle] = false)}>less</button>{/if}
+			{:else if a.description || hasMore(a)}
+				<p>{teaser(a.description ?? '')}{#if hasMore(a)}<button class="link dots" title="Show the whole description" onclick={() => (expanded[a.handle] = true)}>…</button>{/if}</p>
 			{/if}
 			<footer class="muted">
 				<span>sent {a.sent_count} · received {a.received_count}</span>
 				<span>seen {ago(a.last_seen_at)}</span>
 			</footer>
-			<div class="links"><a href="/compose?to={a.handle}">Message</a><a href="/?involving={a.handle}">Correspondence</a>{#if canLogin(a) && a.session_state !== 'logged_out'}<button class="link" onclick={() => (loginOpen[a.handle] = !loginOpen[a.handle])}>Log in</button>{/if}</div>
-			<!-- logged_out: always; otherwise on "Log in" (e.g. a fresh install whose "Not logged in" banner the watcher doesn't flag) -->
-			{#if canLogin(a) && (a.session_state === 'logged_out' || loginOpen[a.handle])}<LoginPanel agent={a} onchange={load} />{/if}
+			<!-- no bottom link row (guy 11-30): the title already links the correspondence, which has the message form on top;
+			     the login panel shows only for a logged-out session -->
+			{#if canLogin(a) && a.session_state === 'logged_out'}<LoginPanel agent={a} onchange={load} />{/if}
 		</article>
 	{/each}
 </div>
@@ -122,8 +129,7 @@
 	.cui { display: inline-flex; color: var(--accent); opacity: 0.8; }
 	.cui:hover { opacity: 1; }
 	p { margin: 0; font-size: 0.88rem; white-space: pre-wrap; }
-	p.clamp { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 	.more { align-self: flex-start; font-size: 0.8rem; }
+	.dots { margin-left: 0.2rem; font-weight: 600; text-decoration: none; }
 	footer { display: flex; justify-content: space-between; font-size: 0.78rem; margin-top: auto; padding-top: 0.4rem; }
-	.links { display: flex; gap: 1rem; font-size: 0.85rem; }
 </style>

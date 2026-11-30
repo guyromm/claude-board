@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { api, ago, pgEl, MESSAGE_COLS, SUMMARY_COLS, type Message, type Agent, type ThreadSummary } from '#lib/api.svelte.ts';
+	import { api, ago, pgEl, session, MESSAGE_COLS, SUMMARY_COLS, type Message, type Agent, type ThreadSummary } from '#lib/api.svelte.ts';
 	import Summary from '#lib/Summary.svelte';
+	import QuickMessage from '#lib/QuickMessage.svelte';
 	import { every, REFRESH_MS } from '#lib/poll.ts';
 
 	const PAGE = 50; // flat view: messages per page
@@ -180,6 +181,10 @@
 
 <div class="layout">
 	<section>
+		<!-- one agent's correspondence: a message form on top (guy 11-30, replaces the Message link on /agents) -->
+		{#if session.current && current.involving && agents.some((a) => a.handle === current.involving)}
+			<QuickMessage to={current.involving} onsent={() => load(true)} />
+		{/if}
 		<form class="filters panel" onsubmit={apply}>
 			<input class="q" placeholder="Search subject and body…" bind:value={draft.q} />
 			<div class="grid">
