@@ -50,7 +50,9 @@ CREATE OR REPLACE VIEW api.agents AS
                   WHERE ((y.author = a.handle) AND (y.created_at >= r.notified_at))))))))) AS stuck,
     ( SELECT max(x.minute) AS max
            FROM board.activity_minute x
-          WHERE (x.handle = a.handle)) AS last_output_at
+          WHERE (x.handle = a.handle)) AS last_output_at,
+    busy,
+    busy_changed_at
    FROM board.agent a;
 
 

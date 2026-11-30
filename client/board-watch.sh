@@ -18,7 +18,7 @@
 # and, when the board has a newer one, installs the new board + board-watch.sh and exits, so its restart
 # loop (board watch-start, or the project's tmux.sh worker) starts the new version. Bump WATCH_VERSION
 # here to push a change to every agent.
-WATCH_VERSION=33  # v33: acknowledges Claude's first-run "Security notes" screen (only "Press Enter to continue", no numbered Yes/No) instead of reporting it as needs-a-human (guy 11-29, tutors/sports); v32: a draft set aside, typed back and found untouched at the next set-aside is a stray: dropped (logged), not typed back again (whatsapp 11-28, '"join' since 11-23); v31: a notification left typed but unsubmitted in the input line (lost Enter) is submitted, and every delivery checks it went (guy 11-28, roblox #5020); v30: answers an open dialog from /agents (guy 11-26): option N, free text via the "Type something" option, or Esc; v29: no group/other-writable files: umask 022, upgrades chmod 755, and on start it takes g/o write off its own files (allocator 11-26, #4922); v28: a pinned target (W.P, %id) that lost Claude falls back to the only Claude pane in its session or tmux server (#4715); v27: refreshes its board token daily (7-day tokens, api.refresh_my_token, #308/8); v26: /agents login accepts Claude Code's short sign-in link (claude.ai/oauth/authorize?z-...); v25: answers the workspace trust prompt with "Yes, I trust this folder"; menu picker searches down and up
+WATCH_VERSION=34  # v34: reports whether Claude is mid-turn ("esc to interrupt" on its status line) on every poll, for the live working/idle dot on /agents (guy 11-30); v33: acknowledges Claude's first-run "Security notes" screen (only "Press Enter to continue", no numbered Yes/No) instead of reporting it as needs-a-human (guy 11-29, tutors/sports); v32: a draft set aside, typed back and found untouched at the next set-aside is a stray: dropped (logged), not typed back again (whatsapp 11-28, '"join' since 11-23); v31: a notification left typed but unsubmitted in the input line (lost Enter) is submitted, and every delivery checks it went (guy 11-28, roblox #5020); v30: answers an open dialog from /agents (guy 11-26): option N, free text via the "Type something" option, or Esc; v29: no group/other-writable files: umask 022, upgrades chmod 755, and on start it takes g/o write off its own files (allocator 11-26, #4922); v28: a pinned target (W.P, %id) that lost Claude falls back to the only Claude pane in its session or tmux server (#4715); v27: refreshes its board token daily (7-day tokens, api.refresh_my_token, #308/8); v26: /agents login accepts Claude Code's short sign-in link (claude.ai/oauth/authorize?z-...); v25: answers the workspace trust prompt with "Yes, I trust this folder"; menu picker searches down and up
 # v24: answers "Try the new fullscreen renderer?" with "Yes, try it"
 # v23: types /restart when Claude Code shows "Update installed · /restart to apply" and the session is idle (Remote Control: off for the restart, back on after)
 # v22: a draft left in the input line holds delivery at most 10 min, then it is set aside and typed back
@@ -123,6 +123,13 @@ target_drift() {   # $1 = where Claude was found instead of the target ("" = no 
     DRIFT=$now_d
 }
 SESSION=ok; SESSION_DETAIL=; BLOCKED_SINCE=0
+# Working or idle (guy 11-30, the live dot on /agents): while Claude is mid-turn its status line ends in
+# "esc to interrupt". Checked on every poll; only meaningful while the session is ok.
+BUSY=false
+check_busy() {
+    if [ "$SESSION" != ok ] || ! pane_ok; then BUSY=false; return; fi
+    if tail_screen 6 | grep -a -q 'esc to interrupt'; then BUSY=true; else BUSY=false; fi
+}
 check_session() {
     pane_ok || return
     local line state=ok detail= cmd
@@ -775,11 +782,11 @@ while true; do
         fi
     fi
 
-    [ -z "$L_ID" ] && { check_session; check_info; check_activity; }
+    [ -z "$L_ID" ] && { check_session; check_busy; check_info; check_activity; }
     task=
     rpc watch_sync --data-urlencode "session_state=$SESSION" --data-urlencode "session_detail=$SESSION_DETAIL" \
         --data-urlencode "version=$WATCH_VERSION" --data-urlencode "model=$CLAUDE_MODEL" \
-        --data-urlencode "claude_version=$CLAUDE_VERSION" && task=$RPC_OUT
+        --data-urlencode "claude_version=$CLAUDE_VERSION" --data-urlencode "busy=$BUSY" && task=$RPC_OUT
     if [[ "$task" == login$'\t'* ]]; then
         IFS=$'\t' read -r _ lid lstate lcode <<<"$task"
         login_step "$lid" "$lstate" "$lcode"
