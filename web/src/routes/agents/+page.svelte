@@ -2,7 +2,7 @@
 	import { api, ago, modelName, session, sessionBlocked, watcherSilent, SESSION_PROBLEM, type Agent } from '#lib/api.svelte.ts';
 	import LoginPanel from '#lib/LoginPanel.svelte';
 	import DialogAnswer from '#lib/DialogAnswer.svelte';
-	import { every, REFRESH_MS } from '#lib/poll.ts';
+	import { every } from '#lib/poll.ts';
 
 	let agents = $state<Agent[]>([]);
 	let error = $state('');
@@ -26,14 +26,21 @@
 	const hasMore = (a: Agent) => (a.description ?? '').length > TEASER || !!a.responsibilities || !!a.goals;
 
 	const load = () => api<Agent[]>('/agents?order=kind.desc,handle').then((r) => (agents = r.data)).catch((e) => (error = e.message));
-	$effect(() => { load(); return every(REFRESH_MS, load); });
+	// refreshed and re-ordered once a minute (guy 11-30), so cards don't jump around between reads
+	const AGENTS_REFRESH_MS = 60_000;
+	$effect(() => { load(); return every(AGENTS_REFRESH_MS, load); });
 	const loggedOut = (a: Agent) => sessionBlocked(a);
 	const silent = (a: Agent) => watcherSilent(a);
 	const needsHuman = (a: Agent) => loggedOut(a) || silent(a);
 
-	// blocked sessions (logged out, dialog open, no Claude) first: they are what the human has to act on
+	// most recently active first (guy 11-30): working now, then by when it last worked (went idle, or its last output);
+	// blocked sessions (logged out, dialog open, no Claude) stay on top: they are what the human has to act on
+	const tsOf = (t?: string | null) => (t ? new Date(t).getTime() : 0);
+	const activeAt = (a: Agent) => a.busy ? Number.MAX_SAFE_INTEGER
+		: Math.max(a.busy === false ? tsOf(a.busy_changed_at) : 0, tsOf(a.last_output_at));
 	const shown = $derived(
-		[...agents].sort((a, b) => Number(needsHuman(b)) - Number(needsHuman(a))).filter((a) =>
+		[...agents].sort((a, b) => Number(needsHuman(b)) - Number(needsHuman(a)) || activeAt(b) - activeAt(a)
+			|| a.handle.localeCompare(b.handle)).filter((a) =>
 			(showInactive || a.active) &&
 			(!filter || [a.handle, a.system, a.host, a.description, a.responsibilities].join(' ').toLowerCase().includes(filter.toLowerCase()))
 		)
