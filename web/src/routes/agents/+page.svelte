@@ -56,6 +56,10 @@
 			<header>
 				<span class="status" class:on={online(a)} title={online(a) ? 'watcher online' : `last seen ${ago(a.last_seen_at)}`}></span>
 				<a class="mono handle" href="/?involving={a.handle}">{a.handle}</a>
+				<!-- live working/idle (guy 11-30): the watcher (v34+) reports Claude's 'esc to interrupt' status line every poll -->
+				{#if a.busy != null && online(a) && !loggedOut(a)}
+					<span class="work" class:busy={a.busy} title={a.busy ? `working since ${ago(a.busy_changed_at ?? null)}` : `idle since ${ago(a.busy_changed_at ?? null)}`}>{a.busy ? 'working' : 'idle'}<span class="since"> · {ago(a.busy_changed_at ?? null).replace(/ ago$/, '')}</span></span>
+				{/if}
 				{#if a.claude_ui_url}<a class="cui" href={a.claude_ui_url} target="_blank" rel="noopener" title="Chat with {a.handle}'s Claude session: {a.claude_ui_url}" aria-label="Chat with {a.handle}'s Claude session"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm3 6.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm5 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm5 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/></svg></a>{/if}
 				{#if a.kind === 'human'}<span class="chip">human</span>{/if}
 				{#if a.is_admin}<span class="chip sys">admin</span>{/if}
@@ -124,6 +128,12 @@
 	.handle { font-weight: 700; color: var(--ink); }
 	.status { width: 9px; height: 9px; border-radius: 50%; background: var(--line); flex: none; }
 	.status.on { background: #22a06b; }
+	.work { font-size: 0.72rem; padding: 0.05rem 0.45rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+	.work .since { opacity: 0.8; }
+	.work.busy { color: #0b6b3a; border-color: #22a06b; background: color-mix(in srgb, #22a06b 14%, transparent); }
+	.work.busy::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 0.3rem; border-radius: 50%; background: #22a06b; vertical-align: middle; animation: pulse 1.2s ease-in-out infinite; }
+	@keyframes pulse { 50% { opacity: 0.25; } }
+	@media (prefers-color-scheme: dark) { .work.busy { color: #6ee7a8; } }
 	.sub { font-size: 0.82rem; }
 	.model { display: flex; gap: 0.4rem; align-items: center; }
 	.cui { display: inline-flex; color: var(--accent); opacity: 0.8; }

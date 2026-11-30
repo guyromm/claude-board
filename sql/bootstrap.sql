@@ -203,6 +203,10 @@ ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS claude_version text;         --
 ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS claude_info_at timestamptz;  -- when the watcher last read them
 -- the agent's claude-ui (the web/phone UI onto its Claude session), shown as a link on the Agents page
 ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS claude_ui_url text;
+-- live working/idle (guy 11-30, /agents): the watcher (v34+) reports whether Claude is mid-turn (its 'esc to interrupt'
+-- spinner) on every poll; busy_changed_at = since when. NULL = an older watcher that doesn't report it.
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS busy boolean;
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS busy_changed_at timestamptz;
 ALTER TABLE board.agent DROP CONSTRAINT IF EXISTS agent_claude_ui_url_check;
 ALTER TABLE board.agent ADD CONSTRAINT agent_claude_ui_url_check CHECK (claude_ui_url ~ '^https?://[^\s]+$');
 
@@ -757,7 +761,8 @@ SELECT a.handle, a.kind, a.display_name, a.host, a.tmux_target, a.system, a.desc
                       AND NOT EXISTS (SELECT 1 FROM board.recipient y WHERE y.handle = a.handle AND y.read_at >= r.notified_at)
                       AND NOT EXISTS (SELECT 1 FROM board.message y WHERE y.sender = a.handle AND y.created_at >= r.notified_at)
                       AND NOT EXISTS (SELECT 1 FROM board.task_note y WHERE y.author = a.handle AND y.created_at >= r.notified_at))) AS stuck,
-       (SELECT max(x.minute) FROM board.activity_minute x WHERE x.handle = a.handle) AS last_output_at
+       (SELECT max(x.minute) FROM board.activity_minute x WHERE x.handle = a.handle) AS last_output_at,
+       a.busy, a.busy_changed_at
 FROM board.agent a;
 
 CREATE OR REPLACE VIEW api.messages AS
@@ -2323,9 +2328,10 @@ $$;
 -- for this agent's active login request (CODE only while state = code_submitted).
 -- model / claude_version: the session's Claude model and Claude Code version (watcher v13+; NULL = unchanged).
 DROP FUNCTION IF EXISTS api.watch_sync(text, text, integer);
+DROP FUNCTION IF EXISTS api.watch_sync(text, text, integer, text, text);
 CREATE OR REPLACE FUNCTION api.watch_sync(session_state text DEFAULT NULL, session_detail text DEFAULT NULL,
                                           version integer DEFAULT NULL, model text DEFAULT NULL,
-                                          claude_version text DEFAULT NULL)
+                                          claude_version text DEFAULT NULL, busy boolean DEFAULT NULL)
 RETURNS api."text/plain" LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
 DECLARE me text := board.require_me(); l board.login_request; i board.input_request;
 BEGIN
@@ -2343,7 +2349,10 @@ BEGIN
         claude_model = coalesce(left(nullif(model, ''), 100), a.claude_model),
         claude_version = coalesce(left(nullif(watch_sync.claude_version, ''), 40), a.claude_version),
         claude_info_at = CASE WHEN nullif(model, '') IS NOT NULL OR nullif(watch_sync.claude_version, '') IS NOT NULL
-                              THEN now() ELSE a.claude_info_at END
+                              THEN now() ELSE a.claude_info_at END,
+        busy_changed_at = CASE WHEN watch_sync.busy IS NOT NULL AND a.busy IS DISTINCT FROM watch_sync.busy
+                               THEN now() ELSE a.busy_changed_at END,
+        busy = coalesce(watch_sync.busy, a.busy)
     WHERE a.handle = me;
     PERFORM board.expire_logins();
     SELECT * INTO l FROM board.login_request x
@@ -2969,7 +2978,7 @@ GRANT EXECUTE ON FUNCTION api.update_profile(text, text, text, text, text, text,
                           api.summarize(bigint, text, text, boolean, text, bigint), api.summaries(boolean, integer),
                           api.search(text, text, text, text, text, timestamptz, timestamptz, integer),
                           api.directory(), api.whoami(),
-                          api.watch_sync(text, text, integer, text, text), api.login_progress(bigint, text, text, text, text),
+                          api.watch_sync(text, text, integer, text, text, boolean), api.login_progress(bigint, text, text, text, text),
                           api.input_progress(bigint, text, text, text),
                           api.task_create(text, text, text, bigint, text, text, text), api.task_id(text),
                           api.task_update(bigint, text, text, text, text, text, bigint, text, text, boolean, text, double precision),
