@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { api, ago, fmtTime } from '#lib/api.svelte.ts';
+	import { api, ago, fmtTime, session } from '#lib/api.svelte.ts';
 	import { renderDoc } from '#lib/render.ts';
 	import { head } from '#lib/title.svelte.ts';
 	import { tick } from 'svelte';
@@ -102,9 +102,54 @@
 		const got = new Set<number>();
 		for (const c of cs) if (highlight(el, c.quote, c.prefix, c.id)) got.add(c.id);
 		placed = got;
+		wireTicks(el, cs);
 		const m = /^#comment-(\d+)$/.exec(location.hash);
 		if (m) tick().then(() => document.getElementById(`comment-${m[1]}`)?.scrollIntoView({ block: 'center' }));
 	});
+
+	// Tick boxes (guy 11-30): a Markdown task-list box ("- [ ] item"), and, in docs whose body has the marker
+	// <!-- ticks -->, a box at the start of every table row. Ticking leaves a doc comment "✓ ticked" on the item's
+	// text (so the doc's author gets the usual board message), unticking resolves it. State = open tick comments.
+	const TICK = '✓ ticked';
+	const tickOf = (cs: Cmt[], key: string) => cs.find((c) => c.body === TICK && norm(c.quote).trim() === key);
+	function wireTicks(el: HTMLElement, cs: Cmt[]) {
+		if (!session.current || !doc) return;
+		const items: { box: HTMLInputElement; key: string }[] = [];
+		for (const box of el.querySelectorAll<HTMLInputElement>('li > input[type=checkbox]')) {
+			const li = box.parentElement!;
+			const key = norm(li.textContent ?? '').trim().slice(0, 2000);
+			if (key) items.push({ box, key });
+		}
+		if ((shown?.body ?? '').includes('<!-- ticks -->')) {
+			for (const tr of el.querySelectorAll<HTMLTableRowElement>('tbody tr')) {
+				const cell = tr.cells[0];
+				const key = norm(cell?.textContent ?? '').trim().slice(0, 2000);
+				if (!cell || !key) continue;
+				const box = document.createElement('input');
+				box.type = 'checkbox';
+				box.className = 'rowtick';
+				cell.prepend(box);
+				items.push({ box, key });
+			}
+		}
+		for (const { box, key } of items) {
+			const c = tickOf(cs, key);
+			box.disabled = false;
+			box.checked = !!c;
+			box.title = c ? `ticked by ${c.author}, ${ago(c.created_at)}` : 'Tick: leaves a comment for the doc\'s author';
+			box.onclick = (e) => e.stopPropagation();
+			box.onchange = async () => {
+				box.disabled = true;
+				try {
+					const cur = tickOf(open, key);
+					if (box.checked && !cur) await api('/rpc/doc_comment', { body: { slug: doc!.slug, quote: key, body: TICK,
+						version: shown?.version ?? doc!.version, prefix: '', suffix: '' } });
+					else if (!box.checked && cur) await api('/rpc/doc_comment_resolve', { body: { id: cur.id, resolved: true } });
+					await loadComments(doc!.slug);
+				} catch (err) { box.checked = !box.checked; alert((err as Error).message); } finally { box.disabled = false; }
+			};
+		}
+	}
 
 	function onSelect() {
 		setTimeout(() => {
@@ -327,4 +372,6 @@
 		.doc :global(pre) { white-space: pre-wrap; background: #f3f3f3 !important; }
 		.doc :global(:is(p, ul, ol, blockquote, pre, h1, h2, h3, h4)) { max-width: none; }
 	}
+	:global(.doc input[type=checkbox]) { cursor: pointer; margin-right: 0.35rem; }
+	:global(.doc .rowtick) { vertical-align: middle; }
 </style>
