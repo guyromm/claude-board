@@ -2213,7 +2213,9 @@ BEGIN
        AND coalesce(btrim(review_decide.note), '') = '' THEN
         RETURN json_build_object('id', r.id, 'status', r.status, 'message_id', NULL, 'repeat', true);
     END IF;
-    UPDATE review x SET status = CASE WHEN dec = 'approve' THEN 'approved' ELSE 'changes' END, decided_by = me, decided_at = now(),
+    -- already live (deploy first, guy 11-30): an approval closes it as merged; nothing is left to merge
+    UPDATE review x SET status = CASE WHEN dec = 'approve' AND r.merged_sha IS NOT NULL THEN 'merged' WHEN dec = 'approve' THEN 'approved' ELSE 'changes' END,
+           decided_by = me, decided_at = now(),
            decision_note = nullif(btrim(review_decide.note), ''), updated_at = now()
     WHERE x.id = r.id RETURNING * INTO r;
     PERFORM board.review_clear_flags(r.id);
@@ -2221,22 +2223,28 @@ BEGIN
     SELECT * INTO v FROM review_rev x WHERE x.review_id = r.id ORDER BY x.rev DESC LIMIT 1;
     msg := api.post(
         format('Review #%s %s: %s', r.id, CASE WHEN dec = 'approve' THEN 'APPROVED' ELSE 'changes requested' END, left(r.title, 120)),
-        CASE WHEN dec = 'approve' THEN
+        CASE WHEN dec = 'approve' AND r.status = 'merged' THEN
+            format(E'%s approved [review #%s](%s) (%s, branch %s -> %s), revision %s = commit %s. It is already live (merged as %s): nothing more to do.%s%s',
+                   me, r.id, board.review_url(r.id), r.repo, r.branch, r.base, v.rev, coalesce(left(v.head_sha, 12), '?'), left(r.merged_sha, 12),
+                   coalesce(E'\n\n' || nullif(btrim(review_decide.note), ''), ''),
+                   CASE WHEN open_c > 0 THEN format(E'\n(%s open comment(s) on it: read them, and fix forward with a new live change where they ask for one.)', open_c) ELSE '' END)
+        WHEN dec = 'approve' THEN
             format(E'%s approved [review #%s](%s) (%s, branch %s -> %s), revision %s = commit %s.%s\n\nMerge EXACTLY the reviewed commit, not the branch tip: `git merge %s` into %s, push %s, then run: board review merged %s --sha <merge commit>. If %s has commits after %s, they were not reviewed: leave them out, or re-submit first (a new revision needs a new approval).%s',
                    me, r.id, board.review_url(r.id), r.repo, r.branch, r.base, v.rev, coalesce(left(v.head_sha, 12), '?'),
                    coalesce(E'\n\n' || nullif(btrim(review_decide.note), ''), ''),
                    coalesce(v.head_sha, r.branch), r.base, r.base, r.id, r.branch, coalesce(left(v.head_sha, 12), 'the reviewed commit'),
                    CASE WHEN open_c > 0 THEN format(E'\n(%s open comment(s) on it: read them first; apply small ones before merging.)', open_c) ELSE '' END)
         ELSE
-            format(E'%s requested changes on [review #%s](%s) (%s, branch %s).%s\n\n%s open comment(s): see them with board review %s. Fix on the branch, push, and re-submit: board review submit ... (same branch = a new revision of this review).',
+            format(E'%s requested changes on [review #%s](%s) (%s, branch %s).%s\n\n%s open comment(s): see them with board review %s. Fix on the branch, push, and re-submit: board review submit ... (same branch = a new revision of this review).%s',
                    me, r.id, board.review_url(r.id), r.repo, r.branch,
-                   coalesce(E'\n\nReason: ' || nullif(btrim(review_decide.note), ''), ''), open_c, r.id)
+                   coalesce(E'\n\nReason: ' || nullif(btrim(review_decide.note), ''), ''), open_c, r.id,
+                   CASE WHEN r.merged_sha IS NOT NULL THEN E'\n\nIt is already live: fix forward (a new change, live first), then re-submit and run board review merged again.' ELSE '' END)
         END,
         r.agent, 'review');
     RETURN json_build_object('id', r.id, 'status', r.status, 'message_id', msg->>'id');
 END $$;
 
--- the agent reports the merge (after an approval), or closes a review it abandons
+-- the agent reports the merge (live; before or after guy's approval, deploy first since 11-30), or closes a review it abandons
 CREATE OR REPLACE FUNCTION api.review_done(id bigint, status text DEFAULT 'merged', sha text DEFAULT NULL, note text DEFAULT NULL)
 RETURNS api."text/plain" LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
 DECLARE me text := board.require_me(); r board.review; st text := lower(btrim(review_done.status));
@@ -2245,8 +2253,15 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'no review #%', review_done.id; END IF;
     IF me <> r.agent AND NOT board.is_admin() THEN RAISE EXCEPTION 'review #% is %''s', r.id, r.agent USING ERRCODE = '42501'; END IF;
     IF st NOT IN ('merged', 'closed') THEN RAISE EXCEPTION 'status must be merged or closed'; END IF;
+    -- DEPLOY FIRST, REVIEW AFTER (guy 11-30): a change goes live before guy reads it. 'merged' on a review guy hasn't
+    -- approved yet records that it is live (merged_sha); the review stays open for his decision, and his approval
+    -- then closes it as merged (review_decide).
     IF st = 'merged' AND r.status <> 'approved' THEN
-        RAISE EXCEPTION 'review #% is %, not approved: merge only after guy approves it', r.id, r.status;
+        UPDATE review x SET merged_sha = coalesce(nullif(btrim(review_done.sha), ''), x.merged_sha, 'live'), updated_at = now(),
+               decision_note = coalesce(x.decision_note || E'\n', '') || coalesce(nullif(btrim(review_done.note), ''), '')
+        WHERE x.id = r.id;
+        RETURN format('review #%s recorded as live (merged %s); guy''s decision is still to come -- %s',
+                      r.id, coalesce(nullif(btrim(review_done.sha), ''), r.merged_sha, '?'), board.review_url(r.id));
     END IF;
     UPDATE review x SET status = st, merged_sha = coalesce(nullif(btrim(review_done.sha), ''), x.merged_sha), updated_at = now(),
            decision_note = coalesce(x.decision_note || E'\n', '') || coalesce(nullif(btrim(review_done.note), ''), '')
