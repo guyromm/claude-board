@@ -2,6 +2,7 @@
 	// One code review: header, decision, file filter, diff with line comments, general comments. Used by /reviews/[id]
 	// (standalone: rev, filter and keys wired to the URL and window) and by /reviews/batch (guy 11-26: many small reviews
 	// of one repo on one screen; group=true: the latest rev, no URL state, no window keys, the batch page drives decide()).
+	import Md from '#lib/Md.svelte';
 	import { page } from '$app/state';
 	import { goto, replaceState } from '$app/navigation';
 	import { tick } from 'svelte';
@@ -256,7 +257,7 @@
 		{#if r.task_path}· <a href="/tasks/{r.task_path}">#{r.task_path}</a>{/if}
 		· {openCount} open comment{openCount === 1 ? '' : 's'}
 	</div>
-	{#if r.description}<div class="desc panel">{r.description}</div>{/if}
+	{#if r.description}<div class="desc panel"><Md text={r.description} /></div>{/if}
 	{#if revs.find((v) => v.rev === rev)?.note}<p class="muted small">rev {rev}: {revs.find((v) => v.rev === rev)?.note}</p>{/if}
 
 	<section class="decide panel">
@@ -366,7 +367,10 @@
 	.badge { padding: 0.05rem 0.45rem; border-radius: 999px; font-size: 0.75rem; border: 1px solid var(--line); }
 	.s-open { background: #fff4d6; color: #7a5200; } .s-approved { background: #dafbe1; color: #1a7f37; }
 	.s-changes { background: #ffebe9; color: #a40e26; } .s-merged { background: #ece4ff; color: #5a32a3; }
-	.desc { white-space: pre-wrap; padding: 0.6rem 0.8rem; margin: 0.6rem 0; font-size: 0.88rem; }
+	/* Markdown (guy 11-30), like task asks and summaries; Md keeps single newlines, so plain-text descriptions still read */
+	.desc { padding: 0.6rem 0.8rem; margin: 0.6rem 0; font-size: 0.88rem; }
+	.desc :global(p) { margin: 0.35rem 0; }
+	.desc :global(ul), .desc :global(ol) { margin: 0.35rem 0; padding-left: 1.3rem; }
 	.decide { padding: 0.6rem 0.8rem; margin: 0.7rem 0; }
 	.decide textarea, .composer textarea, .general textarea { width: 100%; box-sizing: border-box; font: inherit; }
 	.row { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-top: 0.3rem; }
