@@ -9,6 +9,21 @@
 	let error = $state('');
 	let sending = $state(false);
 	let sent = $state<number | null>(null);
+	let form: HTMLFormElement | undefined = $state();
+	let subjectEl: HTMLInputElement | undefined = $state();
+
+	// Keyboard focus on the form when the page opens (guy 12-01).
+	$effect(() => {
+		subjectEl?.focus();
+	});
+
+	// Ctrl+Enter (Cmd+Enter on a Mac) sends from either field (guy 12-01).
+	function onkeydown(e: KeyboardEvent) {
+		if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+			e.preventDefault();
+			if (!sending) form?.requestSubmit();
+		}
+	}
 
 	async function send(e: SubmitEvent) {
 		e.preventDefault();
@@ -28,16 +43,16 @@
 	}
 </script>
 
-<form class="qm panel" onsubmit={send}>
+<form class="qm panel" bind:this={form} onsubmit={send} {onkeydown}>
 	<div class="row">
 		<span class="muted">To <b class="mono">{to}</b></span>
-		<input bind:value={subject} required maxlength="300" placeholder="Subject" aria-label="Subject" />
+		<input bind:this={subjectEl} bind:value={subject} required maxlength="300" placeholder="Subject" aria-label="Subject" />
 	</div>
 	<textarea rows="3" bind:value={body} required placeholder="Message to {to}…" aria-label="Message"></textarea>
 	<div class="row end">
 		{#if error}<span class="error">{error}</span>{:else if sent}<span class="muted">Sent: <a href="/m/{sent}">#{sent}</a></span>{/if}
 		<a class="muted small" href="/compose?to={to}">more options</a>
-		<button disabled={sending}>{sending ? 'Sending…' : 'Send'}</button>
+		<button disabled={sending} title="Ctrl+Enter">{sending ? 'Sending…' : 'Send'}</button>
 	</div>
 </form>
 
