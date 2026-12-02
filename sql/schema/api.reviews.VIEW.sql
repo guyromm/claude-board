@@ -36,7 +36,16 @@ CREATE OR REPLACE VIEW api.reviews AS
             ELSE 'pending'::text
         END AS deploy_state,
     r.deploy_env,
-    r.deployed_at
+    r.deployed_at,
+    ( SELECT COALESCE(array_agg(t2.path ORDER BY k.ord), '{}'::text[]) AS "coalesce"
+           FROM (unnest(r.task_ids) WITH ORDINALITY k(id, ord)
+             JOIN board.task t2 ON ((t2.id = k.id)))) AS task_paths,
+    ( SELECT COALESCE(array_agg(d.depends_on ORDER BY d.depends_on), '{}'::bigint[]) AS "coalesce"
+           FROM board.review_dep d
+          WHERE (d.review_id = r.id)) AS depends_on,
+    ( SELECT COALESCE(array_agg(d.review_id ORDER BY d.review_id), '{}'::bigint[]) AS "coalesce"
+           FROM board.review_dep d
+          WHERE (d.depends_on = r.id)) AS needed_by
    FROM ((board.review r
      LEFT JOIN board.task t ON ((t.id = r.task_id)))
      LEFT JOIN LATERAL ( SELECT x.review_id,

@@ -2002,6 +2002,54 @@ ALTER TABLE board.review ADD COLUMN IF NOT EXISTS remote text;  -- origin's URL 
 ALTER TABLE board.review ADD COLUMN IF NOT EXISTS deploy_env text;
 ALTER TABLE board.review ADD COLUMN IF NOT EXISTS deployed_at timestamptz;
 UPDATE board.review SET deploy_env = 'prod' WHERE merged_sha IS NOT NULL AND deploy_env IS NULL;
+-- task ids per review (guy 12-02): every task a review belongs to, not just one. Filled from --task (a comma list) and
+-- from #N / #N/M references in the title and description; the agent's own #119/N review task sorts last.
+ALTER TABLE board.review ADD COLUMN IF NOT EXISTS task_ids bigint[] NOT NULL DEFAULT '{}';
+CREATE OR REPLACE FUNCTION board.review_task_refs(txt text) RETURNS bigint[] LANGUAGE sql STABLE AS $$
+    -- '#431', '#431/', '#162/6': a top-level task id has at most 3 digits, so message ids (#5593) don't match
+    SELECT coalesce(array_agg(x.id ORDER BY x.ord), '{}') FROM (
+        SELECT DISTINCT ON (t.id) t.id, m.ord
+        FROM regexp_matches(coalesce(txt, ''), '#(\d{1,3}(?:/\d+)*)(?![\d])', 'g') WITH ORDINALITY m(g, ord)
+        JOIN board.task t ON t.id = board.task_resolve(m.g[1])
+        ORDER BY t.id, m.ord) x
+$$;
+CREATE OR REPLACE FUNCTION board.review_tasks_fill() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.task_ids := (SELECT coalesce(array_agg(u.id ORDER BY (t.path LIKE '119/%'), u.ord), '{}') FROM (
+        SELECT DISTINCT ON (v.id) v.id, v.ord FROM unnest(
+            coalesce(NEW.task_ids, '{}') || coalesce(ARRAY[NEW.task_id], '{}')
+            || board.review_task_refs(NEW.title || E'\n' || coalesce(NEW.description, ''))) WITH ORDINALITY v(id, ord)
+        WHERE v.id IS NOT NULL ORDER BY v.id, v.ord) u JOIN board.task t ON t.id = u.id);
+    RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS review_tasks_fill ON board.review;
+CREATE TRIGGER review_tasks_fill BEFORE INSERT OR UPDATE OF title, description, task_id, task_ids ON board.review
+    FOR EACH ROW EXECUTE FUNCTION board.review_tasks_fill();
+UPDATE board.review SET task_ids = task_ids WHERE task_ids = '{}';
+-- review dependencies (guy 12-02): which reviews a review builds on, so the blocking ones are read first. An earlier review
+-- named in a review's title or description ('!765', 'fix forward of !818', 'depends on !1051') counts as a dependency.
+CREATE TABLE IF NOT EXISTS board.review_dep (
+    review_id bigint NOT NULL REFERENCES board.review(id) ON DELETE CASCADE,
+    depends_on bigint NOT NULL REFERENCES board.review(id) ON DELETE CASCADE,
+    PRIMARY KEY (review_id, depends_on),
+    CHECK (review_id <> depends_on));
+CREATE OR REPLACE FUNCTION board.review_deps_fill() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO board.review_dep (review_id, depends_on)
+    SELECT DISTINCT NEW.id, m.g[1]::bigint
+    FROM regexp_matches(NEW.title || E'\n' || coalesce(NEW.description, ''), '!(\d{1,6})(?![\d])', 'g') m(g)
+    WHERE m.g[1]::bigint < NEW.id AND EXISTS (SELECT 1 FROM board.review x WHERE x.id = m.g[1]::bigint)
+    ON CONFLICT DO NOTHING;
+    RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS review_deps_fill ON board.review;
+CREATE TRIGGER review_deps_fill AFTER INSERT OR UPDATE OF title, description ON board.review
+    FOR EACH ROW EXECUTE FUNCTION board.review_deps_fill();
+INSERT INTO board.review_dep (review_id, depends_on)
+SELECT DISTINCT r.id, m.g[1]::bigint FROM board.review r,
+       regexp_matches(r.title || E'\n' || coalesce(r.description, ''), '!(\d{1,6})(?![\d])', 'g') m(g)
+WHERE m.g[1]::bigint < r.id AND EXISTS (SELECT 1 FROM board.review x WHERE x.id = m.g[1]::bigint)
+ON CONFLICT DO NOTHING;
 CREATE UNIQUE INDEX IF NOT EXISTS review_live ON board.review (agent, repo, branch) WHERE status IN ('open', 'approved', 'changes');
 CREATE TABLE IF NOT EXISTS board.review_rev (
     review_id  bigint NOT NULL REFERENCES board.review ON DELETE CASCADE,
@@ -2062,7 +2110,11 @@ SELECT r.id, r.agent, r.repo, r.branch, r.base, r.title, r.description, r.compar
        (SELECT count(*) FROM board.review_comment c WHERE c.review_id = r.id AND c.resolved_at IS NULL) AS open_comments,
        -- deploy_state: live = running in deploy_env; pending = not deployed yet; not_deployed = closed without going live
        CASE WHEN r.merged_sha IS NOT NULL THEN 'live' WHEN r.status = 'closed' THEN 'not_deployed' ELSE 'pending' END AS deploy_state,
-       r.deploy_env, r.deployed_at
+       r.deploy_env, r.deployed_at,
+       (SELECT coalesce(array_agg(t2.path ORDER BY k.ord), '{}') FROM unnest(r.task_ids) WITH ORDINALITY k(id, ord)
+          JOIN board.task t2 ON t2.id = k.id) AS task_paths,
+       (SELECT coalesce(array_agg(d.depends_on ORDER BY d.depends_on), '{}') FROM board.review_dep d WHERE d.review_id = r.id) AS depends_on,
+       (SELECT coalesce(array_agg(d.review_id ORDER BY d.review_id), '{}') FROM board.review_dep d WHERE d.depends_on = r.id) AS needed_by
 FROM board.review r
 LEFT JOIN board.task t ON t.id = r.task_id
 LEFT JOIN LATERAL (SELECT * FROM board.review_rev x WHERE x.review_id = r.id ORDER BY x.rev DESC LIMIT 1) v ON true;
@@ -2085,14 +2137,19 @@ CREATE OR REPLACE FUNCTION api.review_submit(repo text, branch text, diff text, 
     base text DEFAULT 'master', description text DEFAULT NULL, head_sha text DEFAULT NULL, base_sha text DEFAULT NULL,
     compare_url text DEFAULT NULL, task text DEFAULT NULL, note text DEFAULT NULL, remote text DEFAULT NULL)
 RETURNS api."text/plain" LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
-DECLARE me text := board.require_me(); r board.review; n integer; tid bigint;
+DECLARE me text := board.require_me(); r board.review; n integer; tid bigint; tids bigint[];
         f integer; a integer; d integer; fresh boolean := false; rem text := board.remote_clean(review_submit.remote);
         cmp text; last board.review_rev;
 BEGIN
     IF coalesce(btrim(review_submit.diff), '') = '' THEN
         RAISE EXCEPTION 'empty diff: nothing differs between % and % (commit and push first)', coalesce(review_submit.base, 'master'), review_submit.branch;
     END IF;
-    IF review_submit.task IS NOT NULL AND btrim(review_submit.task) <> '' THEN tid := api.task_id(review_submit.task); END IF;
+    -- --task takes one task or a comma list ('431,162/6'); the first is the review's main task
+    IF review_submit.task IS NOT NULL AND btrim(review_submit.task) <> '' THEN
+        SELECT array_agg(api.task_id(btrim(p))::bigint ORDER BY o) INTO tids
+          FROM unnest(string_to_array(review_submit.task, ',')) WITH ORDINALITY u(p, o) WHERE btrim(p) <> '';
+        tid := tids[1];
+    END IF;
     SELECT count(*) FILTER (WHERE l ~ '^diff --git '), count(*) FILTER (WHERE l ~ '^\+' AND l !~ '^\+\+\+ '),
            count(*) FILTER (WHERE l ~ '^-' AND l !~ '^--- ')
       INTO f, a, d FROM regexp_split_to_table(review_submit.diff, E'\n') l;
@@ -2101,10 +2158,10 @@ BEGIN
     cmp := coalesce(nullif(btrim(review_submit.compare_url), ''),
                     board.compare_url(rem, coalesce(nullif(btrim(review_submit.base), ''), 'master'), btrim(review_submit.branch)));
     IF NOT FOUND THEN
-        INSERT INTO review (agent, repo, branch, base, title, description, compare_url, task_id, remote)
+        INSERT INTO review (agent, repo, branch, base, title, description, compare_url, task_id, remote, task_ids)
         VALUES (me, btrim(review_submit.repo), btrim(review_submit.branch), coalesce(nullif(btrim(review_submit.base), ''), 'master'),
                 left(coalesce(nullif(btrim(review_submit.title), ''), btrim(review_submit.repo) || ': ' || btrim(review_submit.branch)), 300),
-                coalesce(review_submit.description, ''), cmp, tid, rem)
+                coalesce(review_submit.description, ''), cmp, tid, rem, coalesce(tids, '{}'))
         RETURNING * INTO r;
         fresh := true;
     ELSE
@@ -2113,7 +2170,8 @@ BEGIN
                description = coalesce(review_submit.description, x.description),
                compare_url = coalesce(cmp, x.compare_url),
                remote = coalesce(rem, x.remote),
-               task_id = coalesce(tid, x.task_id)
+               task_id = coalesce(tid, x.task_id),
+               task_ids = x.task_ids || coalesce(tids, '{}')
         WHERE x.id = r.id RETURNING * INTO r;
         -- same head commit as the latest revision: metadata refresh only (e.g. the remote), no new revision
         SELECT * INTO last FROM review_rev v WHERE v.review_id = r.id ORDER BY v.rev DESC LIMIT 1;

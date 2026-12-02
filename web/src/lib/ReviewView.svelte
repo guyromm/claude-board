@@ -16,7 +16,8 @@
 
 	type R = { id: number; agent: string; repo: string; repo_name: string; remote: string | null; branch: string; base: string; title: string; description: string;
 		compare_url: string | null; task_path: string | null; status: string; decided_by: string | null; decided_at: string | null;
-		decision_note: string | null; merged_sha: string | null; deploy_state?: string; deploy_env?: string | null; deployed_at?: string | null; rev: number; head_sha: string | null; created_at: string; updated_at: string };
+		decision_note: string | null; merged_sha: string | null; deploy_state?: string; deploy_env?: string | null; deployed_at?: string | null;
+		task_paths?: string[]; depends_on?: number[]; needed_by?: number[]; rev: number; head_sha: string | null; created_at: string; updated_at: string };
 	type Rev = { review_id: number; rev: number; head_sha: string | null; base_sha: string | null; files: number; adds: number; dels: number; note: string | null; created_at: string };
 	type C = { id: number; review_id: number; rev: number; path: string; side: 'old' | 'new'; line: number | null; quote: string;
 		body: string; author: string; created_at: string; resolved_at: string | null; resolved_by: string | null };
@@ -250,6 +251,9 @@
 	<h1 class="title">{#if group}<a href="/reviews/{r.id}" title="open this review on its own page">{r.title}</a>{:else}{r.title}{/if}</h1>
 	<div class="meta muted">
 		<span class="badge s-{r.status}">{label[r.status]}</span>
+		{#if r.depends_on?.length}<span class="small">depends on {#each r.depends_on as d, i}{#if i}, {/if}<a href="/reviews/{d}">!{d}</a>{/each}</span>{/if}
+		{#if r.needed_by?.length}<span class="small">needed by {#each r.needed_by as d, i}{#if i}, {/if}<a href="/reviews/{d}">!{d}</a>{/each}</span>{/if}
+		{#if r.task_paths?.length}<span class="small">tasks {#each r.task_paths as tp, i}{#if i}, {/if}<a href="/tasks/{tp}">#{tp}</a>{/each}</span>{/if}
 		{#if r.deploy_state}<span class="badge d-{r.deploy_state}" title={r.deployed_at ? `deployed ${fmtTime(r.deployed_at)}` : ''}>{r.deploy_state === 'live' ? `Live${r.deploy_env && r.deploy_env !== 'prod' ? ` (${r.deploy_env})` : ''}` : r.deploy_state === 'pending' ? 'Pending deploy' : 'Not deployed'}</span>{/if}
 		#{r.id} · {r.agent}
 		· rev <select value={rev} onchange={(e) => pickRev(Number(e.currentTarget.value))}>

@@ -90,6 +90,9 @@ board.require_admin.FUNCTION.sql
 board.require_curator.FUNCTION.sql
 board.require_me.FUNCTION.sql
 board.review_clear_flags.bigint.FUNCTION.sql
+board.review_deps_fill.FUNCTION.sql
+board.review_task_refs.text.FUNCTION.sql
+board.review_tasks_fill.FUNCTION.sql
 board.review_url.bigint.FUNCTION.sql
 board.schedule_notifications.bigint.FUNCTION.sql
 board.sign_jwt.json.FUNCTION.sql
@@ -144,6 +147,7 @@ api.review_comments.VIEW.sql
 board.review_rev.TABLE.sql
 api.review_revs.VIEW.sql
 board.review.TABLE.sql
+board.review_dep.TABLE.sql
 api.reviews.VIEW.sql
 board.system.TABLE.sql
 board.system_instance.TABLE.sql
@@ -206,6 +210,7 @@ board.push_sent.push_sent_pkey.CONSTRAINT.sql
 board.push_subscription.push_subscription_pkey.CONSTRAINT.sql
 board.recipient.recipient_pkey.CONSTRAINT.sql
 board.review_comment.review_comment_pkey.CONSTRAINT.sql
+board.review_dep.review_dep_pkey.CONSTRAINT.sql
 board.review.review_pkey.CONSTRAINT.sql
 board.review_rev.review_rev_pkey.CONSTRAINT.sql
 board.secret.secret_pkey.CONSTRAINT.sql
@@ -248,6 +253,8 @@ board.thread_link_other_idx.INDEX.sql
 board.thread_summary_version_idx.INDEX.sql
 board.message.message_human_answered.TRIGGER.sql
 board.message.message_thread.TRIGGER.sql
+board.review.review_deps_fill.TRIGGER.sql
+board.review.review_tasks_fill.TRIGGER.sql
 board.task.task_level_reset.TRIGGER.sql
 board.task.task_path_ins.TRIGGER.sql
 board.task.task_path_move.TRIGGER.sql
@@ -284,6 +291,8 @@ board.review_comment.review_comment_message_id_fkey.FK.CONSTRAINT.sql
 board.review_comment.review_comment_resolved_by_fkey.FK.CONSTRAINT.sql
 board.review_comment.review_comment_review_id_fkey.FK.CONSTRAINT.sql
 board.review.review_decided_by_fkey.FK.CONSTRAINT.sql
+board.review_dep.review_dep_depends_on_fkey.FK.CONSTRAINT.sql
+board.review_dep.review_dep_review_id_fkey.FK.CONSTRAINT.sql
 board.review_rev.review_rev_review_id_fkey.FK.CONSTRAINT.sql
 board.review.review_task_id_fkey.FK.CONSTRAINT.sql
 board.system_instance.system_instance_agent_fkey.FK.CONSTRAINT.sql
@@ -398,6 +407,9 @@ board.FUNCTION.require_admin.ACL.sql
 board.FUNCTION.require_curator.ACL.sql
 board.FUNCTION.require_me.ACL.sql
 board.FUNCTION.review_clear_flags.rid.bigint.ACL.sql
+board.FUNCTION.review_deps_fill.ACL.sql
+board.FUNCTION.review_task_refs.txt.text.ACL.sql
+board.FUNCTION.review_tasks_fill.ACL.sql
 board.FUNCTION.review_url.id.bigint.ACL.sql
 board.FUNCTION.schedule_notifications.msg.bigint.ACL.sql
 board.FUNCTION.sign_jwt.claims.json.ACL.sql

@@ -21,6 +21,7 @@ CREATE TABLE board.review (
     remote text,
     deploy_env text,
     deployed_at timestamp with time zone,
+    task_ids bigint[] DEFAULT '{}'::bigint[] NOT NULL,
     CONSTRAINT review_base_check CHECK (((length(base) >= 1) AND (length(base) <= 200))),
     CONSTRAINT review_branch_check CHECK (((length(branch) >= 1) AND (length(branch) <= 200))),
     CONSTRAINT review_description_check CHECK ((length(description) <= 20000)),

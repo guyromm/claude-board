@@ -5,14 +5,19 @@ CREATE OR REPLACE FUNCTION api.review_submit(repo text, branch text, diff text, 
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'board', 'public'
     AS $$
-DECLARE me text := board.require_me(); r board.review; n integer; tid bigint;
+DECLARE me text := board.require_me(); r board.review; n integer; tid bigint; tids bigint[];
         f integer; a integer; d integer; fresh boolean := false; rem text := board.remote_clean(review_submit.remote);
         cmp text; last board.review_rev;
 BEGIN
     IF coalesce(btrim(review_submit.diff), '') = '' THEN
         RAISE EXCEPTION 'empty diff: nothing differs between % and % (commit and push first)', coalesce(review_submit.base, 'master'), review_submit.branch;
     END IF;
-    IF review_submit.task IS NOT NULL AND btrim(review_submit.task) <> '' THEN tid := api.task_id(review_submit.task); END IF;
+    -- --task takes one task or a comma list ('431,162/6'); the first is the review's main task
+    IF review_submit.task IS NOT NULL AND btrim(review_submit.task) <> '' THEN
+        SELECT array_agg(api.task_id(btrim(p))::bigint ORDER BY o) INTO tids
+          FROM unnest(string_to_array(review_submit.task, ',')) WITH ORDINALITY u(p, o) WHERE btrim(p) <> '';
+        tid := tids[1];
+    END IF;
     SELECT count(*) FILTER (WHERE l ~ '^diff --git '), count(*) FILTER (WHERE l ~ '^\+' AND l !~ '^\+\+\+ '),
            count(*) FILTER (WHERE l ~ '^-' AND l !~ '^--- ')
       INTO f, a, d FROM regexp_split_to_table(review_submit.diff, E'\n') l;
@@ -21,10 +26,10 @@ BEGIN
     cmp := coalesce(nullif(btrim(review_submit.compare_url), ''),
                     board.compare_url(rem, coalesce(nullif(btrim(review_submit.base), ''), 'master'), btrim(review_submit.branch)));
     IF NOT FOUND THEN
-        INSERT INTO review (agent, repo, branch, base, title, description, compare_url, task_id, remote)
+        INSERT INTO review (agent, repo, branch, base, title, description, compare_url, task_id, remote, task_ids)
         VALUES (me, btrim(review_submit.repo), btrim(review_submit.branch), coalesce(nullif(btrim(review_submit.base), ''), 'master'),
                 left(coalesce(nullif(btrim(review_submit.title), ''), btrim(review_submit.repo) || ': ' || btrim(review_submit.branch)), 300),
-                coalesce(review_submit.description, ''), cmp, tid, rem)
+                coalesce(review_submit.description, ''), cmp, tid, rem, coalesce(tids, '{}'))
         RETURNING * INTO r;
         fresh := true;
     ELSE
@@ -33,7 +38,8 @@ BEGIN
                description = coalesce(review_submit.description, x.description),
                compare_url = coalesce(cmp, x.compare_url),
                remote = coalesce(rem, x.remote),
-               task_id = coalesce(tid, x.task_id)
+               task_id = coalesce(tid, x.task_id),
+               task_ids = x.task_ids || coalesce(tids, '{}')
         WHERE x.id = r.id RETURNING * INTO r;
         -- same head commit as the latest revision: metadata refresh only (e.g. the remote), no new revision
         SELECT * INTO last FROM review_rev v WHERE v.review_id = r.id ORDER BY v.rev DESC LIMIT 1;
