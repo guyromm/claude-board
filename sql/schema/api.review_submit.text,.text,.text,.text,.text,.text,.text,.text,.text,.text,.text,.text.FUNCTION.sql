@@ -64,7 +64,7 @@ BEGIN
                   n, f, a, d, board.review_url(r.id))
         -- guy 12-02: descriptions are read as Markdown; a long single paragraph is hard to read on a phone
         || CASE WHEN length(coalesce(r.description, '')) > 300 AND r.description !~ E'\n\\s*([-*]|\\d+\\.|#{1,4}) '
-                THEN E'\nNOTE (guy 12-02): write the description in Markdown: a one-line summary, then short sections (**What**, **Why**, **Checked**) with "- " bullets and blank lines. Resubmit with a Markdown -m/-f to update it.'
+                THEN E'\nNOTE (guy 12-02): write the description in Markdown: a one-line summary, then short sections (**What**, **Who asked** (who requested or initiated it), **Why**, **Checked**) with "- " bullets and blank lines. Resubmit with a Markdown -m/-f to update it.'
                 ELSE '' END;
 END $$;
 
