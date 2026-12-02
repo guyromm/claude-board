@@ -2193,7 +2193,11 @@ BEGIN
     VALUES (r.id, n, nullif(btrim(review_submit.head_sha), ''), nullif(btrim(review_submit.base_sha), ''), review_submit.diff, f, a, d,
             nullif(btrim(review_submit.note), ''));
     RETURN format('review #%s %s (rev %s: %s files, +%s -%s) -- %s', r.id, CASE WHEN fresh THEN 'created' ELSE 'updated' END,
-                  n, f, a, d, board.review_url(r.id));
+                  n, f, a, d, board.review_url(r.id))
+        -- guy 12-02: descriptions are read as Markdown; a long single paragraph is hard to read on a phone
+        || CASE WHEN length(coalesce(r.description, '')) > 300 AND r.description !~ E'\n\\s*([-*]|\\d+\\.|#{1,4}) '
+                THEN E'\nNOTE (guy 12-02): write the description in Markdown: a one-line summary, then short sections (**What**, **Why**, **Checked**) with "- " bullets and blank lines. Resubmit with a Markdown -m/-f to update it.'
+                ELSE '' END;
 END $$;
 
 -- Comment on a line (path/side/line) or a selected passage (quote) of a revision. Notifies the review's agent,
