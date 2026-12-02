@@ -1,6 +1,6 @@
 <script lang="ts">
 	// BATCH REVIEW (guy, 11-26): the open reviews of one repo under a size threshold (lines added + removed < max, default 500)
-	// on one screen, each with its description, notes, comments and diff, for one pass. Each review keeps its own Approve /
+	// one at a time (guy 12-02: chips and Alt+N / Alt+P move between them), each with its description, notes, comments and diff. Each review keeps its own Approve /
 	// Request changes; keys act on the review at the top of the screen, and "Approve all" approves every one still open.
 	// URL: /reviews/batch?repo=<repo>&max=500 (no repo: the repos that have 2+ such reviews).
 	// TABS (guy, 11-26): Pending / Approved / Changes requested. A decided review moves from Pending to its tab, so the
@@ -62,25 +62,23 @@
 	const count = (k: string) => batch.filter((r) => tabOf(stOf(r)) === k).length;
 	const isAdmin = $derived(!!session.current?.is_admin);
 
-	// the review at the top of the screen: the last section whose top has passed the sticky bar
-	function current(): number | null {
-		let cur: number | null = inTab[0]?.id ?? null;
-		for (const r of inTab) {
-			const el = document.getElementById(`rv${r.id}`);
-			if (el && el.getBoundingClientRect().top <= 140) cur = r.id;
-		}
-		return cur;
-	}
+	// ONE REVIEW ON SCREEN (guy 12-02): the batch shows only the selected review; the chips and Alt+N / Alt+P move between
+	// them. sel = the selected id; if it left the tab (decided), the review that took its place in line is shown.
+	let sel = $state<number | null>(null);
+	let selIdx = $state(0);
+	const curId = $derived(inTab.find((r) => r.id === sel)?.id ?? inTab[Math.min(selIdx, inTab.length - 1)]?.id ?? null);
+	function current(): number | null { return curId; }
 	async function jump(id: number | undefined) {
 		if (id === undefined) return;
+		sel = id; selIdx = Math.max(0, inTab.findIndex((r) => r.id === id));
 		await tick();
-		document.getElementById(`rv${id}`)?.scrollIntoView({ block: 'start' });
+		window.scrollTo({ top: 0 });
 	}
-	// a decided review leaves Pending; the next one in line moves up to where it was
+	// a decided review leaves Pending; the next one in line takes its place
 	async function decideCurrent(d: 'approve' | 'changes') {
 		const id = current(); if (id === null) return;
-		const below = inTab.find((r) => r.id > id)?.id;
-		if (await views[id]?.decide(d) && tab === 'open') jump(below ?? inTab[inTab.length - 1]?.id);
+		const i = inTab.findIndex((r) => r.id === id);
+		if (await views[id]?.decide(d) && tab === 'open') { sel = null; selIdx = i; await tick(); window.scrollTo({ top: 0 }); }
 	}
 	let all = $state<{ done: number; n: number; failed: number[] } | null>(null);
 	async function approveAll() {
@@ -88,8 +86,8 @@
 		if (!ids.length || !confirm(`Approve all ${ids.length} open reviews of ${repoLabel}? Each agent gets its approval and merges.`)) return;
 		all = { done: 0, n: ids.length, failed: [] };
 		for (const id of ids) {
-			const ok = await views[id]?.decide('approve');
-			if (ok) all.done++; else all.failed.push(id);
+			try { await api('/rpc/review_decide', { body: { id, decision: 'approve', note: null } }); all.done++; decided = { ...decided, [id]: 'approved' }; }
+			catch { all.failed.push(id); }
 		}
 	}
 
@@ -147,12 +145,13 @@
 			<span class="plus">+{batch.reduce((s, r) => s + r.adds, 0)}</span> <span class="minus">−{batch.reduce((s, r) => s + r.dels, 0)}</span></span>
 		<nav class="tabs" role="tablist" title="Keys: Alt+A approve · Alt+J request changes (the review at the top; in Pending it moves to its tab and the next comes up) · Alt+N / Alt+P next / previous">
 			{#each tabs as t}
-				<button role="tab" aria-selected={tab === t.key} class:on={tab === t.key} onclick={() => { tab = t.key; window.scrollTo({ top: 0 }); }}>{t.label} ({count(t.key)})</button>
+				<button role="tab" aria-selected={tab === t.key} class:on={tab === t.key} onclick={() => { tab = t.key; sel = null; selIdx = 0; window.scrollTo({ top: 0 }); }}>{t.label} ({count(t.key)})</button>
 			{/each}
 		</nav>
+		<span class="pn"><button class="small" title="previous (Alt+P)" disabled={inTab.findIndex((x) => x.id === curId) <= 0} onclick={() => jump(inTab[inTab.findIndex((x) => x.id === curId) - 1]?.id)}>‹</button><span class="small">{inTab.findIndex((x) => x.id === curId) + 1}/{inTab.length}</span><button class="small" title="next (Alt+N)" disabled={inTab.findIndex((x) => x.id === curId) >= inTab.length - 1} onclick={() => jump(inTab[inTab.findIndex((x) => x.id === curId) + 1]?.id)}>›</button></span>
 		<nav class="chips">
 			{#each inTab as r (r.id)}
-				<button class="chip s-{decided[r.id] ?? 'open'}" title="{r.agent}: {r.title} (+{r.adds} −{r.dels})" onclick={() => jump(r.id)}>!{r.id}</button>
+				<button class="chip s-{decided[r.id] ?? 'open'}" class:cur={r.id === curId} title="{r.agent}: {r.title} (+{r.adds} −{r.dels})" onclick={() => jump(r.id)}>!{r.id}</button>
 			{/each}
 		</nav>
 		{#if isAdmin && stillOpen.length && tab === 'open'}
@@ -162,7 +161,7 @@
 	</div>
 	{#if loaded && !batch.length}<p class="muted">No open reviews of {repoLabel} under {max} lines.</p>{/if}
 	{#if loaded && batch.length && !inTab.length}<p class="muted">{tab === 'open' ? 'Nothing pending: all reviewed.' : 'None here yet.'}</p>{/if}
-	{#each inTab as r (r.id)}
+	{#each inTab.filter((x) => x.id === curId) as r (r.id)}
 		<article class="rv" id="rv{r.id}">
 			<div class="rvhead small"><span class="mono">!{r.id}</span> · {r.agent}{#if repo === '*'} · <span class="mono">{r.repo_name}</span>{/if} · <span class="badge s-{decided[r.id] ?? 'open'}">{label[decided[r.id] ?? 'open'] ?? decided[r.id]}</span></div>
 			<ReviewView id={r.id} group bind:this={views[r.id]} ondecided={(id, s) => (decided = { ...decided, [id]: s })} />
@@ -185,6 +184,8 @@
 	.tabs button.on { font-weight: 700; background: color-mix(in srgb, #0969da 14%, transparent); }
 	.chips { display: flex; flex-wrap: nowrap; gap: 0.25rem; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
 	.chip { flex: 0 0 auto; }
+	.chip.cur { outline: 2px solid #0969da; font-weight: 700; }
+	.pn { display: inline-flex; align-items: center; gap: 0.3rem; } .pn button { padding: 0.05rem 0.5rem; }
 	.sticky > * { flex-shrink: 0; } .sticky > .chips { flex-shrink: 1; }
 	.chip { font-size: 0.72rem; padding: 0.05rem 0.45rem; border-radius: 999px; border: 1px solid var(--line); font-family: var(--mono); }
 	.rv { margin: 1.4rem 0 2rem; padding-top: 0.6rem; border-top: 3px solid var(--line); scroll-margin-top: 7.5rem; }
