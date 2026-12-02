@@ -262,24 +262,10 @@
 		{#if r.task_path}· <a href="/tasks/{r.task_path}">#{r.task_path}</a>{/if}
 		· {openCount} open comment{openCount === 1 ? '' : 's'}
 	</div>
-	{#if r.description}<div class="desc panel"><Md text={r.description} /></div>{/if}
-	{#if revs.find((v) => v.rev === rev)?.note}<p class="muted small">rev {rev}: {revs.find((v) => v.rev === rev)?.note}</p>{/if}
-
-	<section class="decide panel">
-		{#if r.decided_at}<p class="small">Decision: <b>{r.status === 'approved' ? 'approved' : r.status === 'changes' ? 'changes requested' : r.status}</b>
-			by {r.decided_by} {ago(r.decided_at)}{#if r.decision_note}: {r.decision_note}{/if}{#if r.merged_sha} · merged {r.merged_sha.slice(0, 10)}{/if}</p>{/if}
-		{#if isAdmin && !['merged', 'closed'].includes(r.status)}
-			<textarea bind:value={reason} rows="2" placeholder="Note for the agent (required for 'request changes' unless there are open comments)"></textarea>
-			{#if derr}<p class="error">{derr}</p>{/if}
-			<div class="row">
-				<button class="ok" onclick={() => decide('approve')} disabled={deciding} title={group ? undefined : "Alt+A"}>✓ Approve: merge &amp; push</button>
-				<button class="no" onclick={() => decide('changes')} disabled={deciding} title={group ? undefined : "Alt+J"}>✗ Request changes</button>
-				<span class="muted small">{r.agent} gets a board message either way.{#if !group} Keys: Alt+A approve · Alt+J request changes · Alt+F filter · Alt+C comment{/if}</span>
-			</div>
-		{:else if !r.decided_at}<p class="muted small">Waiting for guy's review.</p>{/if}
-	</section>
-
-	{#if files.length}
+	<!-- two columns on wide screens (guy 12-02): the file list on the left (sticky; a click scrolls the right column there),
+	     the description, decision and diffs on the right. On a phone it stacks: the file list first. -->
+	<div class="layout" class:nofiles={!files.length}>
+	{#if files.length}<aside class="side">
 		<div class="fbar">
 			<input type="search" bind:this={filterEl} title="Alt+F" placeholder="filter files by path (regexp), e.g. ^web/.*\.svelte$" bind:value={fq} class:bad={fre === undefined} />
 			<span class="seg">
@@ -290,9 +276,27 @@
 			<span class="muted small">{shown.length} of {files.length} files{#if fre === undefined} · <span class="minus">invalid regexp</span>{/if}</span>
 		</div>
 		<nav class="toc">
-			{#each shown as f}<a href="#{anchor(f.path)}"><span class="mono">{f.path}</span> <span class="plus">+{f.adds}</span> <span class="minus">−{f.dels}</span></a>{/each}
+			{#each shown as f}<a href="#{anchor(f.path)}" title={f.path}><span class="mono">{f.path}</span> <span class="plus">+{f.adds}</span> <span class="minus">−{f.dels}</span></a>{/each}
 		</nav>
-	{/if}
+	</aside>{/if}
+	<div class="mainc">
+	{#if r.description}<div class="desc panel"><Md text={r.description} /></div>{/if}
+	{#if revs.find((v) => v.rev === rev)?.note}<p class="muted small">rev {rev}: {revs.find((v) => v.rev === rev)?.note}</p>{/if}
+
+	<section class="decide panel">
+		{#if r.decided_at}<p class="small">Decision: <b>{r.status === 'approved' ? 'approved' : r.status === 'changes' ? 'changes requested' : r.status}</b>
+			by {r.decided_by} {ago(r.decided_at)}{#if r.decision_note}: {r.decision_note}{/if}{#if r.merged_sha} · merged {r.merged_sha.slice(0, 10)}{/if}</p>{/if}
+		{#if isAdmin && !['merged', 'closed'].includes(r.status)}
+			<textarea bind:value={reason} rows="2" placeholder="Note for the agent (required for 'request changes' unless there are open comments)"></textarea>
+			{#if derr}<p class="error">{derr}</p>{/if}
+			<div class="row">
+				<button class="ok" onclick={() => decide('approve')} disabled={deciding} title={group ? undefined : "Alt+A"}>✓ Approve</button>
+				<button class="no" onclick={() => decide('changes')} disabled={deciding} title={group ? undefined : "Alt+J"}>✗ Request changes</button>
+				<span class="muted small">{r.agent} gets a board message either way.{#if !group} Keys: Alt+A approve · Alt+J request changes · Alt+F filter · Alt+C comment{/if}</span>
+			</div>
+		{:else if !r.decided_at}<p class="muted small">Waiting for guy's review.</p>{/if}
+	</section>
+
 	<p class="muted small">Click a line number to comment on that line, or select text in a line. Comments go to {r.agent}.</p>
 
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -346,6 +350,8 @@
 			</section>
 		{/each}
 	</div>
+	</div>
+	</div>
 
 	<section class="general">
 		<h2>General comments</h2>
@@ -383,6 +389,17 @@
 	.row { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-top: 0.3rem; }
 	button.ok { background: #1a7f37; color: #fff; border-color: #1a7f37; }
 	button.no { background: #cf222e; color: #fff; border-color: #cf222e; }
+	.layout { display: grid; grid-template-columns: minmax(14rem, 22rem) minmax(0, 1fr); gap: 0 1rem; align-items: start; }
+	.layout.nofiles { grid-template-columns: minmax(0, 1fr); }
+	.side { position: sticky; top: 0.5rem; max-height: calc(100vh - 1rem); overflow: auto; padding-right: 0.3rem; }
+	.side .fbar input[type='search'] { flex: 1 1 100%; max-width: none; }
+	.side .toc a { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.side .toc a.cur { background: var(--hover, #eef2f7); border-radius: 4px; }
+	.mainc { min-width: 0; }
+	@media (max-width: 900px) {
+		.layout { grid-template-columns: minmax(0, 1fr); }
+		.side { position: static; max-height: 16rem; }
+	}
 	.toc { display: flex; flex-direction: column; gap: 0.1rem; font-size: 0.8rem; margin: 0.6rem 0; }
 	.file { margin: 0.7rem 0; padding: 0; overflow: hidden; }
 	.file header { display: flex; gap: 0.5rem; align-items: center; padding: 0.35rem 0.6rem; border-bottom: 1px solid var(--line);
