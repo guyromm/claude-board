@@ -114,9 +114,8 @@
 	const label: Record<string, string> = { open: 'to review', approved: 'approved', changes: 'changes', merged: 'merged', closed: 'closed' };
 </script>
 
-<p><a href="/reviews">← Code reviews</a></p>
-<h1>Batch review</h1>
 <div class="bar">
+	<a href="/reviews" class="small">← Code reviews</a>
 	<label class="small">repo
 		<select bind:value={repo}>
 			<option value="">choose…</option>
@@ -147,7 +146,7 @@
 		<span class="mono"><b>{repoLabel}</b></span>
 		<span class="small">{batch.length} review{batch.length === 1 ? '' : 's'} · {stillOpen.length} still open ·
 			<span class="plus">+{batch.reduce((s, r) => s + r.adds, 0)}</span> <span class="minus">−{batch.reduce((s, r) => s + r.dels, 0)}</span></span>
-		<nav class="tabs" role="tablist">
+		<nav class="tabs" role="tablist" title="Keys: Alt+A approve · Alt+J request changes (the review at the top; in Pending it moves to its tab and the next comes up) · Alt+N / Alt+P next / previous">
 			{#each tabs as t}
 				<button role="tab" aria-selected={tab === t.key} class:on={tab === t.key} onclick={() => { tab = t.key; window.scrollTo({ top: 0 }); }}>{t.label} ({count(t.key)})</button>
 			{/each}
@@ -161,7 +160,6 @@
 			<button class="ok" onclick={approveAll} disabled={!!all && all.done + all.failed.length < all.n}>✓ Approve all {stillOpen.length}</button>
 		{/if}
 		{#if all}<span class="small">{all.done} of {all.n} approved{#if all.failed.length} · failed: {all.failed.map((x) => `!${x}`).join(', ')}{/if}</span>{/if}
-		<span class="muted small keys">Alt+A approve · Alt+J request changes (the review at the top; in Pending it moves to its tab and the next comes up) · Alt+N / Alt+P next / previous</span>
 	</div>
 	{#if loaded && !batch.length}<p class="muted">No open reviews of {repoLabel} under {max} lines.</p>{/if}
 	{#if loaded && batch.length && !inTab.length}<p class="muted">{tab === 'open' ? 'Nothing pending: all reviewed.' : 'None here yet.'}</p>{/if}
@@ -175,19 +173,21 @@
 
 <style>
 	.small { font-size: 0.8rem; }
-	.bar { display: flex; flex-wrap: wrap; gap: 0.5rem 1.2rem; align-items: center; margin: 0.4rem 0 0.8rem; }
+	.bar { display: flex; flex-wrap: wrap; gap: 0.5rem 1.2rem; align-items: center; margin: 0.2rem 0 0.4rem; }
 	.bar select { width: auto; }
 	input.num { width: 5.5rem; }
 	.groups { line-height: 1.8; font-size: 0.9rem; }
-	.sticky { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 0.4rem 0.9rem; align-items: center;
+	/* one row (guy 12-02): the review chips scroll sideways instead of taking a line of their own */
+	.sticky { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: nowrap; gap: 0.4rem 0.9rem; align-items: center;
 		padding: 0.45rem 0.7rem; background: var(--bg, #fff); }
 	.tabs { display: inline-flex; }
 	.tabs button { font-size: 0.8rem; padding: 0.2rem 0.65rem; border-radius: 0; }
 	.tabs button:first-child { border-radius: 6px 0 0 6px; } .tabs button:last-child { border-radius: 0 6px 6px 0; }
 	.tabs button.on { font-weight: 700; background: color-mix(in srgb, #0969da 14%, transparent); }
-	.chips { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+	.chips { display: flex; flex-wrap: nowrap; gap: 0.25rem; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+	.chip { flex: 0 0 auto; }
+	.sticky > * { flex-shrink: 0; } .sticky > .chips { flex-shrink: 1; }
 	.chip { font-size: 0.72rem; padding: 0.05rem 0.45rem; border-radius: 999px; border: 1px solid var(--line); font-family: var(--mono); }
-	.keys { flex-basis: 100%; }
 	.rv { margin: 1.4rem 0 2rem; padding-top: 0.6rem; border-top: 3px solid var(--line); scroll-margin-top: 7.5rem; }
 	.rvhead { margin-bottom: 0.2rem; }
 	button.ok { background: #1a7f37; color: #fff; border-color: #1a7f37; }
