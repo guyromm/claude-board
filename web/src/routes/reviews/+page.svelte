@@ -6,7 +6,8 @@
 	type R = { id: number; agent: string; repo: string; repo_name: string; branch: string; base: string; title: string; status: string;
 		rev: number; adds: number; dels: number; files: number; open_comments: number; created_at: string; updated_at: string;
 		rev_at: string; task_path: string | null; decided_by: string | null;
-		deploy_state: string; deploy_env: string | null; deployed_at: string | null };
+		deploy_state: string; deploy_env: string | null; deployed_at: string | null;
+		task_paths: string[]; depends_on: number[]; needed_by: number[] };
 	let rows = $state<R[]>([]);
 	let error = $state('');
 	// sort, direction, filter and the merged/closed toggle live in the URL (?sort=files&dir=desc&q=...&closed=1),
@@ -16,7 +17,7 @@
 	let q = $state(sp.get('q') ?? '');
 	$effect(() => {
 		const f = showClosed ? '' : '&status=in.(open,approved,changes)';
-		api<R[]>(`/reviews?select=id,agent,repo,repo_name,branch,base,title,status,rev,adds,dels,files,open_comments,created_at,updated_at,rev_at,task_path,decided_by,deploy_state,deploy_env,deployed_at${f}`)
+		api<R[]>(`/reviews?select=id,agent,repo,repo_name,branch,base,title,status,rev,adds,dels,files,open_comments,created_at,updated_at,rev_at,task_path,decided_by,deploy_state,deploy_env,deployed_at,task_paths,depends_on,needed_by${f}`)
 			.then((r) => (rows = r.data)).catch((e) => (error = e.message));
 	});
 
@@ -35,7 +36,9 @@
 		{ key: 'agent', label: 'Agent' },
 		{ key: 'repo_name', label: 'Project' },
 		{ key: 'branch', label: 'Branch' },
-		{ key: 'task_path', label: 'Task' },
+		{ key: 'task_paths', label: 'Tasks', title: 'every task the review belongs to (from --task and #N in its text)' },
+		{ key: 'depends_on', label: 'Depends on', title: 'earlier reviews this one builds on (named as !N in its text)' },
+		{ key: 'needed_by', label: 'Needed by', title: 'later reviews that build on this one: sort to read the blocking ones first' },
 		{ key: 'rev', label: 'Rev', num: true, title: 'revisions submitted' },
 		{ key: 'created_at', label: 'Created' },
 		{ key: 'rev_at', label: 'Pushed', title: 'last revision submitted' },
@@ -64,10 +67,10 @@
 	const deployLabel = (r: R) => r.deploy_state === 'live' ? `Live${r.deploy_env && r.deploy_env !== 'prod' ? ` (${r.deploy_env})` : ''}`
 		: r.deploy_state === 'pending' ? 'Pending' : 'Not deployed';
 	const val = (r: R, k: Key): string | number =>
-		k === 'size' ? r.adds + r.dels : k === 'status' ? order[r.status] ?? 9 : k === 'deploy_state' ? deployOrder[r.deploy_state] ?? 9 : k === 'task_path' ? (r.task_path ?? '') : (r[k] as string | number) ?? '';
+		k === 'size' ? r.adds + r.dels : k === 'status' ? order[r.status] ?? 9 : k === 'deploy_state' ? deployOrder[r.deploy_state] ?? 9 : k === 'task_paths' ? (r.task_paths[0] ?? '') : k === 'depends_on' || k === 'needed_by' ? r[k].length : (r[k] as string | number) ?? '';
 	const shown = $derived.by(() => {
 		const needle = q.trim().toLowerCase();
-		const f = needle ? rows.filter((r) => [r.title, r.agent, r.repo, r.repo_name, r.branch, r.task_path ?? '', String(r.id), r.status].join(' ').toLowerCase().includes(needle)) : rows;
+		const f = needle ? rows.filter((r) => [r.title, r.agent, r.repo, r.repo_name, r.branch, ...r.task_paths.map((t) => '#' + t), String(r.id), r.status, r.deploy_state].join(' ').toLowerCase().includes(needle)) : rows;
 		return [...f].sort((a, b) => {
 			const x = val(a, sortKey), y = val(b, sortKey);
 			const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
@@ -131,7 +134,9 @@
 					<td>{r.agent}</td>
 					<td class="mono wrapc" title={r.repo !== r.repo_name ? `submitted from ${r.repo}` : undefined}>{r.repo_name}</td>
 					<td class="mono wrapc">{r.branch} → {r.base}</td>
-					<td>{#if r.task_path}<a href="/tasks/{r.task_path}">#{r.task_path}</a>{/if}</td>
+					<td class="wrapc">{#each r.task_paths as tp, i}{#if i}, {/if}<a href="/tasks/{tp}">#{tp}</a>{/each}</td>
+					<td class="wrapc">{#each r.depends_on as d, i}{#if i}, {/if}<a href="/reviews/{d}">!{d}</a>{/each}</td>
+					<td class="wrapc">{#each r.needed_by as d, i}{#if i}, {/if}<a href="/reviews/{d}">!{d}</a>{/each}</td>
 					<td class="num">{r.rev}</td>
 					<td title={fmtTime(r.created_at)}>{ago(r.created_at)}</td>
 					<td title={fmtTime(r.rev_at)}>{ago(r.rev_at)}</td>
