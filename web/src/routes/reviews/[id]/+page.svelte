@@ -4,5 +4,4 @@
 	const id = $derived(Number(page.params.id));
 </script>
 
-<p><a href="/reviews">← Code reviews</a></p>
 {#key id}<ReviewView {id} />{/key}
