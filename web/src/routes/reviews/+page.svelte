@@ -5,7 +5,8 @@
 
 	type R = { id: number; agent: string; repo: string; repo_name: string; branch: string; base: string; title: string; status: string;
 		rev: number; adds: number; dels: number; files: number; open_comments: number; created_at: string; updated_at: string;
-		rev_at: string; task_path: string | null; decided_by: string | null };
+		rev_at: string; task_path: string | null; decided_by: string | null;
+		deploy_state: string; deploy_env: string | null; deployed_at: string | null };
 	let rows = $state<R[]>([]);
 	let error = $state('');
 	// sort, direction, filter and the merged/closed toggle live in the URL (?sort=files&dir=desc&q=...&closed=1),
@@ -15,7 +16,7 @@
 	let q = $state(sp.get('q') ?? '');
 	$effect(() => {
 		const f = showClosed ? '' : '&status=in.(open,approved,changes)';
-		api<R[]>(`/reviews?select=id,agent,repo,repo_name,branch,base,title,status,rev,adds,dels,files,open_comments,created_at,updated_at,rev_at,task_path,decided_by${f}`)
+		api<R[]>(`/reviews?select=id,agent,repo,repo_name,branch,base,title,status,rev,adds,dels,files,open_comments,created_at,updated_at,rev_at,task_path,decided_by,deploy_state,deploy_env,deployed_at${f}`)
 			.then((r) => (rows = r.data)).catch((e) => (error = e.message));
 	});
 
@@ -25,6 +26,7 @@
 		{ key: 'id', label: '#', num: true },
 		{ key: 'title', label: 'Title' },
 		{ key: 'status', label: 'Status' },
+		{ key: 'deploy_state', label: 'Deploy', title: 'deployment state: pending (not live yet) sorts first' },
 		{ key: 'files', label: 'Files', num: true },
 		{ key: 'adds', label: '+', num: true, title: 'lines added' },
 		{ key: 'dels', label: '−', num: true, title: 'lines removed' },
@@ -57,8 +59,12 @@
 		if (sortKey === k) desc = !desc; else { sortKey = k; desc = cols.find((c) => c.key === k)?.num || /_at$/.test(String(k)) ? true : false; }
 	}
 	const order: Record<string, number> = { open: 0, changes: 1, approved: 2, merged: 3, closed: 4 };
+	// deployment state (guy 12-02): pending = not live yet, which may block an agent, so it sorts first
+	const deployOrder: Record<string, number> = { pending: 0, live: 1, not_deployed: 2 };
+	const deployLabel = (r: R) => r.deploy_state === 'live' ? `Live${r.deploy_env && r.deploy_env !== 'prod' ? ` (${r.deploy_env})` : ''}`
+		: r.deploy_state === 'pending' ? 'Pending' : 'Not deployed';
 	const val = (r: R, k: Key): string | number =>
-		k === 'size' ? r.adds + r.dels : k === 'status' ? order[r.status] ?? 9 : k === 'task_path' ? (r.task_path ?? '') : (r[k] as string | number) ?? '';
+		k === 'size' ? r.adds + r.dels : k === 'status' ? order[r.status] ?? 9 : k === 'deploy_state' ? deployOrder[r.deploy_state] ?? 9 : k === 'task_path' ? (r.task_path ?? '') : (r[k] as string | number) ?? '';
 	const shown = $derived.by(() => {
 		const needle = q.trim().toLowerCase();
 		const f = needle ? rows.filter((r) => [r.title, r.agent, r.repo, r.repo_name, r.branch, r.task_path ?? '', String(r.id), r.status].join(' ').toLowerCase().includes(needle)) : rows;
@@ -75,17 +81,21 @@
 		for (const r of rows) if (r.status === 'open' && r.adds + r.dels < 500) m.set(r.repo_name, [...(m.get(r.repo_name) ?? []), r]);
 		return [...m.entries()].filter(([, rs]) => rs.length > 1).sort((x, y) => y[1].length - x[1].length);
 	});
+	const pendingN = $derived(rows.filter((r) => r.deploy_state === 'pending').length);
+	function pendingFirst() { sortKey = 'deploy_state'; desc = false; }
 	const smallOpen = $derived(rows.filter((r) => r.status === 'open' && r.adds + r.dels < 500).length);
 	const totals = $derived({ n: shown.length, files: shown.reduce((s, r) => s + r.files, 0), adds: shown.reduce((s, r) => s + r.adds, 0),
 		dels: shown.reduce((s, r) => s + r.dels, 0) });
 </script>
 
 <h1>Code reviews</h1>
-<p class="muted small">Agents commit to a branch and submit it with <code>board review submit</code>. Click a review to read the diff,
-	comment on lines, and approve (the agent merges and pushes) or request changes. Click a column header to sort.</p>
+<p class="muted small">Deploy first, review after: agents put a change live, then submit it with <code>board review submit</code>.
+	Click a review to read the diff, comment on lines, and approve (closes it) or request changes (the agent fixes forward).
+	<b>Deploy</b> shows where a change runs: <i>Live</i>, or <i>Pending</i> (not live yet, may be blocking an agent). Click a column header to sort.</p>
 <div class="bar">
 	<input type="search" placeholder="filter: title, agent, project, branch, task…" bind:value={q} />
 	<label class="small"><input type="checkbox" bind:checked={showClosed} /> include merged / closed</label>
+	{#if pendingN}<button class="small linkish" onclick={pendingFirst} title="sort by deployment state, not-live first">{pendingN} not live yet ↑</button>{/if}
 	<span class="muted small">{totals.n} review{totals.n === 1 ? '' : 's'} · {totals.files} files · <span class="plus">+{totals.adds}</span> <span class="minus">−{totals.dels}</span></span>
 </div>
 {#if error}<p class="error">{error}</p>{/if}
@@ -112,6 +122,7 @@
 					<td class="num"><a href="/reviews/{r.id}">{r.id}</a></td>
 					<td class="title"><a href="/reviews/{r.id}">{r.title}</a></td>
 					<td><span class="badge s-{r.status}">{label[r.status]}</span></td>
+					<td><span class="badge d-{r.deploy_state}" title={r.deployed_at ? `deployed ${fmtTime(r.deployed_at)}${r.deploy_env ? ` to ${r.deploy_env}` : ''}` : r.deploy_state === 'pending' ? 'not live yet' : 'closed without going live'}>{deployLabel(r)}</span></td>
 					<td class="num">{r.files}</td>
 					<td class="num plus">+{r.adds}</td>
 					<td class="num minus">−{r.dels}</td>
@@ -135,6 +146,9 @@
 
 <style>
 	.small { font-size: 0.8rem; }
+	.d-live { background: #dafbe1; color: #116329; } .d-pending { background: #fff8c5; color: #7d4e00; font-weight: 600; }
+	.linkish { background: none; border: 1px solid var(--border, #d0d7de); border-radius: 1em; padding: 0.1rem 0.6rem; cursor: pointer; color: #7d4e00; }
+	.d-not_deployed { background: #eaeef2; color: #57606a; }
 	.batches { margin: 0.2rem 0 0.6rem; }
 	.bar { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center; margin: 0.6rem 0; }
 	.bar input[type='search'] { flex: 1 1 16rem; max-width: 28rem; }
