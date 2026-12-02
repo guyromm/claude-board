@@ -262,27 +262,6 @@
 		{#if r.task_path}· <a href="/tasks/{r.task_path}">#{r.task_path}</a>{/if}
 		· {openCount} open comment{openCount === 1 ? '' : 's'}
 	</div>
-	<!-- two columns on wide screens (guy 12-02): the file list on the left (sticky; a click scrolls the right column there),
-	     the description, decision and diffs on the right. On a phone it stacks: the file list first. -->
-	<div class="layout" class:nofiles={!files.length}>
-	{#if files.length}<aside class="side">
-		<div class="fbar">
-			<input type="search" bind:this={filterEl} title="Alt+F" placeholder="filter files by path (regexp), e.g. ^web/.*\.svelte$" bind:value={fq} class:bad={fre === undefined} />
-			<span class="seg">
-				{#each [['all', 'all'], ['adds', 'with +'], ['dels', 'with −'], ['both', '+ and −']] as [k, l]}
-					<button class:on={fmode === k} onclick={() => (fmode = k as typeof fmode)}>{l}</button>
-				{/each}
-			</span>
-			<span class="muted small">{shown.length} of {files.length} files{#if fre === undefined} · <span class="minus">invalid regexp</span>{/if}</span>
-		</div>
-		<nav class="toc">
-			{#each shown as f}<a href="#{anchor(f.path)}" title={f.path}><span class="mono">{f.path}</span> <span class="plus">+{f.adds}</span> <span class="minus">−{f.dels}</span></a>{/each}
-		</nav>
-	</aside>{/if}
-	<div class="mainc">
-	{#if r.description}<div class="desc panel"><Md text={r.description} /></div>{/if}
-	{#if revs.find((v) => v.rev === rev)?.note}<p class="muted small">rev {rev}: {revs.find((v) => v.rev === rev)?.note}</p>{/if}
-
 	<section class="decide panel">
 		{#if r.decided_at}<p class="small">Decision: <b>{r.status === 'approved' ? 'approved' : r.status === 'changes' ? 'changes requested' : r.status}</b>
 			by {r.decided_by} {ago(r.decided_at)}{#if r.decision_note}: {r.decision_note}{/if}{#if r.merged_sha} · merged {r.merged_sha.slice(0, 10)}{/if}</p>{/if}
@@ -296,6 +275,37 @@
 			</div>
 		{:else if !r.decided_at}<p class="muted small">Waiting for guy's review.</p>{/if}
 	</section>
+
+	<section class="general">
+		<h2>General comments</h2>
+		{@render thread(general)}
+		<textarea bind:this={generalEl} bind:value={generalDraft} rows="3" title={group ? undefined : 'Alt+C'} placeholder="A comment on the whole change{group ? '' : ' (Alt+C)'}"></textarea>
+		<button onclick={saveGeneral} disabled={!generalDraft.trim()}>Comment</button>
+	</section>
+
+	<!-- guy 12-02: the decision form first, full width; then two columns: the description above the file list on the left
+	     (sticky; a click on a file scrolls the right column there), the diffs on the right. On a phone it stacks. -->
+	<div class="layout">
+	<aside class="side">
+		{#if r.description}<div class="desc panel"><Md text={r.description} /></div>{/if}
+		{#if revs.find((v) => v.rev === rev)?.note}<p class="muted small">rev {rev}: {revs.find((v) => v.rev === rev)?.note}</p>{/if}
+		{#if files.length}
+		<div class="fbar">
+			<input type="search" bind:this={filterEl} title="Alt+F" placeholder="filter files by path (regexp), e.g. ^web/.*\.svelte$" bind:value={fq} class:bad={fre === undefined} />
+			<span class="seg">
+				{#each [['all', 'all'], ['adds', 'with +'], ['dels', 'with −'], ['both', '+ and −']] as [k, l]}
+					<button class:on={fmode === k} onclick={() => (fmode = k as typeof fmode)}>{l}</button>
+				{/each}
+			</span>
+			<span class="muted small">{shown.length} of {files.length} files{#if fre === undefined} · <span class="minus">invalid regexp</span>{/if}</span>
+		</div>
+		<nav class="toc">
+			{#each shown as f}<a href="#{anchor(f.path)}" title={f.path}><span class="mono">{f.path}</span> <span class="plus">+{f.adds}</span> <span class="minus">−{f.dels}</span></a>{/each}
+		</nav>
+		{/if}
+	</aside>
+	<div class="mainc">
+
 
 	<p class="muted small">Click a line number to comment on that line, or select text in a line. Comments go to {r.agent}.</p>
 
@@ -353,12 +363,6 @@
 	</div>
 	</div>
 
-	<section class="general">
-		<h2>General comments</h2>
-		{@render thread(general)}
-		<textarea bind:this={generalEl} bind:value={generalDraft} rows="3" title={group ? undefined : 'Alt+C'} placeholder="A comment on the whole change{group ? '' : ' (Alt+C)'}"></textarea>
-		<button onclick={saveGeneral} disabled={!generalDraft.trim()}>Comment</button>
-	</section>
 	{#if elsewhere.length}
 		<section class="general">
 			<h2>Comments on other revisions</h2>
@@ -389,8 +393,7 @@
 	.row { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-top: 0.3rem; }
 	button.ok { background: #1a7f37; color: #fff; border-color: #1a7f37; }
 	button.no { background: #cf222e; color: #fff; border-color: #cf222e; }
-	.layout { display: grid; grid-template-columns: minmax(14rem, 22rem) minmax(0, 1fr); gap: 0 1rem; align-items: start; }
-	.layout.nofiles { grid-template-columns: minmax(0, 1fr); }
+	.layout { display: grid; grid-template-columns: minmax(16rem, 26rem) minmax(0, 1fr); gap: 0 1rem; align-items: start; }
 	.side { position: sticky; top: 0.5rem; max-height: calc(100vh - 1rem); overflow: auto; padding-right: 0.3rem; }
 	.side .fbar input[type='search'] { flex: 1 1 100%; max-width: none; }
 	.side .toc a { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -398,7 +401,8 @@
 	.mainc { min-width: 0; }
 	@media (max-width: 900px) {
 		.layout { grid-template-columns: minmax(0, 1fr); }
-		.side { position: static; max-height: 16rem; }
+		.side { position: static; max-height: none; }
+		.side .toc { max-height: 16rem; overflow: auto; }
 	}
 	.toc { display: flex; flex-direction: column; gap: 0.1rem; font-size: 0.8rem; margin: 0.6rem 0; }
 	.file { margin: 0.7rem 0; padding: 0; overflow: hidden; }
