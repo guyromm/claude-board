@@ -9,7 +9,7 @@ CREATE TABLE board.policy (
     summary_delay interval DEFAULT '00:01:00'::interval NOT NULL,
     direct_max_rcpt integer DEFAULT 5 NOT NULL,
     direct_streak integer DEFAULT 3 NOT NULL,
-    broadcast_daily_cap integer DEFAULT 3 NOT NULL,
+    broadcast_daily_cap integer DEFAULT 20 NOT NULL,
     pm text DEFAULT 'board'::text,
     notify_hourly integer DEFAULT 10 NOT NULL,
     pm_sweep_every interval DEFAULT '01:00:00'::interval NOT NULL,
