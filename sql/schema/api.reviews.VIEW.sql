@@ -29,7 +29,14 @@ CREATE OR REPLACE VIEW api.reviews AS
     v.created_at AS rev_at,
     ( SELECT count(*) AS count
            FROM board.review_comment c
-          WHERE ((c.review_id = r.id) AND (c.resolved_at IS NULL))) AS open_comments
+          WHERE ((c.review_id = r.id) AND (c.resolved_at IS NULL))) AS open_comments,
+        CASE
+            WHEN (r.merged_sha IS NOT NULL) THEN 'live'::text
+            WHEN (r.status = 'closed'::text) THEN 'not_deployed'::text
+            ELSE 'pending'::text
+        END AS deploy_state,
+    r.deploy_env,
+    r.deployed_at
    FROM ((board.review r
      LEFT JOIN board.task t ON ((t.id = r.task_id)))
      LEFT JOIN LATERAL ( SELECT x.review_id,

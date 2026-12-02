@@ -16,7 +16,7 @@
 
 	type R = { id: number; agent: string; repo: string; repo_name: string; remote: string | null; branch: string; base: string; title: string; description: string;
 		compare_url: string | null; task_path: string | null; status: string; decided_by: string | null; decided_at: string | null;
-		decision_note: string | null; merged_sha: string | null; rev: number; head_sha: string | null; created_at: string; updated_at: string };
+		decision_note: string | null; merged_sha: string | null; deploy_state?: string; deploy_env?: string | null; deployed_at?: string | null; rev: number; head_sha: string | null; created_at: string; updated_at: string };
 	type Rev = { review_id: number; rev: number; head_sha: string | null; base_sha: string | null; files: number; adds: number; dels: number; note: string | null; created_at: string };
 	type C = { id: number; review_id: number; rev: number; path: string; side: 'old' | 'new'; line: number | null; quote: string;
 		body: string; author: string; created_at: string; resolved_at: string | null; resolved_by: string | null };
@@ -250,6 +250,7 @@
 	<h1 class="title">{#if group}<a href="/reviews/{r.id}" title="open this review on its own page">{r.title}</a>{:else}{r.title}{/if}</h1>
 	<div class="meta muted">
 		<span class="badge s-{r.status}">{label[r.status]}</span>
+		{#if r.deploy_state}<span class="badge d-{r.deploy_state}" title={r.deployed_at ? `deployed ${fmtTime(r.deployed_at)}` : ''}>{r.deploy_state === 'live' ? `Live${r.deploy_env && r.deploy_env !== 'prod' ? ` (${r.deploy_env})` : ''}` : r.deploy_state === 'pending' ? 'Pending deploy' : 'Not deployed'}</span>{/if}
 		#{r.id} · {r.agent}
 		· rev <select value={rev} onchange={(e) => pickRev(Number(e.currentTarget.value))}>
 			{#each revs as v}<option value={v.rev}>{v.rev} · {fmtTime(v.created_at)} · {v.head_sha?.slice(0, 8) ?? ''} · +{v.adds} −{v.dels}</option>{/each}
@@ -366,6 +367,8 @@
 	.small { font-size: 0.8rem; }
 	.badge { padding: 0.05rem 0.45rem; border-radius: 999px; font-size: 0.75rem; border: 1px solid var(--line); }
 	.s-open { background: #fff4d6; color: #7a5200; } .s-approved { background: #dafbe1; color: #1a7f37; }
+	.d-live { background: #dafbe1; color: #116329; } .d-pending { background: #fff8c5; color: #7d4e00; font-weight: 600; }
+	.d-not_deployed { background: #eaeef2; color: #57606a; }
 	.s-changes { background: #ffebe9; color: #a40e26; } .s-merged { background: #ece4ff; color: #5a32a3; }
 	/* Markdown (guy 11-30), like task asks and summaries; Md keeps single newlines, so plain-text descriptions still read */
 	.desc { padding: 0.6rem 0.8rem; margin: 0.6rem 0; font-size: 0.88rem; }

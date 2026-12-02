@@ -1997,6 +1997,11 @@ CREATE TABLE IF NOT EXISTS board.review (
     updated_at    timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE board.review ADD COLUMN IF NOT EXISTS remote text;  -- origin's URL (no credentials), for the repo name + git UI link
+-- deployment state (guy 12-02): where a change runs. Today the only environment is 'prod' (deploy first, review after);
+-- staging/dev/test can be added later as more values. Set by api.review_done when an agent records the change as live.
+ALTER TABLE board.review ADD COLUMN IF NOT EXISTS deploy_env text;
+ALTER TABLE board.review ADD COLUMN IF NOT EXISTS deployed_at timestamptz;
+UPDATE board.review SET deploy_env = 'prod' WHERE merged_sha IS NOT NULL AND deploy_env IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS review_live ON board.review (agent, repo, branch) WHERE status IN ('open', 'approved', 'changes');
 CREATE TABLE IF NOT EXISTS board.review_rev (
     review_id  bigint NOT NULL REFERENCES board.review ON DELETE CASCADE,
@@ -2054,7 +2059,10 @@ SELECT r.id, r.agent, r.repo, r.branch, r.base, r.title, r.description, r.compar
        r.remote, coalesce(board.remote_repo(r.remote), r.repo) AS repo_name,
        r.status, r.decided_by, r.decided_at, r.decision_note, r.merged_sha, r.created_at, r.updated_at,
        v.rev, v.head_sha, v.files, v.adds, v.dels, v.created_at AS rev_at,
-       (SELECT count(*) FROM board.review_comment c WHERE c.review_id = r.id AND c.resolved_at IS NULL) AS open_comments
+       (SELECT count(*) FROM board.review_comment c WHERE c.review_id = r.id AND c.resolved_at IS NULL) AS open_comments,
+       -- deploy_state: live = running in deploy_env; pending = not deployed yet; not_deployed = closed without going live
+       CASE WHEN r.merged_sha IS NOT NULL THEN 'live' WHEN r.status = 'closed' THEN 'not_deployed' ELSE 'pending' END AS deploy_state,
+       r.deploy_env, r.deployed_at
 FROM board.review r
 LEFT JOIN board.task t ON t.id = r.task_id
 LEFT JOIN LATERAL (SELECT * FROM board.review_rev x WHERE x.review_id = r.id ORDER BY x.rev DESC LIMIT 1) v ON true;
@@ -2263,12 +2271,15 @@ BEGIN
     -- then closes it as merged (review_decide).
     IF st = 'merged' AND r.status <> 'approved' THEN
         UPDATE review x SET merged_sha = coalesce(nullif(btrim(review_done.sha), ''), x.merged_sha, 'live'), updated_at = now(),
+               deploy_env = coalesce(x.deploy_env, 'prod'), deployed_at = coalesce(x.deployed_at, now()),
                decision_note = coalesce(x.decision_note || E'\n', '') || coalesce(nullif(btrim(review_done.note), ''), '')
         WHERE x.id = r.id;
         RETURN format('review #%s recorded as live (merged %s); guy''s decision is still to come -- %s',
                       r.id, coalesce(nullif(btrim(review_done.sha), ''), r.merged_sha, '?'), board.review_url(r.id));
     END IF;
     UPDATE review x SET status = st, merged_sha = coalesce(nullif(btrim(review_done.sha), ''), x.merged_sha), updated_at = now(),
+           deploy_env = CASE WHEN st = 'merged' THEN coalesce(x.deploy_env, 'prod') ELSE x.deploy_env END,
+           deployed_at = CASE WHEN st = 'merged' THEN coalesce(x.deployed_at, now()) ELSE x.deployed_at END,
            decision_note = coalesce(x.decision_note || E'\n', '') || coalesce(nullif(btrim(review_done.note), ''), '')
     WHERE x.id = r.id;
     PERFORM board.review_clear_flags(r.id);

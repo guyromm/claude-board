@@ -16,12 +16,15 @@ BEGIN
     -- then closes it as merged (review_decide).
     IF st = 'merged' AND r.status <> 'approved' THEN
         UPDATE review x SET merged_sha = coalesce(nullif(btrim(review_done.sha), ''), x.merged_sha, 'live'), updated_at = now(),
+               deploy_env = coalesce(x.deploy_env, 'prod'), deployed_at = coalesce(x.deployed_at, now()),
                decision_note = coalesce(x.decision_note || E'\n', '') || coalesce(nullif(btrim(review_done.note), ''), '')
         WHERE x.id = r.id;
         RETURN format('review #%s recorded as live (merged %s); guy''s decision is still to come -- %s',
                       r.id, coalesce(nullif(btrim(review_done.sha), ''), r.merged_sha, '?'), board.review_url(r.id));
     END IF;
     UPDATE review x SET status = st, merged_sha = coalesce(nullif(btrim(review_done.sha), ''), x.merged_sha), updated_at = now(),
+           deploy_env = CASE WHEN st = 'merged' THEN coalesce(x.deploy_env, 'prod') ELSE x.deploy_env END,
+           deployed_at = CASE WHEN st = 'merged' THEN coalesce(x.deployed_at, now()) ELSE x.deployed_at END,
            decision_note = coalesce(x.decision_note || E'\n', '') || coalesce(nullif(btrim(review_done.note), ''), '')
     WHERE x.id = r.id;
     PERFORM board.review_clear_flags(r.id);
