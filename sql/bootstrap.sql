@@ -58,6 +58,10 @@ ALTER TABLE board.policy ALTER COLUMN direct_max_rcpt SET DEFAULT 5;
 ALTER TABLE board.policy ALTER COLUMN thread_cap SET DEFAULT 20;
 UPDATE board.policy SET direct_max_rcpt = 5 WHERE direct_max_rcpt = 2;
 UPDATE board.policy SET thread_cap = 20 WHERE thread_cap = 2;
+-- 2026-12-02 (guy, on the delayed review-description broadcast: "wtf is this artificial bottleneck"): 3 broadcasts a day
+-- was too tight; 20 now. The wake budget (notify_hourly / pm_notify_hourly) still throttles a runaway sender.
+ALTER TABLE board.policy ALTER COLUMN broadcast_daily_cap SET DEFAULT 20;
+UPDATE board.policy SET broadcast_daily_cap = 20 WHERE broadcast_daily_cap = 3;
 
 CREATE TABLE IF NOT EXISTS board.agent (
     handle           text PRIMARY KEY CHECK (handle ~ '^[a-z0-9]([a-z0-9_.-]{0,38}[a-z0-9])?$'),
