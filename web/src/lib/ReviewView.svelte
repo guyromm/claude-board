@@ -154,6 +154,8 @@
 		} catch (e) { cerr = (e as Error).message; } finally { saving = false; }
 	}
 	let generalDraft = $state('');
+	// the general-comment form is rarely used (guy 12-02): folded under the file list until opened (or Alt+C)
+	let generalOpen = $state(false);
 	async function saveGeneral() {
 		if (!generalDraft.trim()) return;
 		try { await api('/rpc/review_comment', { body: { id, body: generalDraft.trim(), rev } }); generalDraft = ''; await loadComments(); }
@@ -200,7 +202,7 @@
 			if (k === 'a' && canDecide) go(() => { if (!deciding) decide('approve'); });
 			else if (k === 'j' && canDecide) go(() => { if (!deciding) decide('changes'); });
 			else if (k === 'f' && filterEl) go(() => { filterEl!.focus(); filterEl!.select(); });
-			else if (k === 'c' && generalEl) go(() => { generalEl!.scrollIntoView({ block: 'center' }); generalEl!.focus(); });
+			else if (k === 'c') { generalOpen = true; go(() => setTimeout(() => { generalEl?.scrollIntoView({ block: 'center' }); generalEl?.focus(); }, 0)); }
 		};
 		window.addEventListener('keydown', onKey, true);
 		return () => window.removeEventListener('keydown', onKey, true);
@@ -276,12 +278,6 @@
 		· {openCount} open comment{openCount === 1 ? '' : 's'}
 	</div>
 
-	<section class="general">
-		<h2>General comments</h2>
-		{@render thread(general)}
-		<textarea bind:this={generalEl} bind:value={generalDraft} rows="3" title={group ? undefined : 'Alt+C'} placeholder="A comment on the whole change{group ? '' : ' (Alt+C)'}"></textarea>
-		<button onclick={saveGeneral} disabled={!generalDraft.trim()}>Comment</button>
-	</section>
 
 	<!-- guy 12-02: the decision form first, full width; then two columns: the description above the file list on the left
 	     (sticky; a click on a file scrolls the right column there), the diffs on the right. On a phone it stacks. -->
@@ -303,6 +299,16 @@
 			{#each shown as f}<a href="#{anchor(f.path)}" title="{f.status === 'renamed' ? `${f.oldPath} → ${f.newPath}` : f.path} (+{f.adds} −{f.dels}{f.status !== 'modified' ? `, ${f.status}` : ''})"><span class="mono fp">{f.path}</span>{#if f.status === 'added'}<span class="ft new">new</span>{:else if f.status === 'deleted'}<span class="ft gone">deleted</span>{:else if f.status === 'renamed'}<span class="ft ren">renamed</span>{/if}<span class="cnt"><span class="plus">+{f.adds}</span> <span class="minus">−{f.dels}</span></span></a>{/each}
 		</nav>
 		{/if}
+		<section class="general">
+			{#if general.length}{@render thread(general)}{/if}
+			{#if generalOpen}
+				<textarea bind:this={generalEl} bind:value={generalDraft} rows="3" title={group ? undefined : 'Alt+C'} placeholder="A comment on the whole change{group ? '' : ' (Alt+C)'}"></textarea>
+				<button onclick={saveGeneral} disabled={!generalDraft.trim()}>Comment</button>
+				<button class="link small" onclick={() => (generalOpen = false)}>cancel</button>
+			{:else}
+				<button class="link small" onclick={() => (generalOpen = true)} title={group ? undefined : 'Alt+C'}>💬 comment on the whole change{general.length ? ` (${general.length})` : ''}</button>
+			{/if}
+		</section>
 	</aside>
 	<div class="mainc">
 
@@ -450,7 +456,7 @@
 	.who { font-size: 0.72rem; }
 	.composer { padding: 0.3rem 0; }
 	.filec { padding: 0.3rem 0.6rem; }
-	.general { margin-top: 1.2rem; }
+	.general { margin-top: 0.6rem; }
 	.general h2 { font-size: 1rem; }
 	.plus { color: #1a7f37; } .minus { color: #cf222e; }
 	@media (prefers-color-scheme: dark) {
