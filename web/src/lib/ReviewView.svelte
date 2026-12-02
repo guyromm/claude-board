@@ -300,7 +300,7 @@
 			<span class="muted small">{shown.length} of {files.length} files{#if fre === undefined} · <span class="minus">invalid regexp</span>{/if}</span>
 		</div>
 		<nav class="toc">
-			{#each shown as f}<a href="#{anchor(f.path)}" title={f.path}><span class="mono">{f.path}</span> <span class="plus">+{f.adds}</span> <span class="minus">−{f.dels}</span></a>{/each}
+			{#each shown as f}<a href="#{anchor(f.path)}" title="{f.status === 'renamed' ? `${f.oldPath} → ${f.newPath}` : f.path} (+{f.adds} −{f.dels}{f.status !== 'modified' ? `, ${f.status}` : ''})"><span class="mono fp">{f.path}</span>{#if f.status === 'added'}<span class="ft new">new</span>{:else if f.status === 'deleted'}<span class="ft gone">deleted</span>{:else if f.status === 'renamed'}<span class="ft ren">renamed</span>{/if}<span class="cnt"><span class="plus">+{f.adds}</span> <span class="minus">−{f.dels}</span></span></a>{/each}
 		</nav>
 		{/if}
 	</aside>
@@ -396,7 +396,11 @@
 	.layout { display: grid; grid-template-columns: minmax(16rem, 26rem) minmax(0, 1fr); gap: 0 1rem; align-items: start; }
 	.side { position: sticky; top: 0.5rem; max-height: calc(100vh - 1rem); overflow: auto; padding-right: 0.3rem; }
 	.side .fbar input[type='search'] { flex: 1 1 100%; max-width: none; }
-	.side .toc a { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.side .toc a { display: flex; gap: 0.35rem; align-items: baseline; white-space: nowrap; }
+	.side .toc .fp { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+	.side .toc .cnt { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+	.ft { flex: 0 0 auto; font-size: 0.68rem; padding: 0 0.35rem; border-radius: 999px; border: 1px solid var(--line); }
+	.ft.new { background: #dafbe1; color: #116329; } .ft.gone { background: #ffebe9; color: #a40e26; } .ft.ren { background: #ddf4ff; color: #0550ae; }
 	.side .toc a.cur { background: var(--hover, #eef2f7); border-radius: 4px; }
 	.mainc { min-width: 0; }
 	@media (max-width: 900px) {
