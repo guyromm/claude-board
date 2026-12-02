@@ -115,7 +115,6 @@
 </script>
 
 <div class="bar">
-	<a href="/reviews" class="small">← Code reviews</a>
 	<label class="small">repo
 		<select bind:value={repo}>
 			<option value="">choose…</option>
