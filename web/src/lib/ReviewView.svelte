@@ -247,6 +247,19 @@
 		{:else}
 			<span class="muted small">no git UI link yet: {r.agent} re-runs <code>board review submit</code> to send its remote</span>
 		{/if}
+		<!-- guy 12-02: the approve / request-changes form on the same row as the repo, branch and git link -->
+		<section class="decide inrow">
+			{#if r.decided_at}<p class="small">Decision: <b>{r.status === 'approved' ? 'approved' : r.status === 'changes' ? 'changes requested' : r.status}</b>
+				by {r.decided_by} {ago(r.decided_at)}{#if r.decision_note}: {r.decision_note}{/if}{#if r.merged_sha} · merged {r.merged_sha.slice(0, 10)}{/if}</p>{/if}
+			{#if isAdmin && !['merged', 'closed'].includes(r.status)}
+				<textarea bind:value={reason} rows="1" placeholder="Note for the agent (required for 'request changes' unless there are open comments)"></textarea>
+				{#if derr}<p class="error">{derr}</p>{/if}
+				<div class="row">
+					<button class="ok" onclick={() => decide('approve')} disabled={deciding} title={group ? undefined : "Alt+A"}>✓ Approve</button>
+					<button class="no" onclick={() => decide('changes')} disabled={deciding} title={group ? undefined : "Alt+J"}>✗ Request changes</button>
+				</div>
+			{:else if !r.decided_at}<p class="muted small">Waiting for guy's review.</p>{/if}
+		</section>
 	</div>
 	<h1 class="title">{#if group}<a href="/reviews/{r.id}" title="open this review on its own page">{r.title}</a>{:else}{r.title}{/if}</h1>
 	<div class="meta muted">
@@ -262,19 +275,6 @@
 		{#if r.task_path}· <a href="/tasks/{r.task_path}">#{r.task_path}</a>{/if}
 		· {openCount} open comment{openCount === 1 ? '' : 's'}
 	</div>
-	<section class="decide panel">
-		{#if r.decided_at}<p class="small">Decision: <b>{r.status === 'approved' ? 'approved' : r.status === 'changes' ? 'changes requested' : r.status}</b>
-			by {r.decided_by} {ago(r.decided_at)}{#if r.decision_note}: {r.decision_note}{/if}{#if r.merged_sha} · merged {r.merged_sha.slice(0, 10)}{/if}</p>{/if}
-		{#if isAdmin && !['merged', 'closed'].includes(r.status)}
-			<textarea bind:value={reason} rows="2" placeholder="Note for the agent (required for 'request changes' unless there are open comments)"></textarea>
-			{#if derr}<p class="error">{derr}</p>{/if}
-			<div class="row">
-				<button class="ok" onclick={() => decide('approve')} disabled={deciding} title={group ? undefined : "Alt+A"}>✓ Approve</button>
-				<button class="no" onclick={() => decide('changes')} disabled={deciding} title={group ? undefined : "Alt+J"}>✗ Request changes</button>
-				<span class="muted small">{r.agent} gets a board message either way.{#if !group} Keys: Alt+A approve · Alt+J request changes · Alt+F filter · Alt+C comment{/if}</span>
-			</div>
-		{:else if !r.decided_at}<p class="muted small">Waiting for guy's review.</p>{/if}
-	</section>
 
 	<section class="general">
 		<h2>General comments</h2>
@@ -464,8 +464,10 @@
 	.gitbtn { padding: 0.3rem 0.8rem; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; white-space: nowrap;
 		background: color-mix(in srgb, #0969da 10%, transparent); }
 	.rem { overflow-wrap: anywhere; font-size: 0.75rem; }
-	.repo { flex-wrap: nowrap; }
-	@media (max-width: 700px) { .repo { flex-wrap: wrap; } }
+	.repo .decide.inrow { flex: 1 1 26rem; margin: 0; padding: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+	.repo .decide.inrow .row { display: flex; flex: 0 0 auto; gap: 0.4rem; align-items: center; margin: 0; }
+	.repo .decide.inrow textarea { flex: 1 1 14rem; width: auto; min-height: 2rem; resize: vertical; }
+	.repo .decide.inrow p { margin: 0; }
 	.fbar { display: flex; flex-wrap: wrap; gap: 0.5rem 0.8rem; align-items: center; margin: 0.6rem 0 0.3rem; }
 	.fbar input[type='search'] { flex: 1 1 18rem; max-width: 36rem; font-family: var(--mono); font-size: 0.8rem; }
 	.fbar input.bad { outline: 2px solid #cf222e; }
