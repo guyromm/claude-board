@@ -29,9 +29,12 @@
 		const t = setInterval(() => { if (last?.state === 'queued') poll(); }, 3000);
 		return () => clearInterval(t);
 	});
-	async function send(kind: 'choice' | 'text' | 'escape', value?: string) {
+	// v35 (guy 12-06, degoogle): a prompt with no numbered options (a text field, /stats, "press Enter") gets a line
+	// typed straight into it + Enter, or Enter alone; older watchers only answer numbered dialogs
+	const v35 = $derived((agent.watcher_version ?? 0) >= 35);
+	async function send(kind: 'choice' | 'text' | 'type' | 'enter' | 'escape', value?: string) {
 		busy = true; err = '';
-		try { await api('/rpc/send_session_input', { body: { handle: agent.handle, kind, value: value ?? null } }); if (kind === 'text') text = ''; await poll(); }
+		try { await api('/rpc/send_session_input', { body: { handle: agent.handle, kind, value: value ?? null } }); if (kind === 'text' || kind === 'type') text = ''; await poll(); }
 		catch (e) { err = (e as Error).message; } finally { busy = false; }
 	}
 	const fresh = $derived(!!last && Date.now() - new Date(last.updated_at).getTime() < 15 * 60_000);
@@ -51,10 +54,16 @@
 			<input bind:value={text} maxlength="2000" placeholder="Type an answer (picks “{freeOpt.label}”, one line)" />
 			<button disabled={busy || !text.trim() || last?.state === 'queued'}>Send</button>
 		</form>
+	{:else if !choices.length && v35}
+		<form class="row" onsubmit={(e) => { e.preventDefault(); if (text.trim()) send('type', text.trim()); }}>
+			<input bind:value={text} maxlength="2000" placeholder="Type into the prompt (one line, then Enter)" />
+			<button disabled={busy || !text.trim() || last?.state === 'queued'}>Send</button>
+		</form>
 	{/if}
 	<div class="row">
-		<button class="link" onclick={() => send('escape')} disabled={busy || last?.state === 'queued'} title="Esc: cancel the dialog">Esc (cancel the dialog)</button>
-		{#if !options.length}<span class="muted small">No numbered options read from the screen.</span>{/if}
+		{#if !choices.length && v35}<button onclick={() => send('enter')} disabled={busy || last?.state === 'queued'} title="press Enter in the prompt">Enter</button>{/if}
+		<button class="link" onclick={() => send('escape')} disabled={busy || last?.state === 'queued'} title="Esc: cancel the dialog / close the screen">Esc (cancel / close)</button>
+		{#if !options.length}<span class="muted small">No numbered options read from the screen{v35 ? ': type into it, press Enter or Esc.' : ` (watcher v${agent.watcher_version ?? '?'}: needs v35 to type into it).`}</span>{/if}
 	</div>
 	{#if err}<p class="error small">{err}</p>{/if}
 	{#if last && fresh}

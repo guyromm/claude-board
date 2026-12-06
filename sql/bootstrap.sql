@@ -251,6 +251,10 @@ CREATE TABLE IF NOT EXISTS board.input_request (
     updated_at   timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS input_request_handle_idx ON board.input_request (handle, id DESC);
+-- v35 (guy 12-06, degoogle at a prompt with no numbered options): type = a line typed straight into the screen that
+-- hides Claude's input line, then Enter; enter = Enter alone
+ALTER TABLE board.input_request DROP CONSTRAINT IF EXISTS input_request_kind_check;
+ALTER TABLE board.input_request ADD CONSTRAINT input_request_kind_check CHECK (kind IN ('choice', 'text', 'escape', 'type', 'enter'));
 
 -- one row per thread that was summarized or prompted for; written by api.summarize and api.poll
 CREATE TABLE IF NOT EXISTS board.thread_summary (
@@ -1670,6 +1674,14 @@ BEGIN
         IF task_update.needs_human AND length(btrim(task_update.human_reason)) > 1500 THEN
             RAISE EXCEPTION 'human_reason too long (% chars, max 1500)', length(btrim(task_update.human_reason)) USING HINT = 'Markdown, short: goal line, options as a list, **Recommendation**, deadline, where the human acts; background goes in a note or doc:SLUG';
         END IF;
+        -- guy 12-06: "escalate as needs you only those that require real decision (architecture, ops, principal
+        -- approach), 'regular' review ... i will catch by myself at /reviews" (and 15:50Z on #119/27: "already
+        -- merged"). A plain review ask ("**Review:** <url> ...", the old #119/N format) is refused; a review that
+        -- carries a real decision is escalated as that decision (goal, options, recommendation).
+        IF task_update.needs_human AND btrim(task_update.human_reason) ~* '^\**\s*reviews?\s*:?\**\s*:?\s*(<?https?://\S*/reviews/|!?[0-9]+)' THEN
+            RAISE EXCEPTION 'plain code reviews are not escalated to the human (guy 12-06): he reads %/reviews himself', 'https://board.webgma.co.il'
+                USING HINT = 'submit the review and record it live; escalate only a real decision it carries (architecture, ops, approach), written as Goal / options / Recommendation';
+        END IF;
         n.needs_human := task_update.needs_human;
         n.human_reason := CASE WHEN task_update.needs_human THEN btrim(task_update.human_reason) END;
     END IF;
@@ -2498,8 +2510,20 @@ BEGIN
         IF v IS NULL THEN RAISE EXCEPTION 'empty text'; END IF;
         IF length(v) > 2000 THEN RAISE EXCEPTION 'text is longer than 2000 characters'; END IF;
         IF v ~ '[[:cntrl:]]' THEN RAISE EXCEPTION 'one line only: no newlines, tabs or control characters'; END IF;
-    ELSIF send_session_input.kind = 'escape' THEN v := NULL;
-    ELSE RAISE EXCEPTION 'kind must be choice, text or escape';
+    ELSIF send_session_input.kind = 'type' THEN
+        IF coalesce(a.watcher_version, 0) < 35 THEN
+            RAISE EXCEPTION '%''s watcher (v%) can''t type into a prompt yet (needs v35)', a.handle, coalesce(a.watcher_version, 0)
+                USING HINT = 'it self-upgrades within 5 minutes of a new version';
+        END IF;
+        IF v IS NULL THEN RAISE EXCEPTION 'empty text'; END IF;
+        IF length(v) > 2000 THEN RAISE EXCEPTION 'text is longer than 2000 characters'; END IF;
+        IF v ~ '[[:cntrl:]]' THEN RAISE EXCEPTION 'one line only: no newlines, tabs or control characters'; END IF;
+    ELSIF send_session_input.kind IN ('escape', 'enter') THEN
+        IF send_session_input.kind = 'enter' AND coalesce(a.watcher_version, 0) < 35 THEN
+            RAISE EXCEPTION '%''s watcher (v%) can''t press Enter in a prompt yet (needs v35)', a.handle, coalesce(a.watcher_version, 0);
+        END IF;
+        v := NULL;
+    ELSE RAISE EXCEPTION 'kind must be choice, text, type, enter or escape';
     END IF;
     UPDATE board.input_request x SET state = 'cancelled', updated_at = now(), message = 'replaced by a newer answer'
      WHERE x.handle = a.handle AND x.state = 'queued';
