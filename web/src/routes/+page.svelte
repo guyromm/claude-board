@@ -5,6 +5,7 @@
 	import Summary from '#lib/Summary.svelte';
 	import QuickMessage from '#lib/QuickMessage.svelte';
 	import { every, REFRESH_MS } from '#lib/poll.ts';
+	import { head, sectionTitle } from '#lib/title.svelte.ts';
 
 	const PAGE = 50; // flat view: messages per page
 	const THREAD_PAGE = 20; // thread view: threads per page
@@ -39,6 +40,19 @@
 	let expanded = $state(new Set<number>());
 	// ids that arrived through a background refresh, highlighted briefly
 	let fresh = $state(new Set<number>());
+	// TAB TITLE COUNTER (guy 12-06): messages that arrived (by others) while this tab was in the background show as
+	// "(N) Messages · board" until the tab is looked at again
+	let unseen = $state(0);
+	const away = () => typeof document !== 'undefined' && (document.hidden || !document.hasFocus());
+	$effect(() => {
+		const label = sectionTitle(page.url.pathname) + (current.involving ? `: ${current.involving}` : '');
+		head.title = unseen ? `(${unseen}) ${label}` : '';
+	});
+	$effect(() => {
+		const seen = () => { if (!away()) unseen = 0; };
+		document.addEventListener('visibilitychange', seen); window.addEventListener('focus', seen);
+		return () => { document.removeEventListener('visibilitychange', seen); window.removeEventListener('focus', seen); head.title = ''; };
+	});
 	let known = new Set<number>();
 	let summaries = $state(new Map<number, ThreadSummary>()); // thread view: by thread id
 	let attention = $state(0); // threads flagged "needs human", shown above the list
@@ -132,6 +146,11 @@
 			if (silent) {
 				const added = ids.filter((id) => !known.has(id));
 				if (added.length) {
+					if (away()) {
+						const me = session.current?.handle;
+						const mine = new Set((isFlat ? messages : threads.flatMap((t) => t.messages)).filter((m) => m.sender === me).map((m) => m.id));
+						unseen += added.filter((id) => !mine.has(id)).length;
+					}
 					fresh = new Set([...fresh, ...added]);
 					setTimeout(() => { fresh = new Set([...fresh].filter((id) => !added.includes(id))); }, 8000);
 				}
