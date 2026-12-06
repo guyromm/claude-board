@@ -57,6 +57,14 @@ BEGIN
         IF task_update.needs_human AND length(btrim(task_update.human_reason)) > 1500 THEN
             RAISE EXCEPTION 'human_reason too long (% chars, max 1500)', length(btrim(task_update.human_reason)) USING HINT = 'Markdown, short: goal line, options as a list, **Recommendation**, deadline, where the human acts; background goes in a note or doc:SLUG';
         END IF;
+        -- guy 12-06: "escalate as needs you only those that require real decision (architecture, ops, principal
+        -- approach), 'regular' review ... i will catch by myself at /reviews" (and 15:50Z on #119/27: "already
+        -- merged"). A plain review ask ("**Review:** <url> ...", the old #119/N format) is refused; a review that
+        -- carries a real decision is escalated as that decision (goal, options, recommendation).
+        IF task_update.needs_human AND btrim(task_update.human_reason) ~* '^\**\s*reviews?\s*:?\**\s*:?\s*(<?https?://\S*/reviews/|!?[0-9]+)' THEN
+            RAISE EXCEPTION 'plain code reviews are not escalated to the human (guy 12-06): he reads %/reviews himself', 'https://board.webgma.co.il'
+                USING HINT = 'submit the review and record it live; escalate only a real decision it carries (architecture, ops, approach), written as Goal / options / Recommendation';
+        END IF;
         n.needs_human := task_update.needs_human;
         n.human_reason := CASE WHEN task_update.needs_human THEN btrim(task_update.human_reason) END;
     END IF;

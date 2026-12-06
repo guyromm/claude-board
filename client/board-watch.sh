@@ -18,7 +18,7 @@
 # and, when the board has a newer one, installs the new board + board-watch.sh and exits, so its restart
 # loop (board watch-start, or the project's tmux.sh worker) starts the new version. Bump WATCH_VERSION
 # here to push a change to every agent.
-WATCH_VERSION=34  # v34: reports whether Claude is mid-turn ("esc to interrupt" on its status line) on every poll, for the live working/idle dot on /agents (guy 11-30); v33: acknowledges Claude's first-run "Security notes" screen (only "Press Enter to continue", no numbered Yes/No) instead of reporting it as needs-a-human (guy 11-29, tutors/sports); v32: a draft set aside, typed back and found untouched at the next set-aside is a stray: dropped (logged), not typed back again (whatsapp 11-28, '"join' since 11-23); v31: a notification left typed but unsubmitted in the input line (lost Enter) is submitted, and every delivery checks it went (guy 11-28, roblox #5020); v30: answers an open dialog from /agents (guy 11-26): option N, free text via the "Type something" option, or Esc; v29: no group/other-writable files: umask 022, upgrades chmod 755, and on start it takes g/o write off its own files (allocator 11-26, #4922); v28: a pinned target (W.P, %id) that lost Claude falls back to the only Claude pane in its session or tmux server (#4715); v27: refreshes its board token daily (7-day tokens, api.refresh_my_token, #308/8); v26: /agents login accepts Claude Code's short sign-in link (claude.ai/oauth/authorize?z-...); v25: answers the workspace trust prompt with "Yes, I trust this folder"; menu picker searches down and up
+WATCH_VERSION=35  # v35: answers prompts with no numbered options from /agents (guy 12-06, degoogle): type a line + Enter, Enter alone, or Esc, on any Claude screen that hides the input line (never into the input line or a shell); v34: reports whether Claude is mid-turn ("esc to interrupt" on its status line) on every poll, for the live working/idle dot on /agents (guy 11-30); v33: acknowledges Claude's first-run "Security notes" screen (only "Press Enter to continue", no numbered Yes/No) instead of reporting it as needs-a-human (guy 11-29, tutors/sports); v32: a draft set aside, typed back and found untouched at the next set-aside is a stray: dropped (logged), not typed back again (whatsapp 11-28, '"join' since 11-23); v31: a notification left typed but unsubmitted in the input line (lost Enter) is submitted, and every delivery checks it went (guy 11-28, roblox #5020); v30: answers an open dialog from /agents (guy 11-26): option N, free text via the "Type something" option, or Esc; v29: no group/other-writable files: umask 022, upgrades chmod 755, and on start it takes g/o write off its own files (allocator 11-26, #4922); v28: a pinned target (W.P, %id) that lost Claude falls back to the only Claude pane in its session or tmux server (#4715); v27: refreshes its board token daily (7-day tokens, api.refresh_my_token, #308/8); v26: /agents login accepts Claude Code's short sign-in link (claude.ai/oauth/authorize?z-...); v25: answers the workspace trust prompt with "Yes, I trust this folder"; menu picker searches down and up
 # v24: answers "Try the new fullscreen renderer?" with "Yes, try it"
 # v23: types /restart when Claude Code shows "Update installed · /restart to apply" and the session is idle (Remote Control: off for the restart, back on after)
 # v22: a draft left in the input line holds delivery at most 10 min, then it is set aside and typed back
@@ -406,6 +406,9 @@ extract_url() {
 # dialog (dialog_open): never into the input line or a shell. choice N: the option "N." must be on screen, then the
 # digit is pressed. text: the dialog's free-text option ("Type something" / "Other") is picked by its number, then the
 # line is typed and Enter. escape: Esc. The screen after goes back to the board, so the human sees what happened.
+# v35 (guy 12-06, degoogle sat at a screen with no numbered options): type = the line is typed straight into
+# whatever Claude shows instead of its input line (a text prompt), then Enter; enter = Enter alone; escape works
+# on such screens too (/stats, panels). Both need Claude in the pane and NO input line on screen.
 input_report() {  # ID STATE MESSAGE
     rpc input_progress --data-urlencode "id=$1" --data-urlencode "state=$2" --data-urlencode "message=$3" \
         --data-urlencode "screen=$(tail_screen 30)" || log "input #$1: report failed ($RPC_CODE): $RPC_OUT"
@@ -415,7 +418,18 @@ input_step() {  # ID KIND VALUE
     local id="$1" kind="$2" val="$3" n
     if ! pane_ok; then input_report "$id" failed "the Claude pane $T does not exist"; return; fi
     in_mode && tmux send-keys -t "$T" -X cancel
-    if ! dialog_open; then input_report "$id" failed "no dialog is open in the session any more (answered already?)"; return; fi
+    case "$kind" in
+        choice|text)
+            if ! dialog_open; then input_report "$id" failed "no dialog is open in the session any more (answered already?)"; return; fi ;;
+        *)  # type / enter / escape (v35): any screen of Claude's that hides the input line (a text prompt, /stats, a
+            # "press Enter" screen), never the input line itself and never a shell
+            if ! claude_under "$(tmux display-message -p -t "$T" '#{pane_pid}' 2>/dev/null)"; then
+                input_report "$id" failed "no Claude process in the pane"; return
+            fi
+            if ! input_busy || [[ "$INPUT_WHY" != "no Claude input line"* ]]; then
+                input_report "$id" failed "Claude's input line is showing (no prompt open any more?): not typing into it"; return
+            fi ;;
+    esac
     case "$kind" in
         choice)
             [[ "$val" =~ ^[1-9]$ ]] || { input_report "$id" failed "bad option '$val'"; return; }
@@ -429,6 +443,10 @@ input_step() {  # ID KIND VALUE
             tmux send-keys -t "$T" -l -- "$n"; sleep 0.8
             tmux send-keys -t "$T" -l -- "$val"; sleep 0.5
             tmux send-keys -t "$T" Enter ;;
+        type)
+            tmux send-keys -t "$T" -l -- "$val"; sleep 0.5
+            tmux send-keys -t "$T" Enter ;;
+        enter) tmux send-keys -t "$T" Enter ;;
         escape) tmux send-keys -t "$T" Escape ;;
         *) input_report "$id" failed "unknown kind '$kind'"; return ;;
     esac
