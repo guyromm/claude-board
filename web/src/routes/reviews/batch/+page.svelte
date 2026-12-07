@@ -24,8 +24,12 @@
 	let error = $state('');
 	let loaded = $state(false);
 	$effect(() => {
-		api<Row[]>(`/reviews?select=id,agent,repo,repo_name,title,status,adds,dels,files,open_comments&status=eq.open&order=id${ids.length ? `&id=in.(${ids.join(',')})` : ''}`)
-			.then((r) => { rows = r.data; loaded = true; }).catch((e) => (error = e.message));
+		api<Row[]>(`/reviews?select=id,agent,repo,repo_name,title,status,adds,dels,files,open_comments&order=id${ids.length ? `&id=in.(${ids.join(',')})` : '&status=eq.open'}`)
+			.then((r) => {
+				rows = r.data; loaded = true;
+				// picked reviews come in any status: start each in its own tab (approved, changes) instead of Pending
+				if (ids.length) decided = Object.fromEntries(r.data.filter((x) => x.status !== 'open').map((x) => [x.id, x.status]));
+			}).catch((e) => (error = e.message));
 	});
 	$effect(() => {
 		const u = new URLSearchParams();
@@ -37,7 +41,8 @@
 	});
 	$effect(() => { head.title = repo ? `Batch review: ${repo === '*' ? 'all repos' : repo}` : 'Batch review'; });
 
-	const small = $derived(rows.filter((r) => r.adds + r.dels < max));
+	// picked reviews (?ids=) are shown whatever their size
+	const small = $derived(ids.length ? rows : rows.filter((r) => r.adds + r.dels < max));
 	const repos = $derived.by(() => {
 		const m = new Map<string, Row[]>();
 		// by repo_name (from the git remote), not repo (the submitting directory's name: a worktree such as 'wg-night' or

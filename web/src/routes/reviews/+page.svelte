@@ -118,10 +118,12 @@
 </div>
 {#if ids.length}
 	<p class="small picked">Showing only the {ids.length} picked review{ids.length === 1 ? '' : 's'} (any status):
-		<span class="mono">{ids.map((i) => '!' + i).join(' ')}</span> · <button class="small linkish" onclick={() => (ids = [])}>show all</button></p>
+		<span class="mono">{ids.map((i) => '!' + i).join(' ')}</span> ·
+		<a class="go" href="/reviews/batch?repo=*&ids={ids.join(',')}"><b>Review all {ids.length} in succession</b></a> ·
+		<button class="small linkish" onclick={() => (ids = [])}>show all</button></p>
 {/if}
 {#if error}<p class="error">{error}</p>{/if}
-{#if smallOpen > 1}
+{#if smallOpen > 1 && !ids.length}
 	<p class="batches small">Review together (open, under 500 lines): <a href="/reviews/batch?repo=*{idq}"><b>all {smallOpen} on one screen</b></a>
 		{#each batches as [name, rs]} · <a href="/reviews/batch?repo={encodeURIComponent(name)}{idq}"><span class="mono">{name}</span> ({rs.length})</a>{/each}
 		· <a href="/reviews/batch{idq ? '?' + idq.slice(1) : ''}">by repo</a></p>
@@ -180,6 +182,7 @@
 	.tabs { display: flex; gap: 0.3rem; margin: 0.2rem 0 0.5rem; }
 	.tabs a { padding: 0.25rem 0.8rem; border: 1px solid var(--line); border-radius: 6px 6px 0 0; text-decoration: none; font-size: 0.85rem; }
 	.tabs a.on { font-weight: 600; background: color-mix(in srgb, var(--line) 40%, var(--bg, #fff)); }
+	.picked .go { padding: 0.15rem 0.6rem; border-radius: 6px; background: #0969da; color: #fff; text-decoration: none; }
 	.picked { margin: 0.2rem 0 0.5rem; padding: 0.3rem 0.5rem; border-left: 3px solid #0969da; }
 	.batches { margin: 0.2rem 0 0.6rem; }
 	.bar { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center; margin: 0.6rem 0; }
