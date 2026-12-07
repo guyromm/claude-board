@@ -19,7 +19,10 @@ export const primary = (r: GR): string | null => {
 
 // singles = false leaves out reviews with no arrow and no other review in their box: they add nothing a table
 // doesn't show, and the graph stays readable on a phone. Returns the mermaid source and how many were left out.
-export function reviewGraph(all: GR[], titles: Record<string, string>, singles = false): { code: string; hidden: number } {
+// boxes: each box id (as in the SVG) -> every review id inside it, nested boxes included (click a box to select them all)
+export function reviewGraph(all: GR[], titles: Record<string, string>, singles = false):
+	{ code: string; hidden: number; boxes: Record<string, number[]> } {
+	const boxes: Record<string, number[]> = {};
 	const linked = new Set<number>();
 	for (const r of all) if (r.depends_on.length) { linked.add(r.id); for (const d of r.depends_on) linked.add(d); }
 	const per = new Map<string | null, number>();
@@ -46,19 +49,23 @@ export function reviewGraph(all: GR[], titles: Record<string, string>, singles =
 		out.push(`${ind}r${r.id}["${lines.join('<br/>')}"]:::${r.status}`);
 		if (r.deploy_state === 'pending') pend.push(r.id);
 	};
-	const emit = (p: string, ind: string) => {
+	const emit = (p: string, ind: string): number[] => {
 		const t = titles[p];
+		const ids = (groups.get(p) ?? []).map((r) => r.id);
 		out.push(`${ind}subgraph ${gid(p)} ["${esc('#' + p + (t ? ' · ' + cut(t, 60) : ''))}"]`);
 		out.push(`${ind}  direction LR`);
 		for (const r of groups.get(p) ?? []) node(r, ind + '  ');
-		for (const k of (kids.get(p) ?? []).sort(byPath)) emit(k, ind + '  ');
+		for (const k of (kids.get(p) ?? []).sort(byPath)) ids.push(...emit(k, ind + '  '));
 		out.push(`${ind}end`);
+		boxes[gid(p)] = ids;
+		return ids;
 	};
 	for (const p of (kids.get(null) ?? []).sort(byPath)) emit(p, '  ');
 	if (groups.has(null)) {
 		out.push(`  subgraph t_none ["no task"]`, '    direction LR');
 		for (const r of groups.get(null)!) node(r, '    ');
 		out.push('  end');
+		boxes.t_none = groups.get(null)!.map((r) => r.id);
 	}
 	const ghosts = new Set<number>();
 	for (const r of rows) for (const d of r.depends_on) {
@@ -75,5 +82,5 @@ export function reviewGraph(all: GR[], titles: Record<string, string>, singles =
 		'  classDef pending stroke-width:3px,stroke-dasharray:4 2',
 		'  classDef ghost fill:#fff,stroke:#8c959f,stroke-dasharray:3 3,color:#57606a',
 	);
-	return { code: out.join('\n'), hidden: all.length - rows.length };
+	return { code: out.join('\n'), hidden: all.length - rows.length, boxes };
 }
