@@ -20,6 +20,8 @@
 	let graph = $state(sp.get('view') === 'graph');
 	// picked reviews (guy 12-07: select in the graph, then see just those in the table): ?ids=1,2,3, any status
 	let ids = $state<number[]>((sp.get('ids') ?? '').split(',').map(Number).filter((n) => n > 0));
+	// the batch links keep the picked set (guy 12-07: "all 3 on one screen" opened all 144)
+	const idq = $derived(ids.length ? `&ids=${ids.join(',')}` : '');
 	function showPicked(p: number[]) { ids = [...p].sort((a, b) => a - b); graph = false; q = ''; }
 	$effect(() => {
 		const f = ids.length ? `&id=in.(${ids.join(',')})` : showClosed ? '' : '&status=in.(open,approved,changes)';
@@ -120,9 +122,9 @@
 {/if}
 {#if error}<p class="error">{error}</p>{/if}
 {#if smallOpen > 1}
-	<p class="batches small">Review together (open, under 500 lines): <a href="/reviews/batch?repo=*"><b>all {smallOpen} on one screen</b></a>
-		{#each batches as [name, rs]} · <a href="/reviews/batch?repo={encodeURIComponent(name)}"><span class="mono">{name}</span> ({rs.length})</a>{/each}
-		· <a href="/reviews/batch">by repo</a></p>
+	<p class="batches small">Review together (open, under 500 lines): <a href="/reviews/batch?repo=*{idq}"><b>all {smallOpen} on one screen</b></a>
+		{#each batches as [name, rs]} · <a href="/reviews/batch?repo={encodeURIComponent(name)}{idq}"><span class="mono">{name}</span> ({rs.length})</a>{/each}
+		· <a href="/reviews/batch{idq ? '?' + idq.slice(1) : ''}">by repo</a></p>
 {/if}
 {#if graph}
 	<ReviewGraph rows={shown} onshow={showPicked} />
