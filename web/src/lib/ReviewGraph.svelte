@@ -94,7 +94,9 @@
 <div class="pick small">
 	{#if picked.length}
 		<b>{picked.length} selected</b>
-		<button onclick={() => onshow(picked)}>Show in table</button>
+		<!-- a real link (guy 12-07): Ctrl/Cmd/Shift/middle click open it in a new tab; a plain click switches in place -->
+		<a class="btn" href="/reviews?ids={[...picked].sort((a, b) => a - b).join(',')}"
+			onclick={(e) => { if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; e.preventDefault(); onshow(picked); }}>Show in table</a>
 		<button class="plain" onclick={() => (picked = [])}>Clear</button>
 		<span class="muted mono">{picked.map((i) => '!' + i).join(' ')}</span>
 	{:else}<span class="muted">Nothing selected yet.</span>{/if}
@@ -108,6 +110,7 @@
 <style>
 	.pick { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 0.3rem 0.6rem; align-items: center;
 		padding: 0.3rem 0.5rem; margin: 0.3rem 0; background: var(--bg, #fff); border: 1px solid var(--line); border-radius: 6px; }
+	.pick .btn { padding: 0.15rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; background: color-mix(in srgb, #0969da 12%, transparent); }
 	.pick .plain { background: none; border: none; text-decoration: underline; cursor: pointer; }
 	.graph :global(g.node.picked rect), .graph :global(g.node.picked polygon) { stroke: #0969da !important; stroke-width: 4px !important; stroke-dasharray: none !important; }
 	.graph :global(.rp) { font-size: 1.15em; font-weight: 700; letter-spacing: 0.01em; }
