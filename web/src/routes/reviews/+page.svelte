@@ -18,8 +18,11 @@
 	let q = $state(sp.get('q') ?? '');
 	// graph view (guy 12-07): the same filtered reviews as a tree, grouped by task, arrows = depends on (?view=graph)
 	let graph = $state(sp.get('view') === 'graph');
+	// picked reviews (guy 12-07: select in the graph, then see just those in the table): ?ids=1,2,3, any status
+	let ids = $state<number[]>((sp.get('ids') ?? '').split(',').map(Number).filter((n) => n > 0));
+	function showPicked(p: number[]) { ids = [...p].sort((a, b) => a - b); graph = false; q = ''; }
 	$effect(() => {
-		const f = showClosed ? '' : '&status=in.(open,approved,changes)';
+		const f = ids.length ? `&id=in.(${ids.join(',')})` : showClosed ? '' : '&status=in.(open,approved,changes)';
 		api<R[]>(`/reviews?select=id,agent,repo,repo_name,branch,base,title,status,rev,adds,dels,files,open_comments,created_at,updated_at,rev_at,task_path,decided_by,deploy_state,deploy_env,deployed_at,task_paths,depends_on,needed_by${f}`)
 			.then((r) => (rows = r.data)).catch((e) => (error = e.message));
 	});
@@ -58,6 +61,7 @@
 		if (q.trim()) u.set('q', q.trim());
 		if (showClosed) u.set('closed', '1');
 		if (graph) u.set('view', 'graph');
+		if (ids.length) u.set('ids', ids.join(','));
 		const next = u.toString() ? `?${u}` : '';
 		// shallow: updates the address bar only (no navigation, so the filter box keeps focus while typing)
 		if (next !== location.search) replaceState(`/reviews${next}`, {});
@@ -96,6 +100,11 @@
 </script>
 
 <h1>Code reviews</h1>
+<nav class="tabs">
+	<a href="/reviews" class:on={!graph} onclick={(e) => { e.preventDefault(); graph = false; }}>Table</a>
+	<a href="/reviews?view=graph" class:on={graph} onclick={(e) => { e.preventDefault(); graph = true; }}
+		title="the reviews as a tree: grouped by task, arrows show which review builds on which">Graph by task</a>
+</nav>
 <p class="muted small">Deploy first, review after: agents put a change live, then submit it with <code>board review submit</code>.
 	Click a review to read the diff, comment on lines, and approve (closes it) or request changes (the agent fixes forward).
 	<b>Deploy</b> shows where a change runs: <i>Live</i>, or <i>Pending</i> (not live yet, may be blocking an agent). Click a column header to sort.</p>
@@ -105,6 +114,10 @@
 	{#if pendingN}<button class="small linkish" onclick={pendingFirst} title="sort by deployment state, not-live first">{pendingN} not live yet ↑</button>{/if}
 	<span class="muted small">{totals.n} review{totals.n === 1 ? '' : 's'} · {totals.files} files · <span class="plus">+{totals.adds}</span> <span class="minus">−{totals.dels}</span></span>
 </div>
+{#if ids.length}
+	<p class="small picked">Showing only the {ids.length} picked review{ids.length === 1 ? '' : 's'} (any status):
+		<span class="mono">{ids.map((i) => '!' + i).join(' ')}</span> · <button class="small linkish" onclick={() => (ids = [])}>show all</button></p>
+{/if}
 {#if error}<p class="error">{error}</p>{/if}
 {#if smallOpen > 1}
 	<p class="batches small">Review together (open, under 500 lines): <a href="/reviews/batch?repo=*"><b>all {smallOpen} on one screen</b></a>
@@ -112,7 +125,7 @@
 		· <a href="/reviews/batch">by repo</a></p>
 {/if}
 {#if graph}
-	<ReviewGraph rows={shown} />
+	<ReviewGraph rows={shown} onshow={showPicked} />
 {:else}
 <div class="wrap panel">
 	<table>
@@ -162,6 +175,10 @@
 	.d-live { background: #dafbe1; color: #116329; } .d-pending { background: #fff8c5; color: #7d4e00; font-weight: 600; }
 	.linkish { background: none; border: 1px solid var(--border, #d0d7de); border-radius: 1em; padding: 0.1rem 0.6rem; cursor: pointer; color: #7d4e00; }
 	.d-not_deployed { background: #eaeef2; color: #57606a; }
+	.tabs { display: flex; gap: 0.3rem; margin: 0.2rem 0 0.5rem; }
+	.tabs a { padding: 0.25rem 0.8rem; border: 1px solid var(--line); border-radius: 6px 6px 0 0; text-decoration: none; font-size: 0.85rem; }
+	.tabs a.on { font-weight: 600; background: color-mix(in srgb, var(--line) 40%, var(--bg, #fff)); }
+	.picked { margin: 0.2rem 0 0.5rem; padding: 0.3rem 0.5rem; border-left: 3px solid #0969da; }
 	.batches { margin: 0.2rem 0 0.6rem; }
 	.bar { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center; margin: 0.6rem 0; }
 	.bar input[type='search'] { flex: 1 1 16rem; max-width: 28rem; }
