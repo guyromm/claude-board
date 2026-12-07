@@ -15,6 +15,14 @@
 		picked = all ? picked.filter((i) => !ids.includes(i)) : [...new Set([...picked, ...ids])];
 	};
 	let nodes = new Map<number, SVGGElement>();
+	// hover text (guy 12-07): the full title, which the boxes cut short. An SVG <title> is the native tooltip.
+	function tip(el: Element, text: string) {
+		const t = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+		t.textContent = text;
+		el.prepend(t);
+		// htmlLabels put the text in a foreignObject (HTML), where the SVG <title> may not show: title= there too
+		for (const d of el.querySelectorAll('foreignObject > div')) (d as HTMLElement).title = text;
+	}
 	// mark the selected nodes in the SVG (re-run on every selection change and after each redraw)
 	let drawn = $state(0);
 	$effect(() => {
@@ -59,6 +67,9 @@
 				if (!m) continue;
 				const id = Number(m[1]);
 				nodes.set(id, el);
+				const r = rows.find((x) => x.id === id);
+				tip(el, r ? `!${r.id} ${r.repo_name} (${r.status}${r.deploy_state === 'pending' ? ', not live yet' : ''})\n${r.title}`
+					+ (r.task_paths.length ? `\ntasks: ${r.task_paths.map((t) => '#' + t).join(', ')}` : '') : `!${id} (outside the filter)`);
 				el.style.cursor = 'pointer';
 				el.addEventListener('click', () => toggle([id]));
 			}
@@ -67,6 +78,8 @@
 				const label = el.querySelector<SVGGElement>('.cluster-label');
 				if (!m || !label) continue;
 				const ids = g.boxes[m[1]] ?? [];
+				const path = m[1] === 't_none' ? null : m[1].slice(2).replaceAll('_', '/');
+				tip(label, path ? `#${path}${titles[path] ? ' · ' + titles[path] : ''}\n${ids.length} review${ids.length === 1 ? '' : 's'}: click to select them all` : 'reviews that name no task');
 				label.style.cursor = 'pointer';
 				label.addEventListener('click', () => toggle(ids));
 			}
