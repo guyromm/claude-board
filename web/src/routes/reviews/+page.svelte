@@ -2,6 +2,7 @@
 	import { api, ago, fmtTime } from '#lib/api.svelte.ts';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
+	import ReviewGraph from '#lib/ReviewGraph.svelte';
 
 	type R = { id: number; agent: string; repo: string; repo_name: string; branch: string; base: string; title: string; status: string;
 		rev: number; adds: number; dels: number; files: number; open_comments: number; created_at: string; updated_at: string;
@@ -15,6 +16,8 @@
 	const sp = page.url.searchParams;
 	let showClosed = $state(sp.get('closed') === '1');
 	let q = $state(sp.get('q') ?? '');
+	// graph view (guy 12-07): the same filtered reviews as a tree, grouped by task, arrows = depends on (?view=graph)
+	let graph = $state(sp.get('view') === 'graph');
 	$effect(() => {
 		const f = showClosed ? '' : '&status=in.(open,approved,changes)';
 		api<R[]>(`/reviews?select=id,agent,repo,repo_name,branch,base,title,status,rev,adds,dels,files,open_comments,created_at,updated_at,rev_at,task_path,decided_by,deploy_state,deploy_env,deployed_at,task_paths,depends_on,needed_by${f}`)
@@ -54,6 +57,7 @@
 		if (!desc) u.set('dir', 'asc');
 		if (q.trim()) u.set('q', q.trim());
 		if (showClosed) u.set('closed', '1');
+		if (graph) u.set('view', 'graph');
 		const next = u.toString() ? `?${u}` : '';
 		// shallow: updates the address bar only (no navigation, so the filter box keeps focus while typing)
 		if (next !== location.search) replaceState(`/reviews${next}`, {});
@@ -107,6 +111,9 @@
 		{#each batches as [name, rs]} · <a href="/reviews/batch?repo={encodeURIComponent(name)}"><span class="mono">{name}</span> ({rs.length})</a>{/each}
 		· <a href="/reviews/batch">by repo</a></p>
 {/if}
+{#if graph}
+	<ReviewGraph rows={shown} />
+{:else}
 <div class="wrap panel">
 	<table>
 		<thead>
@@ -148,6 +155,7 @@
 		</tbody>
 	</table>
 </div>
+{/if}
 
 <style>
 	.small { font-size: 0.8rem; }
