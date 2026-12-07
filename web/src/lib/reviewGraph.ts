@@ -1,0 +1,79 @@
+// Mermaid source for the /reviews graph view (guy 12-07). Pure, so it can be tested outside the browser.
+export type GR = { id: number; repo_name: string; title: string; status: string; deploy_state: string; task_path: string | null;
+	task_paths: string[]; depends_on: number[] };
+
+const gid = (p: string | null) => (p ? 't_' + p.replaceAll('/', '_') : 't_none');
+// labels are HTML (htmlLabels; mermaid's DOMPurify cleans them): escape as HTML. Mermaid's own '#quot;' entities
+// rendered as garbage in 12.4, and a '#name;' run in a title would be read as one, so break that pattern too.
+const esc = (s: string) => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+	.replace(/#(\w+;)/g, '#\u200b$1');
+const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+
+// the box a review sits in: its first real task. #119/N is every agent's standing code-review subtask (where
+// --task usually points), so it only counts when the review names no other task.
+const umbrella = (p: string) => p === '119' || p.startsWith('119/');
+export const primary = (r: GR): string | null => {
+	const ps = [...(r.task_path ? [r.task_path] : []), ...r.task_paths];
+	return ps.find((p) => !umbrella(p)) ?? ps[0] ?? null;
+};
+
+// singles = false leaves out reviews with no arrow and no other review in their box: they add nothing a table
+// doesn't show, and the graph stays readable on a phone. Returns the mermaid source and how many were left out.
+export function reviewGraph(all: GR[], titles: Record<string, string>, singles = false): { code: string; hidden: number } {
+	const linked = new Set<number>();
+	for (const r of all) if (r.depends_on.length) { linked.add(r.id); for (const d of r.depends_on) linked.add(d); }
+	const per = new Map<string | null, number>();
+	for (const r of all) per.set(primary(r), (per.get(primary(r)) ?? 0) + 1);
+	const rows = singles ? all : all.filter((r) => linked.has(r.id) || (primary(r) !== null && per.get(primary(r))! > 1));
+	const shown = new Set(rows.map((r) => r.id));
+	const groups = new Map<string | null, GR[]>();
+	for (const r of rows) { const p = primary(r); groups.set(p, [...(groups.get(p) ?? []), r]); }
+	// nest a task box inside the nearest ancestor task that has its own box
+	const parentOf = (p: string): string | null => {
+		const parts = p.split('/');
+		for (let i = parts.length - 1; i > 0; i--) { const a = parts.slice(0, i).join('/'); if (groups.has(a)) return a; }
+		return null;
+	};
+	const kids = new Map<string | null, string[]>();
+	for (const p of groups.keys()) if (p) { const a = parentOf(p); kids.set(a, [...(kids.get(a) ?? []), p]); }
+	const byPath = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
+	const out: string[] = ['flowchart LR'];
+	const pend: number[] = [];
+	const node = (r: GR, ind: string) => {
+		const also = r.task_paths.filter((t) => t !== primary(r) && !umbrella(t));
+		const lines = [`<b>!${r.id}</b> ${esc(r.repo_name)}`, esc(cut(r.title, 48))];
+		if (also.length) lines.push(`also ${also.map((t) => '#' + t).join(', ')}`);
+		out.push(`${ind}r${r.id}["${lines.join('<br/>')}"]:::${r.status}`);
+		if (r.deploy_state === 'pending') pend.push(r.id);
+	};
+	const emit = (p: string, ind: string) => {
+		const t = titles[p];
+		out.push(`${ind}subgraph ${gid(p)} ["${esc('#' + p + (t ? ' · ' + cut(t, 60) : ''))}"]`);
+		out.push(`${ind}  direction LR`);
+		for (const r of groups.get(p) ?? []) node(r, ind + '  ');
+		for (const k of (kids.get(p) ?? []).sort(byPath)) emit(k, ind + '  ');
+		out.push(`${ind}end`);
+	};
+	for (const p of (kids.get(null) ?? []).sort(byPath)) emit(p, '  ');
+	if (groups.has(null)) {
+		out.push(`  subgraph t_none ["no task"]`, '    direction LR');
+		for (const r of groups.get(null)!) node(r, '    ');
+		out.push('  end');
+	}
+	const ghosts = new Set<number>();
+	for (const r of rows) for (const d of r.depends_on) {
+		if (!shown.has(d)) { if (!ghosts.has(d)) out.push(`  r${d}["!${d}"]:::ghost`); ghosts.add(d); }
+		out.push(`  r${d} --> r${r.id}`);
+	}
+	for (const id of pend) out.push(`  class r${id} pending`);
+	out.push(
+		'  classDef open fill:#fff4d6,stroke:#d4a72c,color:#7a5200',
+		'  classDef approved fill:#dafbe1,stroke:#4ac26b,color:#1a7f37',
+		'  classDef changes fill:#ffebe9,stroke:#ff8182,color:#a40e26',
+		'  classDef merged fill:#ece4ff,stroke:#a475f9,color:#5a32a3',
+		'  classDef closed fill:#eaeef2,stroke:#8c959f,color:#57606a',
+		'  classDef pending stroke-width:3px,stroke-dasharray:4 2',
+		'  classDef ghost fill:#fff,stroke:#8c959f,stroke-dasharray:3 3,color:#57606a',
+	);
+	return { code: out.join('\n'), hidden: all.length - rows.length };
+}
