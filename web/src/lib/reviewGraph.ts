@@ -44,7 +44,9 @@ export function reviewGraph(all: GR[], titles: Record<string, string>, singles =
 	const pend: number[] = [];
 	const node = (r: GR, ind: string) => {
 		const also = r.task_paths.filter((t) => t !== primary(r) && !umbrella(t));
-		const lines = [`<b>!${r.id}</b> ${esc(r.repo_name)}`, esc(cut(r.title, 48))];
+		// repo first and prominent (guy 12-07): a task box often mixes several repos
+		const lines = [`<span class='rp'>${esc(r.repo_name.replace(/^[^/]+\//, ''))}</span>`,
+			`<b>!${r.id}</b> ${esc(cut(r.title, 48))}`];
 		if (also.length) lines.push(`also ${also.map((t) => '#' + t).join(', ')}`);
 		out.push(`${ind}r${r.id}["${lines.join('<br/>')}"]:::${r.status}`);
 		if (r.deploy_state === 'pending') pend.push(r.id);

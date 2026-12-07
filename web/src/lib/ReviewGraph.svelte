@@ -97,6 +97,7 @@
 		padding: 0.3rem 0.5rem; margin: 0.3rem 0; background: var(--bg, #fff); border: 1px solid var(--line); border-radius: 6px; }
 	.pick .plain { background: none; border: none; text-decoration: underline; cursor: pointer; }
 	.graph :global(g.node.picked rect), .graph :global(g.node.picked polygon) { stroke: #0969da !important; stroke-width: 4px !important; stroke-dasharray: none !important; }
+	.graph :global(.rp) { font-size: 1.15em; font-weight: 700; letter-spacing: 0.01em; }
 	.graph { overflow: auto; padding: 0.5rem; max-height: 80vh; background: #fff; }
 	.small { font-size: 0.8rem; }
 </style>
