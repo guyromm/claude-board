@@ -18,17 +18,20 @@
 	const sp = page.url.searchParams;
 	let repo = $state(sp.get('repo') ?? '');
 	let max = $state(Number(sp.get('max')) > 0 ? Number(sp.get('max')) : 500);
+	// ?ids=1,2,3 (guy 12-07): only those reviews, as picked on /reviews (graph -> table -> "all N on one screen")
+	const ids = (sp.get('ids') ?? '').split(',').map(Number).filter((n) => n > 0);
 	let rows = $state<Row[]>([]);
 	let error = $state('');
 	let loaded = $state(false);
 	$effect(() => {
-		api<Row[]>('/reviews?select=id,agent,repo,repo_name,title,status,adds,dels,files,open_comments&status=eq.open&order=id')
+		api<Row[]>(`/reviews?select=id,agent,repo,repo_name,title,status,adds,dels,files,open_comments&status=eq.open&order=id${ids.length ? `&id=in.(${ids.join(',')})` : ''}`)
 			.then((r) => { rows = r.data; loaded = true; }).catch((e) => (error = e.message));
 	});
 	$effect(() => {
 		const u = new URLSearchParams();
 		if (repo) u.set('repo', repo);
 		if (max !== 500) u.set('max', String(max));
+		if (ids.length) u.set('ids', ids.join(','));
 		const next = u.toString() ? `?${u}` : '';
 		if (next !== location.search) replaceState(`/reviews/batch${next}`, {});
 	});
