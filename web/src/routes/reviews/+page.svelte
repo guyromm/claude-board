@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
 	import ReviewGraph from '#lib/ReviewGraph.svelte';
+	import ReviewTaskTable from '#lib/ReviewTaskTable.svelte';
 
 	type R = { id: number; agent: string; repo: string; repo_name: string; branch: string; base: string; title: string; status: string;
 		rev: number; adds: number; dels: number; files: number; open_comments: number; created_at: string; updated_at: string;
@@ -21,11 +22,13 @@
 	let q = $state(sp.get('q') ?? '');
 	// graph view (guy 12-07): the same filtered reviews as a tree, grouped by task, arrows = depends on (?view=graph)
 	let graph = $state(sp.get('view') === 'graph');
+	// per-task view (guy 12-08): one aggregate row per task group, its reviews on click (?view=tasks)
+	let byTask = $state(sp.get('view') === 'tasks');
 	// picked reviews (guy 12-07: select in the graph, then see just those in the table): ?ids=1,2,3, any status
 	let ids = $state<number[]>((sp.get('ids') ?? '').split(',').map(Number).filter((n) => n > 0));
 	// the batch links keep the picked set (guy 12-07: "all 3 on one screen" opened all 144)
 	const idq = $derived(ids.length ? `&ids=${ids.join(',')}` : '');
-	function showPicked(p: number[]) { ids = [...p].sort((a, b) => a - b); graph = false; q = ''; }
+	function showPicked(p: number[]) { ids = [...p].sort((a, b) => a - b); graph = false; byTask = false; q = ''; }
 	$effect(() => {
 		const f = ids.length ? `&id=in.(${ids.join(',')})` : showClosed ? '' : '&status=in.(open,approved,changes)';
 		api<R[]>(`/reviews?select=id,agent,repo,repo_name,branch,base,title,status,rev,adds,dels,files,open_comments,created_at,updated_at,rev_at,task_path,decided_by,deploy_state,deploy_env,deployed_at,task_paths,depends_on,needed_by${f}`)
@@ -69,7 +72,7 @@
 		if (!desc) u.set('dir', 'asc');
 		if (q.trim()) u.set('q', q.trim());
 		if (showClosed) u.set('closed', '1');
-		if (graph) u.set('view', 'graph');
+		if (graph) u.set('view', 'graph'); else if (byTask) u.set('view', 'tasks');
 		if (ids.length) u.set('ids', ids.join(','));
 		const next = u.toString() ? `?${u}` : '';
 		// shallow: updates the address bar only (no navigation, so the filter box keeps focus while typing)
@@ -110,8 +113,10 @@
 
 <h1>Code reviews</h1>
 <nav class="tabs">
-	<a href="/reviews" class:on={!graph} onclick={(e) => { e.preventDefault(); graph = false; }}>Table</a>
-	<a href="/reviews?view=graph" class:on={graph} onclick={(e) => { e.preventDefault(); graph = true; }}
+	<a href="/reviews" class:on={!graph && !byTask} onclick={(e) => { e.preventDefault(); graph = false; byTask = false; }}>Table</a>
+	<a href="/reviews?view=tasks" class:on={byTask} onclick={(e) => { e.preventDefault(); byTask = true; graph = false; }}
+		title="one row per task: the totals of its reviews, board's pre-review state, and a link to walk them">By task</a>
+	<a href="/reviews?view=graph" class:on={graph} onclick={(e) => { e.preventDefault(); graph = true; byTask = false; }}
 		title="the reviews as a tree: grouped by task, arrows show which review builds on which">Graph by task</a>
 </nav>
 <p class="muted small">Deploy first, review after: agents put a change live, then submit it with <code>board review submit</code>.
@@ -137,6 +142,8 @@
 {/if}
 {#if graph}
 	<ReviewGraph rows={shown} onshow={showPicked} />
+{:else if byTask}
+	<ReviewTaskTable rows={shown} />
 {:else}
 <div class="wrap panel">
 	<table>
