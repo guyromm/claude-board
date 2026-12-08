@@ -10,6 +10,9 @@
 		deploy_state: string; deploy_env: string | null; deployed_at: string | null;
 		task_paths: string[]; depends_on: number[]; needed_by: number[] };
 	let rows = $state<R[]>([]);
+	type P = { review_id: number; grp: string; verdict: string; note: string; saved_at: string; stale: boolean };
+	let pre = $state<Record<number, P>>({});
+	const preOrder: Record<string, number> = { reject: 0, changes: 1, wait: 2, approve: 3 };
 	let error = $state('');
 	// sort, direction, filter and the merged/closed toggle live in the URL (?sort=files&dir=desc&q=...&closed=1),
 	// so a view can be bookmarked and shared, and survives reloads (guy, 11-13)
@@ -27,14 +30,18 @@
 		const f = ids.length ? `&id=in.(${ids.join(',')})` : showClosed ? '' : '&status=in.(open,approved,changes)';
 		api<R[]>(`/reviews?select=id,agent,repo,repo_name,branch,base,title,status,rev,adds,dels,files,open_comments,created_at,updated_at,rev_at,task_path,decided_by,deploy_state,deploy_env,deployed_at,task_paths,depends_on,needed_by${f}`)
 			.then((r) => (rows = r.data)).catch((e) => (error = e.message));
+		// board's pre-reviews (guy 12-08): its verdict + note per review, for the Pre-review column
+		api<P[]>('/review_prereviews?select=review_id,grp,verdict,note,saved_at,stale')
+			.then((r) => (pre = Object.fromEntries(r.data.map((x) => [x.review_id, x])))).catch(() => {});
 	});
 
 	// sortable columns (click a header; again = reverse). Remembered per browser.
-	type Key = keyof R | 'size';
+	type Key = keyof R | 'size' | 'pre';
 	const cols: { key: Key; label: string; num?: boolean; title?: string }[] = [
 		{ key: 'id', label: '#', num: true },
 		{ key: 'title', label: 'Title' },
 		{ key: 'status', label: 'Status' },
+		{ key: 'pre', label: 'Pre-review', title: "board's pre-review verdict (hover for its note); reject and changes sort first" },
 		{ key: 'deploy_state', label: 'Deploy', title: 'deployment state: pending (not live yet) sorts first' },
 		{ key: 'files', label: 'Files', num: true },
 		{ key: 'adds', label: '+', num: true, title: 'lines added' },
@@ -77,7 +84,7 @@
 	const deployLabel = (r: R) => r.deploy_state === 'live' ? `Live${r.deploy_env && r.deploy_env !== 'prod' ? ` (${r.deploy_env})` : ''}`
 		: r.deploy_state === 'pending' ? 'Pending' : 'Not deployed';
 	const val = (r: R, k: Key): string | number =>
-		k === 'size' ? r.adds + r.dels : k === 'status' ? order[r.status] ?? 9 : k === 'deploy_state' ? deployOrder[r.deploy_state] ?? 9 : k === 'task_paths' ? (r.task_paths[0] ?? '') : k === 'depends_on' || k === 'needed_by' ? r[k].length : (r[k] as string | number) ?? '';
+		k === 'size' ? r.adds + r.dels : k === 'pre' ? (pre[r.id] ? preOrder[pre[r.id].verdict] ?? 8 : 9) : k === 'status' ? order[r.status] ?? 9 : k === 'deploy_state' ? deployOrder[r.deploy_state] ?? 9 : k === 'task_paths' ? (r.task_paths[0] ?? '') : k === 'depends_on' || k === 'needed_by' ? r[k].length : (r[k] as string | number) ?? '';
 	const shown = $derived.by(() => {
 		const needle = q.trim().toLowerCase();
 		const f = needle ? rows.filter((r) => [r.title, r.agent, r.repo, r.repo_name, r.branch, ...r.task_paths.map((t) => '#' + t), String(r.id), r.status, r.deploy_state].join(' ').toLowerCase().includes(needle)) : rows;
@@ -149,6 +156,8 @@
 					<td class="num"><a href="/reviews/{r.id}">{r.id}</a></td>
 					<td class="title"><a href="/reviews/{r.id}">{r.title}</a></td>
 					<td><span class="badge s-{r.status}">{label[r.status]}</span></td>
+					<td>{#if pre[r.id]}<a class="badge pv-{pre[r.id].verdict}" class:stale={pre[r.id].stale} href="/reviews/{r.id}#prereview"
+						title="{pre[r.id].note}{pre[r.id].stale ? '\n\n(the group changed since: a new pre-review is due)' : ''}">{pre[r.id].verdict}{pre[r.id].stale ? ' ⟳' : ''}</a>{/if}</td>
 					<td><span class="badge d-{r.deploy_state}" title={r.deployed_at ? `deployed ${fmtTime(r.deployed_at)}${r.deploy_env ? ` to ${r.deploy_env}` : ''}` : r.deploy_state === 'pending' ? 'not live yet' : 'closed without going live'}>{deployLabel(r)}</span></td>
 					<td class="num">{r.files}</td>
 					<td class="num plus">+{r.adds}</td>
@@ -199,6 +208,9 @@
 	.arrow { font-size: 0.7em; }
 	tbody tr:hover td { background: color-mix(in srgb, var(--line) 25%, transparent); }
 	.plus { color: #1a7f37; } .minus { color: #cf222e; }
+	.pv-approve { background: #dafbe1; color: #1a7f37; } .pv-changes { background: #fff4d6; color: #7a5200; }
+	.pv-reject { background: #ffebe9; color: #a40e26; } .pv-wait { background: #eaeef2; color: #57606a; }
+	a.badge { text-decoration: none; } .stale { opacity: 0.6; }
 	.badge { padding: 0.05rem 0.45rem; border-radius: 999px; font-size: 0.72rem; border: 1px solid var(--line); }
 	.s-open { background: #fff4d6; color: #7a5200; } .s-approved { background: #dafbe1; color: #1a7f37; }
 	.s-changes { background: #ffebe9; color: #a40e26; } .s-merged { background: #ece4ff; color: #5a32a3; }

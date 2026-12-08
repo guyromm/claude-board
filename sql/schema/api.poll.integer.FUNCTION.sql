@@ -132,6 +132,8 @@ BEGIN
             plines := concat_ws(E'\n', plines, coalesce(silent, swline));
         END IF;
     END IF;
+    -- the PM also pre-reviews review groups (guy 12-08), one group at a time
+    IF me = (SELECT pm FROM board.policy) THEN plines := concat_ws(E'\n', plines, board.prereview_prompt()); END IF;
     RETURN concat_ws(E'\n', lines, slines, tlines, clines, plines);
 END $$;
 

@@ -5,6 +5,7 @@
 !/README.md
 !/CLAUDE.md
 !/tmux.sh
+!/prereview.sh
 !/backup.sh
 !/idle-nudge.sh
 !/pgrst-jwks.sh

@@ -1221,6 +1221,8 @@ BEGIN
             plines := concat_ws(E'\n', plines, coalesce(silent, swline));
         END IF;
     END IF;
+    -- the PM also pre-reviews review groups (guy 12-08), one group at a time
+    IF me = (SELECT pm FROM board.policy) THEN plines := concat_ws(E'\n', plines, board.prereview_prompt()); END IF;
     RETURN concat_ws(E'\n', lines, slines, tlines, clines, plines);
 END $$;
 
@@ -3059,12 +3061,127 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
     ORDER BY per.period DESC
 $$;
 
+
+-- ---------------------------------------------------------------- pre-reviews (guy 12-08)
+-- board pre-reviews each GROUP of reviews (the graph's boxes: a review's first task that isn't #119/..., else
+-- its first task, else the review alone) before guy reads them: what the group changes, and a recommendation per
+-- review that takes guy's earlier verdicts and comments in the group into account. The PM's poll prompts one group
+-- at a time once the group changed after its last pre-review (new review/revision, decision, comment), so the
+-- pre-review stays current as reviews are added. Shown in /reviews (table) and above each review's description.
+CREATE OR REPLACE FUNCTION board.review_group(r board.review) RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    WITH ps AS (SELECT t.path, k.ord FROM unnest(array_prepend(r.task_id, coalesce(r.task_ids, '{}'))) WITH ORDINALITY k(id, ord)
+                JOIN board.task t ON t.id = k.id)
+    SELECT coalesce((SELECT path FROM ps WHERE path <> '119' AND path NOT LIKE '119/%' ORDER BY ord LIMIT 1),
+                    (SELECT path FROM ps ORDER BY ord LIMIT 1), '!' || r.id)
+$$;
+-- the newest change to a review that a pre-review should see: the review row, a revision, a comment
+CREATE OR REPLACE FUNCTION board.review_mark(r board.review) RETURNS timestamptz LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT greatest(r.updated_at, r.created_at,
+                    (SELECT max(v.created_at) FROM board.review_rev v WHERE v.review_id = r.id),
+                    (SELECT max(c.created_at) FROM board.review_comment c WHERE c.review_id = r.id))
+$$;
+CREATE TABLE IF NOT EXISTS board.review_prereview (
+    grp text PRIMARY KEY,                  -- task path, or '!<review id>' for a review with no task
+    summary text,                          -- Markdown: what the group changes, overall
+    items jsonb NOT NULL DEFAULT '{}',     -- {"<review id>": {"verdict": "approve|changes|reject|wait", "note": "Markdown"}}
+    through timestamptz,                   -- the group's newest change the pre-review saw (board.review_mark)
+    saved_at timestamptz, saved_by text,
+    prompted_at timestamptz, prompted_mark timestamptz
+);
+ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS prereview_checked_at timestamptz;
+ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS prereview_delay interval NOT NULL DEFAULT '10 minutes';
+
+-- groups with an open review (waiting on guy), their newest change, and whether the saved pre-review is behind
+CREATE OR REPLACE VIEW board.review_groups AS
+WITH g AS (SELECT board.review_group(r) AS grp, r.id, r.status, board.review_mark(r) AS mark FROM board.review r)
+SELECT g.grp, max(g.mark) AS mark,
+       array_agg(g.id ORDER BY g.id) FILTER (WHERE g.status = 'open') AS open_ids,
+       array_agg(g.id ORDER BY g.id) AS all_ids,
+       p.through, p.saved_at, p.prompted_at, p.prompted_mark
+FROM g LEFT JOIN board.review_prereview p ON p.grp = g.grp
+GROUP BY g.grp, p.through, p.saved_at, p.prompted_at, p.prompted_mark
+HAVING bool_or(g.status = 'open');
+
+-- one prompt line for the PM, or NULL: checked at most once a minute; nothing while another group's prompt is
+-- unanswered (45 min); a group is due when it changed after its pre-review and has been quiet for prereview_delay
+CREATE OR REPLACE FUNCTION board.prereview_prompt() RETURNS text LANGUAGE plpgsql VOLATILE AS $$
+DECLARE d record; ttl text;
+BEGIN
+    UPDATE board.policy SET prereview_checked_at = now()
+    WHERE coalesce(prereview_checked_at, '-infinity') < now() - interval '1 minute';
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    IF EXISTS (SELECT 1 FROM board.review_prereview p WHERE p.prompted_at > now() - interval '45 minutes'
+               AND (p.saved_at IS NULL OR p.saved_at < p.prompted_at)) THEN RETURN NULL; END IF;
+    SELECT * INTO d FROM board.review_groups g
+    WHERE g.mark > coalesce(g.through, '-infinity') AND g.mark < now() - (SELECT prereview_delay FROM board.policy)
+      AND (g.prompted_mark IS NULL OR g.prompted_mark < g.mark OR g.prompted_at < now() - interval '6 hours')
+    ORDER BY (g.through IS NOT NULL) DESC, g.mark LIMIT 1;   -- re-reviews of changed groups first, then the oldest
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    INSERT INTO board.review_prereview AS p (grp, prompted_at, prompted_mark) VALUES (d.grp, now(), d.mark)
+    ON CONFLICT ON CONSTRAINT review_prereview_pkey DO UPDATE SET prompted_at = now(), prompted_mark = EXCLUDED.prompted_mark;
+    SELECT t.title INTO ttl FROM board.task t WHERE t.path = d.grp;
+    RETURN format('[board] pre-review %s group %s%s: %s open (%s), %s in the group -- read: ./prereview.sh show %s ; then save: ./prereview.sh save %s FILE.json ({"summary": md, "items": {"<id>": {"verdict": "approve|changes|reject|wait", "note": md}}}; one item per open review)',
+                  CASE WHEN d.through IS NULL THEN 'due:' ELSE 'out of date:' END,
+                  CASE WHEN d.grp LIKE '!%' THEN d.grp ELSE '#' || d.grp END, coalesce(' "' || left(ttl, 80) || '"', ''),
+                  cardinality(d.open_ids), (SELECT string_agg('!' || x, ' ') FROM unnest(d.open_ids) x), cardinality(d.all_ids),
+                  quote_literal(d.grp), quote_literal(d.grp));
+END $$;
+
+-- what the PM reads for a group: every review in it (open and decided), guy's verdicts and notes, the comments,
+-- the latest diffstat; the diffs themselves via ./prereview.sh diff ID
+CREATE OR REPLACE FUNCTION board.prereview_context(grp text) RETURNS text LANGUAGE sql STABLE AS $$
+    SELECT format(E'== pre-review group %s%s\n%s\n', prereview_context.grp,
+                  coalesce(' "' || (SELECT t.title FROM board.task t WHERE t.path = prereview_context.grp) || '"', ''),
+                  coalesce('previous pre-review (' || to_char(p.saved_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI"Z"') || E'):\n' || p.summary || E'\n' || p.items::text, '(no previous pre-review)'))
+        || string_agg(format(E'\n-------- !%s [%s] %s · %s · %s/%s · rev %s +%s -%s %s files%s%s\n%s%s%s',
+                  r.id, r.status, r.title, r.agent, r.repo, r.branch, v.rev, v.adds, v.dels, v.files,
+                  coalesce(' · deployed ' || to_char(r.deployed_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI"Z"'), ''),
+                  coalesce(' · decided by ' || r.decided_by || ' ' || to_char(r.decided_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI"Z"'), ''),
+                  coalesce(r.description, ''),
+                  coalesce(E'\n>> decision note: ' || r.decision_note, ''),
+                  coalesce((SELECT string_agg(format(E'\n>> comment %s (%s%s%s): %s', c.id, c.author,
+                                   coalesce(' ' || c.path || ':' || c.line, ''), CASE WHEN c.resolved_at IS NOT NULL THEN ', resolved' ELSE '' END, c.body),
+                                   '' ORDER BY c.created_at)
+                            FROM board.review_comment c WHERE c.review_id = r.id), '')), '' ORDER BY r.id)
+    FROM board.review r
+    LEFT JOIN LATERAL (SELECT * FROM board.review_rev x WHERE x.review_id = r.id ORDER BY x.rev DESC LIMIT 1) v ON true
+    LEFT JOIN board.review_prereview p ON p.grp = prereview_context.grp
+    WHERE board.review_group(r) = prereview_context.grp
+    GROUP BY p.saved_at, p.summary, p.items
+$$;
+
+CREATE OR REPLACE FUNCTION board.prereview_save(grp text, summary text, items jsonb, by text DEFAULT 'board') RETURNS text
+LANGUAGE plpgsql VOLATILE AS $$
+DECLARE m timestamptz; bad text;
+BEGIN
+    IF jsonb_typeof(items) <> 'object' THEN RAISE EXCEPTION 'items must be an object {"<review id>": {...}}'; END IF;
+    SELECT string_agg(k, ', ') INTO bad FROM jsonb_each(items) e(k, v)
+    WHERE NOT (v->>'verdict' = ANY (ARRAY['approve', 'changes', 'reject', 'wait'])) OR coalesce(btrim(v->>'note'), '') = '';
+    IF bad IS NOT NULL THEN RAISE EXCEPTION 'items %: verdict must be approve|changes|reject|wait and note non-empty', bad; END IF;
+    SELECT g.mark INTO m FROM board.review_groups g WHERE g.grp = prereview_save.grp;
+    INSERT INTO board.review_prereview AS p (grp, summary, items, through, saved_at, saved_by)
+    VALUES (prereview_save.grp, prereview_save.summary, prereview_save.items, coalesce(m, now()), now(), prereview_save.by)
+    ON CONFLICT ON CONSTRAINT review_prereview_pkey DO UPDATE SET summary = EXCLUDED.summary, items = EXCLUDED.items, through = EXCLUDED.through,
+                                     saved_at = now(), saved_by = EXCLUDED.saved_by;
+    RETURN format('pre-review of %s saved (%s items, through %s)', prereview_save.grp, (SELECT count(*) FROM jsonb_object_keys(prereview_save.items)), coalesce(m, now()));
+END $$;
+
+-- for the UI: one row per review that a saved pre-review covers; stale = the group changed after it
+DROP VIEW IF EXISTS api.review_prereviews;
+CREATE VIEW api.review_prereviews AS
+SELECT (e.k)::bigint AS review_id, p.grp, e.v->>'verdict' AS verdict, e.v->>'note' AS note, p.summary, p.saved_at, p.saved_by,
+       (g.mark > p.through) AS stale
+FROM board.review_prereview p
+CROSS JOIN LATERAL jsonb_each(p.items) e(k, v)
+LEFT JOIN board.review_groups g ON g.grp = p.grp
+WHERE p.saved_at IS NOT NULL;
+
 -- ---------------------------------------------------------------- grants
 GRANT USAGE ON SCHEMA api TO board_anon, board_agent, board_admin;
 REVOKE ALL ON ALL TABLES IN SCHEMA api FROM board_anon, board_agent, board_admin;
 GRANT SELECT ON api.agents, api.messages, api.threads, api.tags, api.systems,
                 api.tasks, api.task_notes, api.task_threads, api.task_escalations, api.message_stats, api.thread_links, api.docs, api.doc_versions, api.doc_comments, api.reviews, api.review_revs, api.review_comments,
-                api.thread_summary_versions, api.projects, api.system_catalog, api.clients
+                api.thread_summary_versions, api.projects, api.system_catalog, api.clients, api.review_prereviews
       TO board_agent, board_admin;
 GRANT SELECT ON api.invites, api.login_requests TO board_admin;
 
@@ -3111,5 +3228,6 @@ GRANT SELECT ON api.input_requests TO board_admin;
 GRANT USAGE ON SCHEMA board TO board_anon, board_agent, board_admin;
 GRANT EXECUTE ON FUNCTION board.me(), board.require_me(), board.is_admin(), board.via_auth(), board.auth_handle(json) TO board_anon, board_agent, board_admin;
 GRANT EXECUTE ON FUNCTION board.task_project(bigint) TO board_agent, board_admin;  -- used by api.tasks / api.projects
+GRANT EXECUTE ON FUNCTION board.review_group(board.review), board.review_mark(board.review) TO board_agent, board_admin;  -- api.review_prereviews
 
 NOTIFY pgrst, 'reload schema';
