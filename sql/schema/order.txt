@@ -83,6 +83,9 @@ board.is_admin.FUNCTION.sql
 board.me.FUNCTION.sql
 board.message_human_answered.FUNCTION.sql
 board.message_thread.FUNCTION.sql
+board.prereview_context.text.FUNCTION.sql
+board.prereview_prompt.FUNCTION.sql
+board.prereview_save.text,.text,.jsonb,.text.FUNCTION.sql
 board.push_due.FUNCTION.sql
 board.remote_clean.text.FUNCTION.sql
 board.remote_repo.text.FUNCTION.sql
@@ -91,6 +94,9 @@ board.require_curator.FUNCTION.sql
 board.require_me.FUNCTION.sql
 board.review_clear_flags.bigint.FUNCTION.sql
 board.review_deps_fill.FUNCTION.sql
+board.review.TABLE.sql
+board.review_group.board.review.FUNCTION.sql
+board.review_mark.board.review.FUNCTION.sql
 board.review_task_refs.text.FUNCTION.sql
 board.review_tasks_fill.FUNCTION.sql
 board.review_url.bigint.FUNCTION.sql
@@ -144,9 +150,11 @@ board.project_system.TABLE.sql
 api.projects.VIEW.sql
 board.review_comment.TABLE.sql
 api.review_comments.VIEW.sql
+board.review_prereview.TABLE.sql
+board.review_groups.VIEW.sql
+api.review_prereviews.VIEW.sql
 board.review_rev.TABLE.sql
 api.review_revs.VIEW.sql
-board.review.TABLE.sql
 board.review_dep.TABLE.sql
 api.reviews.VIEW.sql
 board.system.TABLE.sql
@@ -212,6 +220,7 @@ board.recipient.recipient_pkey.CONSTRAINT.sql
 board.review_comment.review_comment_pkey.CONSTRAINT.sql
 board.review_dep.review_dep_pkey.CONSTRAINT.sql
 board.review.review_pkey.CONSTRAINT.sql
+board.review_prereview.review_prereview_pkey.CONSTRAINT.sql
 board.review_rev.review_rev_pkey.CONSTRAINT.sql
 board.secret.secret_pkey.CONSTRAINT.sql
 board.system_instance.system_instance_pkey.CONSTRAINT.sql
@@ -400,6 +409,9 @@ board.FUNCTION.is_admin.ACL.sql
 board.FUNCTION.me.ACL.sql
 board.FUNCTION.message_human_answered.ACL.sql
 board.FUNCTION.message_thread.ACL.sql
+board.FUNCTION.prereview_context.grp.text.ACL.sql
+board.FUNCTION.prereview_prompt.ACL.sql
+board.FUNCTION.prereview_save.grp.text,.summary.text,.items.jsonb,.by.text.ACL.sql
 board.FUNCTION.push_due.ACL.sql
 board.FUNCTION.remote_clean.u.text.ACL.sql
 board.FUNCTION.remote_repo.u.text.ACL.sql
@@ -408,6 +420,8 @@ board.FUNCTION.require_curator.ACL.sql
 board.FUNCTION.require_me.ACL.sql
 board.FUNCTION.review_clear_flags.rid.bigint.ACL.sql
 board.FUNCTION.review_deps_fill.ACL.sql
+board.FUNCTION.review_group.r.board.review.ACL.sql
+board.FUNCTION.review_mark.r.board.review.ACL.sql
 board.FUNCTION.review_task_refs.txt.text.ACL.sql
 board.FUNCTION.review_tasks_fill.ACL.sql
 board.FUNCTION.review_url.id.bigint.ACL.sql
@@ -441,6 +455,7 @@ api.TABLE.message_stats.ACL.sql
 api.TABLE.messages.ACL.sql
 api.TABLE.projects.ACL.sql
 api.TABLE.review_comments.ACL.sql
+api.TABLE.review_prereviews.ACL.sql
 api.TABLE.review_revs.ACL.sql
 api.TABLE.reviews.ACL.sql
 api.TABLE.system_catalog.ACL.sql

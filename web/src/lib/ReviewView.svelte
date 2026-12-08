@@ -80,6 +80,9 @@
 	}
 	const isAdmin = $derived(!!session.current?.is_admin);
 
+	// board's pre-review of this review's group (guy 12-08), shown above the description
+	type Pre = { review_id: number; grp: string; verdict: string; note: string; summary: string | null; saved_at: string; saved_by: string; stale: boolean };
+	let pre = $state<Pre | null>(null);
 	async function loadAll() {
 		try {
 			const [a, b] = await Promise.all([
@@ -88,6 +91,7 @@
 			]);
 			if (!a.data.length) throw new Error(`no review #${id}`);
 			r = a.data[0]; revs = b.data;
+			api<Pre[]>(`/review_prereviews?review_id=eq.${id}`).then((x) => (pre = x.data[0] ?? null)).catch(() => {});
 			await loadComments();
 		} catch (e) { error = (e as Error).message; }
 	}
@@ -284,6 +288,14 @@
 	     (sticky; a click on a file scrolls the right column there), the diffs on the right. On a phone it stacks. -->
 	<div class="layout">
 	<aside class="side">
+		{#if pre}
+		<fieldset class="pre panel" id="prereview">
+			<legend>Pre-review by {pre.saved_by} · {ago(pre.saved_at)} · group <a href={pre.grp.startsWith('!') ? `/reviews/${pre.grp.slice(1)}` : `/tasks/${pre.grp}`}>{pre.grp.startsWith('!') ? pre.grp : '#' + pre.grp}</a>{#if pre.stale} · <span class="muted">out of date: the group changed since, a new one is due</span>{/if}</legend>
+			<p><span class="badge pv-{pre.verdict}">{pre.verdict}</span></p>
+			<Md text={pre.note} />
+			{#if pre.summary}<details><summary class="small">The whole group</summary><Md text={pre.summary} /></details>{/if}
+		</fieldset>
+		{/if}
 		{#if r.description}<div class="desc panel"><Md text={r.description} /></div>{/if}
 		{#if revs.find((v) => v.rev === rev)?.note}<p class="muted small">rev {rev}: {revs.find((v) => v.rev === rev)?.note}</p>{/if}
 		{#if files.length}
@@ -391,6 +403,9 @@
 	.d-live { background: #dafbe1; color: #116329; } .d-pending { background: #fff8c5; color: #7d4e00; font-weight: 600; }
 	.d-not_deployed { background: #eaeef2; color: #57606a; }
 	.s-changes { background: #ffebe9; color: #a40e26; } .s-merged { background: #ece4ff; color: #5a32a3; }
+	.pre { margin: 0 0 0.6rem; border: 1px solid #d0d7de; } .pre legend { font-size: 0.85em; padding: 0 0.3rem; }
+	.pv-approve { background: #dafbe1; color: #1a7f37; } .pv-changes { background: #fff4d6; color: #7a5200; }
+	.pv-reject { background: #ffebe9; color: #a40e26; } .pv-wait { background: #eaeef2; color: #57606a; }
 	/* Markdown (guy 11-30), like task asks and summaries; Md keeps single newlines, so plain-text descriptions still read */
 	.desc { padding: 0.6rem 0.8rem; margin: 0.6rem 0; font-size: 0.88rem; }
 	.desc :global(p) { margin: 0.35rem 0; }
