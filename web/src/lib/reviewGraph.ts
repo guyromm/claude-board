@@ -20,7 +20,10 @@ export const primary = (r: GR): string | null => {
 // singles = false leaves out reviews with no arrow and no other review in their box: they add nothing a table
 // doesn't show, and the graph stays readable on a phone. Returns the mermaid source and how many were left out.
 // boxes: each box id (as in the SVG) -> every review id inside it, nested boxes included (click a box to select them all)
-export function reviewGraph(all: GR[], titles: Record<string, string>, singles = false):
+// board's pre-reviews (guy 12-08): review id -> its verdict and whether the group changed since
+export type PreMark = { verdict: string; stale: boolean };
+const preIcon: Record<string, string> = { approve: '✓', changes: '✎', reject: '✗', wait: '…' };
+export function reviewGraph(all: GR[], titles: Record<string, string>, singles = false, pre: Record<number, PreMark> = {}):
 	{ code: string; hidden: number; boxes: Record<string, number[]> } {
 	const boxes: Record<string, number[]> = {};
 	const linked = new Set<number>();
@@ -56,13 +59,21 @@ export function reviewGraph(all: GR[], titles: Record<string, string>, singles =
 		const lines = [`<span class='rp'>${esc(r.repo_name.replace(/^[^/]+\//, ''))}</span>`,
 			`<b>!${r.id}</b> ${esc(cut(r.title, 48))}`];
 		if (also.length) lines.push(`also ${also.map((t) => '#' + t).join(', ')}`);
+		const pm = pre[r.id];
+		if (pm) lines.push(`<span class='pv pv-${pm.verdict}'>pre-review: ${preIcon[pm.verdict] ?? ''} ${esc(pm.verdict)}${pm.stale ? ' ⟳' : ''}</span>`);
+		else if (r.status === 'open') lines.push(`<span class='pv pv-none'>not pre-reviewed</span>`);
 		out.push(`${ind}r${r.id}["${lines.join('<br/>')}"]:::${r.status}`);
 		if (r.deploy_state === 'pending') pend.push(r.id);
 	};
 	const emit = (p: string, ind: string): number[] => {
 		const t = titles[p];
 		const ids = (groups.get(p) ?? []).map((r) => r.id);
-		out.push(`${ind}subgraph ${gid(p)} ["${esc('#' + p + (t ? ' · ' + cut(t, 60) : '') + ' · ' + volOf(p).toLocaleString('en') + ' lines')}"]`);
+		// the box's own pre-review state (guy 12-08: see in the graph which groups are pre-reviewed)
+		const own = (groups.get(p) ?? []).filter((r) => r.status === 'open');
+		const marks = own.map((r) => pre[r.id]);
+		const preTxt = !own.length ? '' : marks.every((m) => !m) ? ' · ○ not pre-reviewed'
+			: marks.some((m) => !m || m.stale) ? ' · ⟳ pre-review out of date' : ' · ✓ pre-reviewed';
+		out.push(`${ind}subgraph ${gid(p)} ["${esc('#' + p + (t ? ' · ' + cut(t, 60) : '') + ' · ' + volOf(p).toLocaleString('en') + ' lines' + preTxt)}"]`);
 		out.push(`${ind}  direction LR`);
 		for (const r of groups.get(p) ?? []) node(r, ind + '  ');
 		for (const k of (kids.get(p) ?? []).sort(byVol)) ids.push(...emit(k, ind + '  '));

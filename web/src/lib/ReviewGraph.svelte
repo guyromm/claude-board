@@ -45,8 +45,14 @@
 			.catch(() => { const t = { ...titles }; for (const p of paths) t[p] = ''; titles = t; });
 	});
 
+	// board's pre-reviews, shown on each review node and box title (guy 12-08)
+	let pre = $state<Record<number, { verdict: string; stale: boolean }>>({});
+	$effect(() => {
+		api<{ review_id: number; verdict: string; stale: boolean }[]>('/review_prereviews?select=review_id,verdict,stale')
+			.then((r) => (pre = Object.fromEntries(r.data.map((x) => [x.review_id, { verdict: x.verdict, stale: x.stale }])))).catch(() => {});
+	});
 	let singles = $state(false);
-	const g = $derived(reviewGraph(rows, titles, singles));
+	const g = $derived(reviewGraph(rows, titles, singles, pre));
 
 	let n = 0;
 	$effect(() => {
@@ -90,7 +96,9 @@
 
 <p class="muted small">Boxes are tasks: the first task a review names (the #119/N code-review subtasks only when it names no other), nested under a parent task that also has reviews. Arrows point from a review to the ones that
 	build on it, dashed stubs are reviews outside the current filter, a thick dashed border means not live yet.
-	Click reviews to select them (a box title selects the whole box), then show them in the table.</p>
+	Click reviews to select them (a box title selects the whole box), then show them in the table or
+	<b>review them in succession</b>: each review there opens with board's pre-review above its description.
+	A box title says whether its open reviews are pre-reviewed (✓), out of date (⟳) or not yet (○).</p>
 <div class="pick small">
 	{#if picked.length}
 		<b>{picked.length} selected</b>
@@ -116,6 +124,9 @@
 	.pick .plain { background: none; border: none; text-decoration: underline; cursor: pointer; }
 	.graph :global(g.node.picked rect), .graph :global(g.node.picked polygon) { stroke: #0969da !important; stroke-width: 4px !important; stroke-dasharray: none !important; }
 	.graph :global(.rp) { font-size: 1.15em; font-weight: 700; letter-spacing: 0.01em; }
+	.graph :global(.pv) { font-size: 0.85em; padding: 0 0.3em; border-radius: 4px; }
+	.graph :global(.pv-approve) { background: #dafbe1; color: #1a7f37; } .graph :global(.pv-changes) { background: #fff4d6; color: #7a5200; }
+	.graph :global(.pv-reject) { background: #ffebe9; color: #a40e26; } .graph :global(.pv-wait), .graph :global(.pv-none) { background: #eaeef2; color: #57606a; }
 	.graph { overflow: auto; padding: 0.5rem; max-height: 80vh; background: #fff; }
 	.small { font-size: 0.8rem; }
 </style>
