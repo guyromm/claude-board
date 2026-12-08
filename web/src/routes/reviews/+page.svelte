@@ -22,8 +22,10 @@
 	let q = $state(sp.get('q') ?? '');
 	// graph view (guy 12-07): the same filtered reviews as a tree, grouped by task, arrows = depends on (?view=graph)
 	let graph = $state(sp.get('view') === 'graph');
-	// per-task view (guy 12-08): one aggregate row per task group, its reviews on click (?view=tasks)
-	let byTask = $state(sp.get('view') === 'tasks');
+	// per-task view (guy 12-08): one aggregate row per task group, its reviews on click. The DEFAULT since guy 12-08
+	// ("open by default in by task"); the flat table is ?view=table, and picked ?ids= or an old ?sort= link open the table
+	const v0 = sp.get('view');
+	let byTask = $state(v0 === 'tasks' || (!v0 && !sp.has('ids') && !sp.has('sort')));
 	// picked reviews (guy 12-07: select in the graph, then see just those in the table): ?ids=1,2,3, any status
 	let ids = $state<number[]>((sp.get('ids') ?? '').split(',').map(Number).filter((n) => n > 0));
 	// the batch links keep the picked set (guy 12-07: "all 3 on one screen" opened all 144)
@@ -72,7 +74,9 @@
 		if (!desc) u.set('dir', 'asc');
 		if (q.trim()) u.set('q', q.trim());
 		if (showClosed) u.set('closed', '1');
-		if (graph) u.set('view', 'graph'); else if (byTask) u.set('view', 'tasks');
+		if (graph) u.set('view', 'graph');
+		else if (byTask) { if (ids.length || sortKey !== 'updated_at' || !desc) u.set('view', 'tasks'); }
+		else if (!ids.length && sortKey === 'updated_at' && desc) u.set('view', 'table');
 		if (ids.length) u.set('ids', ids.join(','));
 		const next = u.toString() ? `?${u}` : '';
 		// shallow: updates the address bar only (no navigation, so the filter box keeps focus while typing)
@@ -113,8 +117,8 @@
 
 <h1>Code reviews</h1>
 <nav class="tabs">
-	<a href="/reviews" class:on={!graph && !byTask} onclick={(e) => { e.preventDefault(); graph = false; byTask = false; }}>Table</a>
-	<a href="/reviews?view=tasks" class:on={byTask} onclick={(e) => { e.preventDefault(); byTask = true; graph = false; }}
+	<a href="/reviews?view=table" class:on={!graph && !byTask} onclick={(e) => { e.preventDefault(); graph = false; byTask = false; }}>Table</a>
+	<a href="/reviews" class:on={byTask} onclick={(e) => { e.preventDefault(); byTask = true; graph = false; }}
 		title="one row per task: the totals of its reviews, board's pre-review state, and a link to walk them">By task</a>
 	<a href="/reviews?view=graph" class:on={graph} onclick={(e) => { e.preventDefault(); graph = true; byTask = false; }}
 		title="the reviews as a tree: grouped by task, arrows show which review builds on which">Graph by task</a>
