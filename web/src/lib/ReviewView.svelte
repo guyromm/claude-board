@@ -192,7 +192,8 @@
 	// filter, Alt+C the general comment box. Alt+R is the layout's Reviews menu key again.
 	// Capture phase, so they win over the layout's Alt+A/R/C menu shortcuts on this page (it skips defaultPrevented).
 	let filterEl = $state<HTMLInputElement | null>(null), generalEl = $state<HTMLTextAreaElement | null>(null);
-	const canDecide = $derived(!!r && isAdmin && !['merged', 'closed'].includes(r.status));
+	// a decided (even merged) review can be decided again (guy 12-08); only an abandoned (closed) one is final
+	const canDecide = $derived(!!r && isAdmin && r.status !== 'closed');
 	$effect(() => {
 		if (group) return;
 		const onKey = (e: KeyboardEvent) => {
@@ -253,7 +254,7 @@
 		<section class="decide inrow">
 			{#if r.decided_at}<p class="small">Decision: <b>{r.status === 'approved' ? 'approved' : r.status === 'changes' ? 'changes requested' : r.status}</b>
 				by {r.decided_by} {ago(r.decided_at)}{#if r.decision_note}: {r.decision_note}{/if}{#if r.merged_sha} · merged {r.merged_sha.slice(0, 10)}{/if}</p>{/if}
-			{#if isAdmin && !['merged', 'closed'].includes(r.status)}
+			{#if isAdmin && r.status !== 'closed'}
 				<textarea bind:value={reason} rows="1" placeholder="Note for the agent (required for 'request changes' unless there are open comments)"></textarea>
 				{#if derr}<p class="error">{derr}</p>{/if}
 				<div class="row">
