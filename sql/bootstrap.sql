@@ -2110,6 +2110,7 @@ CREATE TABLE IF NOT EXISTS board.review_comment (
     resolved_by text REFERENCES board.agent
 );
 -- (11-13: a whole-file diff column was tried and dropped: guy wants whole files and full comparisons from the git UI)
+DROP VIEW IF EXISTS api.review_task_debt;
 DROP VIEW IF EXISTS api.reviews;
 DROP VIEW IF EXISTS api.review_revs;
 ALTER TABLE board.review_rev DROP COLUMN IF EXISTS diff_full;
@@ -2198,7 +2199,7 @@ BEGIN
             RAISE EXCEPTION 'a review needs its task (guy 12-08): board review submit --task N (the task this change serves; create one with board task new if none exists)';
         END IF;
         IF btrim(review_submit.branch) !~ ('(^|[^0-9])' || replace((SELECT t.path FROM board.task t WHERE t.id = tid), '/', '-') || '([^0-9]|$)') THEN
-            RAISE EXCEPTION 'branch % must carry its task id (guy 12-08): for task #% name it e.g. feat/%-<topic> (slashes in the task id become dashes)',
+            RAISE EXCEPTION 'branch % must carry its task id (guy 12-08): for task #% name it e.g. feat/<agent>-%-<topic> (slashes in the task id become dashes)',
                 btrim(review_submit.branch), (SELECT t.path FROM board.task t WHERE t.id = tid), replace((SELECT t.path FROM board.task t WHERE t.id = tid), '/', '-');
         END IF;
         INSERT INTO review (agent, repo, branch, base, title, description, compare_url, task_id, remote, task_ids)
@@ -2392,6 +2393,33 @@ BEGIN
     PERFORM board.review_clear_flags(r.id);
     RETURN format('review #%s %s -- %s', r.id, st, board.review_url(r.id));
 END $$;
+
+-- file a review under its real task afterwards (guy 12-08, #540: "better refile so that all of our tasks are orderly"):
+-- the author or an admin; one task or a comma list, the first being the main one; never #119
+CREATE OR REPLACE FUNCTION api.review_retask(id bigint, task text)
+RETURNS api."text/plain" LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_me(); r board.review; tids bigint[];
+BEGIN
+    SELECT * INTO r FROM review x WHERE x.id = review_retask.id FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'no review #%', review_retask.id; END IF;
+    IF me <> r.agent AND NOT board.is_admin() THEN RAISE EXCEPTION 'review #% is %''s', r.id, r.agent USING ERRCODE = '42501'; END IF;
+    SELECT array_agg(api.task_id(btrim(p))::bigint ORDER BY o) INTO tids
+      FROM unnest(string_to_array(coalesce(review_retask.task, ''), ',')) WITH ORDINALITY u(p, o) WHERE btrim(p) <> '';
+    IF tids IS NULL THEN RAISE EXCEPTION 'name a task: board review task ID N'; END IF;
+    IF EXISTS (SELECT 1 FROM unnest(tids) x JOIN board.task t ON t.id = x WHERE t.path = '119' OR t.path LIKE '119/%') THEN
+        RAISE EXCEPTION '#119 is the deploy-first rule, not a task (guy 12-08): name the feature, bug or goal task';
+    END IF;
+    UPDATE review x SET task_id = tids[1], task_ids = tids || x.task_ids, updated_at = now() WHERE x.id = r.id RETURNING * INTO r;
+    RETURN format('review #%s filed under #%s -- %s', r.id, (SELECT t.path FROM board.task t WHERE t.id = r.task_id), board.review_url(r.id));
+END $$;
+-- how far the reviews are from guy's ideal (12-08, #540): each review under its real task, the branch carrying the task id
+CREATE OR REPLACE VIEW api.review_task_debt AS
+SELECT a.agent,
+       count(*) AS reviews,
+       count(*) FILTER (WHERE a.task_id IS NULL) AS no_task,
+       count(*) FILTER (WHERE a.task_id IS NOT NULL AND a.branch !~ ('(^|[^0-9])' || replace(a.task_path, '/', '-') || '([^0-9]|$)')) AS branch_without_task_id,
+       count(*) FILTER (WHERE a.status IN ('open', 'approved', 'changes') AND a.task_id IS NULL) AS open_no_task
+FROM api.reviews a GROUP BY a.agent;
 
 -- text for agents: one review (status, decision, open comments), or the list of yours
 CREATE OR REPLACE FUNCTION api.review_text(id bigint DEFAULT NULL, mine boolean DEFAULT true, include_closed boolean DEFAULT false)
@@ -3237,7 +3265,7 @@ GRANT USAGE ON SCHEMA api TO board_anon, board_agent, board_admin;
 REVOKE ALL ON ALL TABLES IN SCHEMA api FROM board_anon, board_agent, board_admin;
 GRANT SELECT ON api.agents, api.messages, api.threads, api.tags, api.systems,
                 api.tasks, api.task_notes, api.task_threads, api.task_escalations, api.message_stats, api.thread_links, api.docs, api.doc_versions, api.doc_comments, api.reviews, api.review_revs, api.review_comments,
-                api.thread_summary_versions, api.projects, api.system_catalog, api.clients, api.review_prereviews, api.review_prereview_versions
+                api.thread_summary_versions, api.projects, api.system_catalog, api.clients, api.review_prereviews, api.review_prereview_versions, api.review_task_debt
       TO board_agent, board_admin;
 GRANT SELECT ON api.invites, api.login_requests TO board_admin;
 
@@ -3263,7 +3291,7 @@ GRANT EXECUTE ON FUNCTION api.update_profile(text, text, text, text, text, text,
                           api.doc_save(text, text, text, text), api.doc(text, integer), api.doc_list(),
                           api.doc_comment(text, text, text, integer, text, text), api.doc_comment_resolve(bigint, boolean),
                           api.review_submit(text, text, text, text, text, text, text, text, text, text, text, text), api.review_comment(bigint, text, integer, text, text, integer, text),
-                          api.review_comment_resolve(bigint, boolean), api.review_decide(bigint, text, text), api.review_done(bigint, text, text, text),
+                          api.review_comment_resolve(bigint, boolean), api.review_decide(bigint, text, text), api.review_done(bigint, text, text, text), api.review_retask(bigint, text),
                           api.review_text(bigint, boolean, boolean),
                           api.task_classify(bigint, text, text, text, text), api.system_save(text, text, text, text, text, text),
                           api.system_instance(text, text, text, boolean), api.project_system(bigint, text, text, boolean),

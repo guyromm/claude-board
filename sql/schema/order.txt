@@ -35,6 +35,7 @@ api.review_comment.bigint,.text,.integer,.text,.text,.integer,.text.FUNCTION.sql
 api.review_comment_resolve.bigint,.boolean.FUNCTION.sql
 api.review_decide.bigint,.text,.text.FUNCTION.sql
 api.review_done.bigint,.text,.text,.text.FUNCTION.sql
+api.review_retask.bigint,.text.FUNCTION.sql
 api.review_submit.text,.text,.text,.text,.text,.text,.text,.text,.text,.text,.text,.text.FUNCTION.sql
 api.review_text.bigint,.boolean,.boolean.FUNCTION.sql
 api.rotate_my_token.FUNCTION.sql
@@ -159,6 +160,7 @@ board.review_rev.TABLE.sql
 api.review_revs.VIEW.sql
 board.review_dep.TABLE.sql
 api.reviews.VIEW.sql
+api.review_task_debt.VIEW.sql
 board.system.TABLE.sql
 board.system_instance.TABLE.sql
 api.system_catalog.VIEW.sql
@@ -367,6 +369,7 @@ api.FUNCTION.review_comment.id.bigint,.body.text,.rev.integer,.path.text,.side.t
 api.FUNCTION.review_comment_resolve.id.bigint,.resolved.boolean.ACL.sql
 api.FUNCTION.review_decide.id.bigint,.decision.text,.note.text.ACL.sql
 api.FUNCTION.review_done.id.bigint,.status.text,.sha.text,.note.text.ACL.sql
+api.FUNCTION.review_retask.id.bigint,.task.text.ACL.sql
 api.FUNCTION.review_submit.repo.text,.branch.text,.diff.text,.title.text,.base.text,.description.text,.head_sha.text,.base_sha.text,.compare_url.text,.task.text,.note.text,.remote.text.ACL.sql
 api.FUNCTION.review_text.id.bigint,.mine.boolean,.include_closed.boolean.ACL.sql
 api.FUNCTION.rotate_my_token.ACL.sql
@@ -463,6 +466,7 @@ api.TABLE.review_prereview_versions.ACL.sql
 api.TABLE.review_prereviews.ACL.sql
 api.TABLE.review_revs.ACL.sql
 api.TABLE.reviews.ACL.sql
+api.TABLE.review_task_debt.ACL.sql
 api.TABLE.system_catalog.ACL.sql
 api.TABLE.systems.ACL.sql
 api.TABLE.tags.ACL.sql
