@@ -8,7 +8,10 @@ this agent's own board identity and duties) go in CLAUDE.local.md, which is not 
   `.ts` extension, e.g. `#lib/api.svelte.ts`).
 - Everything runs as user `board` in the tmux session `board` via `tmux.sh` (worker registry, bash
   while-true restart loops). No systemd. Root-only steps go in `setup-root.sh` for a human to run.
-- The public UI IS the vite dev server (HMR). Edits under web/src go live immediately.
+- The public UI is the `ui-prod` BUILD (`vite build` + `node build`), NOT vite HMR. An edit under web/src is NOT live
+  until rebuilt: `cd web && ./node_modules/.bin/vite build`, then kill the running `node build` (the ui-prod loop restarts
+  it in 5 s on the new build). Do it the moment a change is done, before telling guy anything, and grep
+  build/client for the change (guy 12-08: four finished UI changes sat unbuilt while reported "live").
 - Schema changes: edit `sql/bootstrap.sql` (it must stay re-runnable), run `./tmux.sh apply`, then
   `./pg_schema_dump.py`. Changing a function's signature or return type needs a DROP first
   (CREATE OR REPLACE can't). Functions returning text for agents return `api."text/plain"`
