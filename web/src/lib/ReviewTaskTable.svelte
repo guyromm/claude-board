@@ -57,38 +57,67 @@
 	});
 	// sortable columns (guy 12-08); default heaviest first
 	type K = 'task' | 'walk' | 'open' | 'pre' | 'adds' | 'dels' | 'files' | 'repos' | 'agents' | 'tasks' | 'deps' | 'needed' | 'updated' | 'vol';
-	let sortKey = $state<K>('vol');
-	let desc = $state(true);
-	const preRank = { none: 0, stale: 1, done: 2, closed: 3 };
+	// multi-column sort (guy 12-08: "pre-reviewed desc, lines added desc"): a click on a new column ADDS it as the next key,
+	// a click on a key already in the list flips its direction; Reset goes back to heaviest first.
+	type S = { k: K; desc: boolean };
+	// default (guy 12-08): board's pre-reviewed groups first, then the most lines added
+	const DEFAULT: S[] = [{ k: 'pre', desc: true }, { k: 'adds', desc: true }];
+	let sorts = $state<S[]>(DEFAULT);
+	let touched = $state(false);
+	const preRank = { none: 0, stale: 1, done: 2, closed: -1 };
 	const val = (g: G, k: K): number | string => k === 'task' ? g.key : k === 'open' || k === 'walk' ? g.open.length : k === 'pre' ? preRank[g.state]
 		: k === 'adds' ? g.adds : k === 'dels' ? g.dels : k === 'files' ? g.files : k === 'repos' ? g.repos.join(',') : k === 'agents' ? g.agents.join(',')
 		: k === 'tasks' ? g.tasks.length : k === 'deps' ? g.deps.length : k === 'needed' ? g.neededBy.length : k === 'updated' ? g.updated : g.vol;
 	const sorted = $derived([...groups].sort((a, b) => {
-		const x = val(a, sortKey), y = val(b, sortKey);
-		const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
-		return (desc ? -c : c) || b.vol - a.vol;
+		for (const { k, desc } of sorts) {
+			const x = val(a, k), y = val(b, k);
+			const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
+			if (c) return desc ? -c : c;
+		}
+		return b.vol - a.vol;
 	}));
-	function sortBy(k: K) { if (sortKey === k) desc = !desc; else { sortKey = k; desc = !(k === 'task' || k === 'repos' || k === 'agents' || k === 'pre'); } }
+	const natural = (k: K) => !(k === 'task' || k === 'repos' || k === 'agents');
+	function sortBy(k: K) {
+		const i = sorts.findIndex((x) => x.k === k);
+		if (!touched) { sorts = [{ k, desc: natural(k) }]; touched = true; }
+		else if (i >= 0) sorts = sorts.map((x) => (x.k === k ? { ...x, desc: !x.desc } : x));
+		else sorts = [...sorts, { k, desc: natural(k) }];
+	}
+	function preset(list: S[]) { sorts = list; touched = true; }
+	function reset() { sorts = DEFAULT; touched = false; }
+	const mark = (k: K) => { const i = sorts.findIndex((x) => x.k === k); return i < 0 ? '' : ` ${sorts.length > 1 ? i + 1 : ''}${sorts[i].desc ? '▾' : '▴'}`; };
+	const names: Record<K, string> = { task: 'task', walk: 'open', open: 'open', pre: 'pre-review', adds: '+ lines', dels: '− lines', files: 'files', repos: 'repos',
+		agents: 'agents', tasks: 'also tasks', deps: 'depends on', needed: 'needed by', updated: 'updated', vol: 'lines' };
 	// every open review, task by task in the current order: one walk through all of them
 	const allOpen = $derived(sorted.flatMap((g) => g.open));
+	// board's recommendation for the group: the verdicts on its open reviews, counted (guy 12-08: "where's your recommendation?")
+	const vOrder = ['reject', 'changes', 'wait', 'approve'];
+	const vIcon: Record<string, string> = { approve: '✓ approve', changes: '✎ changes', reject: '✗ reject', wait: '… wait' };
+	const verdicts = (g: G) => vOrder.map((v) => ({ v, rs: g.open.filter((r) => pre[r.id]?.verdict === v) })).filter((x) => x.rs.length);
 	const stateLabel = { done: '✓ pre-reviewed', stale: '⟳ out of date', none: '○ not yet', closed: 'nothing open' };
 	const walk = (rs: Row[]) => `/reviews/batch?repo=*&ids=${rs.map((r) => r.id).join(',')}`;
 </script>
 
 {#if allOpen.length}<p><a class="walk big" href={walk(allOpen)}>▶ Review all {allOpen.length} open in succession, task by task</a>
 	<span class="muted small">(in the table's order; each review shows board's pre-review above its description)</span></p>{/if}
+<p class="small sortbar">Sorted by <b>{sorts.map((x) => names[x.k] + (x.desc ? ' ↓' : ' ↑')).join(', then ')}</b>
+	· <button class="linkish" onclick={() => preset([{ k: 'pre', desc: true }, { k: 'adds', desc: true }])}>pre-reviewed first, most lines added</button>
+	· <button class="linkish" onclick={() => preset([{ k: 'vol', desc: true }])}>heaviest first</button>
+	{#if touched}· <button class="linkish" onclick={reset}>reset</button>{/if}</p>
 <p class="muted small">One row per task (the same groups as the graph and board's pre-reviews), with the totals of its reviews.
-	Click a column header to sort, a row to list its reviews; <b>▶ Review N open</b> walks just that task's reviews.</p>
+	Click a column header to sort; clicking more headers adds them as the next sort keys (click again to flip one); a row to list its reviews; <b>▶ Review N open</b> walks just that task's reviews.</p>
 <div class="wrap panel">
 <table>
-	<thead><tr><th class=""><button class="sort" onclick={() => sortBy('task')}>Task{sortKey === 'task' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('pre')}>Pre-review{sortKey === 'pre' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('walk')}>Review in succession{sortKey === 'walk' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class="num"><button class="sort" onclick={() => sortBy('open')}>Open / all{sortKey === 'open' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class="num"><button class="sort" onclick={() => sortBy('adds')}>+{sortKey === 'adds' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class="num"><button class="sort" onclick={() => sortBy('dels')}>−{sortKey === 'dels' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class="num"><button class="sort" onclick={() => sortBy('files')}>Files{sortKey === 'files' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('repos')}>Repos{sortKey === 'repos' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('agents')}>Agents{sortKey === 'agents' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('tasks')}>Also tasks{sortKey === 'tasks' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('deps')}>Depends on{sortKey === 'deps' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('needed')}>Needed by{sortKey === 'needed' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('updated')}>Updated{sortKey === 'updated' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class="num"><button class="sort" onclick={() => sortBy('vol')}>Lines{sortKey === 'vol' ? (desc ? ' ▾' : ' ▴') : ''}</button></th></tr></thead>
+	<thead><tr><th class=""><button class="sort" onclick={() => sortBy('task')}>Task{mark('task')}</button></th><th class=""><button class="sort" onclick={() => sortBy('pre')}>Pre-review: board recommends{mark('pre')}</button></th><th class=""><button class="sort" onclick={() => sortBy('walk')}>Review in succession{mark('walk')}</button></th><th class="num"><button class="sort" onclick={() => sortBy('open')}>Open / all{mark('open')}</button></th><th class="num"><button class="sort" onclick={() => sortBy('adds')}>+{mark('adds')}</button></th><th class="num"><button class="sort" onclick={() => sortBy('dels')}>−{mark('dels')}</button></th><th class="num"><button class="sort" onclick={() => sortBy('files')}>Files{mark('files')}</button></th><th class=""><button class="sort" onclick={() => sortBy('repos')}>Repos{mark('repos')}</button></th><th class=""><button class="sort" onclick={() => sortBy('agents')}>Agents{mark('agents')}</button></th><th class=""><button class="sort" onclick={() => sortBy('tasks')}>Also tasks{mark('tasks')}</button></th><th class=""><button class="sort" onclick={() => sortBy('deps')}>Depends on{mark('deps')}</button></th><th class=""><button class="sort" onclick={() => sortBy('needed')}>Needed by{mark('needed')}</button></th><th class=""><button class="sort" onclick={() => sortBy('updated')}>Updated{mark('updated')}</button></th><th class="num"><button class="sort" onclick={() => sortBy('vol')}>Lines{mark('vol')}</button></th></tr></thead>
 	{#each sorted as g (g.key)}
 		<tbody>
 			<tr class="gh" onclick={(e) => { if (!(e.target as HTMLElement).closest('a')) openKeys[g.key] = !openKeys[g.key]; }}>
 				<td class="task"><span class="tw">{openKeys[g.key] ? '▾' : '▸'}</span>
 					<b>{#if g.path}<a href="/tasks/{g.path}">#{g.path}</a>{:else}<a href="/reviews/{g.rs[0].id}">!{g.rs[0].id}</a> (no task){/if}</b>
 					{#if g.path && titles[g.path]}<span class="small"> {titles[g.path]}</span>{/if}</td>
-				<td><span class="st st-{g.state} small">{stateLabel[g.state]}</span></td>
+				<td class="rec">{#each verdicts(g) as x}<a class="badge pv-{x.v}" href="/reviews/{x.rs[0].id}#prereview"
+						title={x.rs.map((r) => `!${r.id}: ${pre[r.id].note}`).join('\n\n')}>{vIcon[x.v]}{g.open.length > 1 ? ' ' + x.rs.length : ''}</a> {/each}
+					{#if g.state !== 'done'}<span class="st st-{g.state} small">{stateLabel[g.state]}</span>{/if}</td>
 				<td class="nowrap">{#if g.open.length}<a class="walk" href={walk(g.open)}>▶ Review {g.open.length} open</a>{/if}
 					{#if g.rs.length > g.open.length}<a class="small" href={walk(g.rs)}>all {g.rs.length}</a>{/if}</td>
 				<td class="num">{g.open.length} / {g.rs.length}</td>
@@ -133,6 +162,7 @@
 
 <style>
 	.wrap { overflow-x: auto; }
+	.linkish { all: unset; cursor: pointer; color: #0969da; text-decoration: underline; }
 	.sort { all: unset; cursor: pointer; font-weight: 600; white-space: nowrap; }
 	.walk { display: inline-block; padding: 0.15rem 0.55rem; border-radius: 6px; background: #0969da; color: #fff !important; text-decoration: none; font-weight: 600; font-size: 0.82rem; margin-right: 0.3rem; }
 	.walk.big { font-size: 0.95rem; padding: 0.35rem 0.8rem; }
@@ -150,7 +180,7 @@
 	.s-changes { background: #ffebe9; color: #a40e26; } .s-merged { background: #ece4ff; color: #5a32a3; } .s-closed { background: #eaeef2; color: #57606a; }
 	.pv-approve { background: #dafbe1; color: #1a7f37; } .pv-changes { background: #fff4d6; color: #7a5200; }
 	.pv-reject { background: #ffebe9; color: #a40e26; } .pv-wait { background: #eaeef2; color: #57606a; }
-	.stale { opacity: 0.6; }
+	.stale { opacity: 0.6; } .rec { white-space: nowrap; } .rec .badge { font-weight: 600; }
 	.st-done { color: #1a7f37; } .st-stale { color: #7a5200; } .st-none { color: #57606a; }
 	details { margin-top: 0.3rem; }
 </style>
