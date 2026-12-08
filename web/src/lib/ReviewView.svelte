@@ -83,6 +83,9 @@
 	// board's pre-review of this review's group (guy 12-08), shown above the description
 	type Pre = { review_id: number; grp: string; verdict: string; note: string; summary: string | null; saved_at: string; saved_by: string; stale: boolean };
 	let pre = $state<Pre | null>(null);
+	// earlier pre-reviews of this review (guy 12-08: keep the history), newest first
+	type PreV = { review_id: number; grp: string; version: number; verdict: string; note: string; saved_at: string; saved_by: string };
+	let preV = $state<PreV[]>([]);
 	async function loadAll() {
 		try {
 			const [a, b] = await Promise.all([
@@ -92,6 +95,7 @@
 			if (!a.data.length) throw new Error(`no review #${id}`);
 			r = a.data[0]; revs = b.data;
 			api<Pre[]>(`/review_prereviews?review_id=eq.${id}`).then((x) => (pre = x.data[0] ?? null)).catch(() => {});
+			api<PreV[]>(`/review_prereview_versions?review_id=eq.${id}&order=version.desc`).then((x) => (preV = x.data)).catch(() => {});
 			await loadComments();
 		} catch (e) { error = (e as Error).message; }
 	}
@@ -294,6 +298,9 @@
 			<p><span class="badge pv-{pre.verdict}">{pre.verdict}</span></p>
 			<Md text={pre.note} />
 			{#if pre.summary}<details><summary class="small">The whole group</summary><Md text={pre.summary} /></details>{/if}
+			{#if preV.length}<details><summary class="small">Earlier pre-reviews ({preV.length})</summary>
+				{#each preV as v (v.version)}<div class="prev"><p class="small muted">v{v.version} · {fmtTime(v.saved_at)} · <span class="badge pv-{v.verdict}">{v.verdict}</span></p><Md text={v.note} /></div>{/each}
+			</details>{/if}
 		</fieldset>
 		{/if}
 		{#if r.description}<div class="desc panel"><Md text={r.description} /></div>{/if}
@@ -403,7 +410,7 @@
 	.d-live { background: #dafbe1; color: #116329; } .d-pending { background: #fff8c5; color: #7d4e00; font-weight: 600; }
 	.d-not_deployed { background: #eaeef2; color: #57606a; }
 	.s-changes { background: #ffebe9; color: #a40e26; } .s-merged { background: #ece4ff; color: #5a32a3; }
-	.pre { margin: 0 0 0.6rem; border: 1px solid #d0d7de; } .pre legend { font-size: 0.85em; padding: 0 0.3rem; }
+	.prev { border-top: 1px solid var(--line); padding-top: 0.3rem; } .pre { margin: 0 0 0.6rem; border: 1px solid #d0d7de; } .pre legend { font-size: 0.85em; padding: 0 0.3rem; }
 	.pv-approve { background: #dafbe1; color: #1a7f37; } .pv-changes { background: #fff4d6; color: #7a5200; }
 	.pv-reject { background: #ffebe9; color: #a40e26; } .pv-wait { background: #eaeef2; color: #57606a; }
 	/* Markdown (guy 11-30), like task asks and summaries; Md keeps single newlines, so plain-text descriptions still read */

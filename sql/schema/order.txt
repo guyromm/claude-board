@@ -150,6 +150,8 @@ board.project_system.TABLE.sql
 api.projects.VIEW.sql
 board.review_comment.TABLE.sql
 api.review_comments.VIEW.sql
+board.review_prereview_version.TABLE.sql
+api.review_prereview_versions.VIEW.sql
 board.review_prereview.TABLE.sql
 board.review_groups.VIEW.sql
 api.review_prereviews.VIEW.sql
@@ -221,6 +223,7 @@ board.review_comment.review_comment_pkey.CONSTRAINT.sql
 board.review_dep.review_dep_pkey.CONSTRAINT.sql
 board.review.review_pkey.CONSTRAINT.sql
 board.review_prereview.review_prereview_pkey.CONSTRAINT.sql
+board.review_prereview_version.review_prereview_version_pkey.CONSTRAINT.sql
 board.review_rev.review_rev_pkey.CONSTRAINT.sql
 board.secret.secret_pkey.CONSTRAINT.sql
 board.system_instance.system_instance_pkey.CONSTRAINT.sql
@@ -455,6 +458,7 @@ api.TABLE.message_stats.ACL.sql
 api.TABLE.messages.ACL.sql
 api.TABLE.projects.ACL.sql
 api.TABLE.review_comments.ACL.sql
+api.TABLE.review_prereview_versions.ACL.sql
 api.TABLE.review_prereviews.ACL.sql
 api.TABLE.review_revs.ACL.sql
 api.TABLE.reviews.ACL.sql

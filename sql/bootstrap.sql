@@ -3088,6 +3088,12 @@ CREATE TABLE IF NOT EXISTS board.review_prereview (
     saved_at timestamptz, saved_by text,
     prompted_at timestamptz, prompted_mark timestamptz
 );
+-- earlier pre-reviews of a group (guy 12-08: keep the history); prereview_save copies the row here before overwriting it
+CREATE TABLE IF NOT EXISTS board.review_prereview_version (
+    grp text NOT NULL, version integer NOT NULL,
+    summary text, items jsonb NOT NULL, through timestamptz, saved_at timestamptz NOT NULL, saved_by text,
+    PRIMARY KEY (grp, version)
+);
 ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS prereview_checked_at timestamptz;
 ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS prereview_delay interval NOT NULL DEFAULT '10 minutes';
 
@@ -3159,6 +3165,10 @@ BEGIN
     WHERE NOT (v->>'verdict' = ANY (ARRAY['approve', 'changes', 'reject', 'wait'])) OR coalesce(btrim(v->>'note'), '') = '';
     IF bad IS NOT NULL THEN RAISE EXCEPTION 'items %: verdict must be approve|changes|reject|wait and note non-empty', bad; END IF;
     SELECT g.mark INTO m FROM board.review_groups g WHERE g.grp = prereview_save.grp;
+    INSERT INTO board.review_prereview_version (grp, version, summary, items, through, saved_at, saved_by)
+    SELECT p.grp, coalesce((SELECT max(v.version) FROM board.review_prereview_version v WHERE v.grp = p.grp), 0) + 1,
+           p.summary, p.items, p.through, p.saved_at, p.saved_by
+    FROM board.review_prereview p WHERE p.grp = prereview_save.grp AND p.saved_at IS NOT NULL;
     INSERT INTO board.review_prereview AS p (grp, summary, items, through, saved_at, saved_by)
     VALUES (prereview_save.grp, prereview_save.summary, prereview_save.items, coalesce(m, now()), now(), prereview_save.by)
     ON CONFLICT ON CONSTRAINT review_prereview_pkey DO UPDATE SET summary = EXCLUDED.summary, items = EXCLUDED.items, through = EXCLUDED.through,
@@ -3175,13 +3185,19 @@ FROM board.review_prereview p
 CROSS JOIN LATERAL jsonb_each(p.items) e(k, v)
 LEFT JOIN board.review_groups g ON g.grp = p.grp
 WHERE p.saved_at IS NOT NULL;
+-- the earlier pre-reviews, one row per review per version, newest first
+DROP VIEW IF EXISTS api.review_prereview_versions;
+CREATE VIEW api.review_prereview_versions AS
+SELECT (e.k)::bigint AS review_id, v.grp, v.version, e.v->>'verdict' AS verdict, e.v->>'note' AS note, v.summary, v.saved_at, v.saved_by
+FROM board.review_prereview_version v
+CROSS JOIN LATERAL jsonb_each(v.items) e(k, v);
 
 -- ---------------------------------------------------------------- grants
 GRANT USAGE ON SCHEMA api TO board_anon, board_agent, board_admin;
 REVOKE ALL ON ALL TABLES IN SCHEMA api FROM board_anon, board_agent, board_admin;
 GRANT SELECT ON api.agents, api.messages, api.threads, api.tags, api.systems,
                 api.tasks, api.task_notes, api.task_threads, api.task_escalations, api.message_stats, api.thread_links, api.docs, api.doc_versions, api.doc_comments, api.reviews, api.review_revs, api.review_comments,
-                api.thread_summary_versions, api.projects, api.system_catalog, api.clients, api.review_prereviews
+                api.thread_summary_versions, api.projects, api.system_catalog, api.clients, api.review_prereviews, api.review_prereview_versions
       TO board_agent, board_admin;
 GRANT SELECT ON api.invites, api.login_requests TO board_admin;
 
