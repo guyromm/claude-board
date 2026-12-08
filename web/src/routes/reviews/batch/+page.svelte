@@ -62,12 +62,13 @@
 	const views: Record<number, View> = {};
 	const stillOpen = $derived(batch.filter((r) => (decided[r.id] ?? 'open') === 'open'));
 	const stOf = (r: Row) => decided[r.id] ?? 'open';
-	const tabs = [{ key: 'open', label: 'Pending' }, { key: 'approved', label: 'Approved' }, { key: 'changes', label: 'Changes requested' }] as const;
-	let tab = $state<string>('open');
+	// All (guy 12-08): every review in batch order, decided ones stay in place, so ‹ › go back to change a verdict or note
+	const tabs = [{ key: 'all', label: 'All' }, { key: 'open', label: 'Pending' }, { key: 'approved', label: 'Approved' }, { key: 'changes', label: 'Changes requested' }] as const;
+	let tab = $state<string>('all');
 	// merged / closed (an agent acted meanwhile) count as approved / changes for the tabs
 	const tabOf = (st: string) => (st === 'merged' ? 'approved' : st === 'closed' ? 'changes' : st);
-	const inTab = $derived(batch.filter((r) => tabOf(stOf(r)) === tab));
-	const count = (k: string) => batch.filter((r) => tabOf(stOf(r)) === k).length;
+	const inTab = $derived(tab === 'all' ? batch : batch.filter((r) => tabOf(stOf(r)) === tab));
+	const count = (k: string) => (k === 'all' ? batch.length : batch.filter((r) => tabOf(stOf(r)) === k).length);
 	const isAdmin = $derived(!!session.current?.is_admin);
 
 	// ONE REVIEW ON SCREEN (guy 12-02): the batch shows only the selected review; the chips and Alt+N / Alt+P move between
@@ -86,7 +87,13 @@
 	async function decideCurrent(d: 'approve' | 'changes') {
 		const id = current(); if (id === null) return;
 		const i = inTab.findIndex((r) => r.id === id);
-		if (await views[id]?.decide(d) && tab === 'open') { sel = null; selIdx = i; await tick(); window.scrollTo({ top: 0 }); }
+		if (!(await views[id]?.decide(d))) return;
+		if (tab === 'open') { sel = null; selIdx = i; await tick(); window.scrollTo({ top: 0 }); }
+		// All: the decided review stays in its place; move on to the next still-open one after it (wrapping), if any
+		else if (tab === 'all') {
+			const nxt = [...inTab.slice(i + 1), ...inTab.slice(0, i)].find((r) => stOf(r) === 'open');
+			if (nxt) jump(nxt.id);
+		}
 	}
 	let all = $state<{ done: number; n: number; failed: number[] } | null>(null);
 	async function approveAll() {
@@ -162,7 +169,7 @@
 				<button class="chip s-{decided[r.id] ?? 'open'}" class:cur={r.id === curId} title="{r.agent}: {r.title} (+{r.adds} −{r.dels})" onclick={() => jump(r.id)}>!{r.id}</button>
 			{/each}
 		</nav>
-		{#if isAdmin && stillOpen.length && tab === 'open'}
+		{#if isAdmin && stillOpen.length && (tab === 'open' || tab === 'all')}
 			<button class="ok" onclick={approveAll} disabled={!!all && all.done + all.failed.length < all.n}>✓ Approve all {stillOpen.length}</button>
 		{/if}
 		{#if all}<span class="small">{all.done} of {all.n} approved{#if all.failed.length} · failed: {all.failed.map((x) => `!${x}`).join(', ')}{/if}</span>{/if}
