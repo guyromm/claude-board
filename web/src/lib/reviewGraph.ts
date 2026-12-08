@@ -1,6 +1,6 @@
 // Mermaid source for the /reviews graph view (guy 12-07). Pure, so it can be tested outside the browser.
 export type GR = { id: number; repo_name: string; title: string; status: string; deploy_state: string; task_path: string | null;
-	task_paths: string[]; depends_on: number[] };
+	task_paths: string[]; depends_on: number[]; adds?: number; dels?: number };
 
 const gid = (p: string | null) => (p ? 't_' + p.replaceAll('/', '_') : 't_none');
 // labels are HTML (htmlLabels; mermaid's DOMPurify cleans them): escape as HTML. Mermaid's own '#quot;' entities
@@ -40,6 +40,14 @@ export function reviewGraph(all: GR[], titles: Record<string, string>, singles =
 	const kids = new Map<string | null, string[]>();
 	for (const p of groups.keys()) if (p) { const a = parentOf(p); kids.set(a, [...(kids.get(a) ?? []), p]); }
 	const byPath = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
+	// boxes biggest first (guy 12-08): a box's volume = changed lines (+adds +dels) of its reviews, nested boxes included
+	const vol = new Map<string, number>();
+	const volOf = (p: string): number => {
+		if (!vol.has(p)) vol.set(p, (groups.get(p) ?? []).reduce((n, r) => n + (r.adds ?? 0) + (r.dels ?? 0), 0)
+			+ (kids.get(p) ?? []).reduce((n, k) => n + volOf(k), 0));
+		return vol.get(p)!;
+	};
+	const byVol = (a: string, b: string) => volOf(b) - volOf(a) || byPath(a, b);
 	const out: string[] = ['flowchart LR'];
 	const pend: number[] = [];
 	const node = (r: GR, ind: string) => {
@@ -54,15 +62,15 @@ export function reviewGraph(all: GR[], titles: Record<string, string>, singles =
 	const emit = (p: string, ind: string): number[] => {
 		const t = titles[p];
 		const ids = (groups.get(p) ?? []).map((r) => r.id);
-		out.push(`${ind}subgraph ${gid(p)} ["${esc('#' + p + (t ? ' · ' + cut(t, 60) : ''))}"]`);
+		out.push(`${ind}subgraph ${gid(p)} ["${esc('#' + p + (t ? ' · ' + cut(t, 60) : '') + ' · ' + volOf(p).toLocaleString('en') + ' lines')}"]`);
 		out.push(`${ind}  direction LR`);
 		for (const r of groups.get(p) ?? []) node(r, ind + '  ');
-		for (const k of (kids.get(p) ?? []).sort(byPath)) ids.push(...emit(k, ind + '  '));
+		for (const k of (kids.get(p) ?? []).sort(byVol)) ids.push(...emit(k, ind + '  '));
 		out.push(`${ind}end`);
 		boxes[gid(p)] = ids;
 		return ids;
 	};
-	for (const p of (kids.get(null) ?? []).sort(byPath)) emit(p, '  ');
+	for (const p of (kids.get(null) ?? []).sort(byVol)) emit(p, '  ');
 	if (groups.has(null)) {
 		out.push(`  subgraph t_none ["no task"]`, '    direction LR');
 		for (const r of groups.get(null)!) node(r, '    ');
