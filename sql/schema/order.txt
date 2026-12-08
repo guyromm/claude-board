@@ -189,6 +189,7 @@ board.push_sent.TABLE.sql
 board.push_subscription.TABLE.sql
 board.review_comment_id_seq.SEQUENCE.sql
 board.review_id_seq.SEQUENCE.sql
+board.review_task119_backup.TABLE.sql
 board.secret.TABLE.sql
 board.task_alias.TABLE.sql
 board.task_id_seq.SEQUENCE.sql

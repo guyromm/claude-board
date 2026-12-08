@@ -4,7 +4,7 @@
 CREATE OR REPLACE FUNCTION api.review_submit(repo text, branch text, diff text, title text DEFAULT NULL::text, base text DEFAULT 'master'::text, description text DEFAULT NULL::text, head_sha text DEFAULT NULL::text, base_sha text DEFAULT NULL::text, compare_url text DEFAULT NULL::text, task text DEFAULT NULL::text, note text DEFAULT NULL::text, remote text DEFAULT NULL::text) RETURNS api."text/plain"
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'board', 'public'
-    AS $$
+    AS $_$
 DECLARE me text := board.require_me(); r board.review; n integer; tid bigint; tids bigint[];
         f integer; a integer; d integer; fresh boolean := false; rem text := board.remote_clean(review_submit.remote);
         cmp text; last board.review_rev;
@@ -17,6 +17,9 @@ BEGIN
         SELECT array_agg(api.task_id(btrim(p))::bigint ORDER BY o) INTO tids
           FROM unnest(string_to_array(review_submit.task, ',')) WITH ORDINALITY u(p, o) WHERE btrim(p) <> '';
         tid := tids[1];
+        IF EXISTS (SELECT 1 FROM unnest(tids) x JOIN board.task t ON t.id = x WHERE t.path = '119' OR t.path LIKE '119/%') THEN
+            RAISE EXCEPTION '--task 119/N refused: #119 is the deploy-first rule, not a task (guy 12-08). Name the feature, bug or goal task this change serves (--task N)';
+        END IF;
     END IF;
     SELECT count(*) FILTER (WHERE l ~ '^diff --git '), count(*) FILTER (WHERE l ~ '^\+' AND l !~ '^\+\+\+ '),
            count(*) FILTER (WHERE l ~ '^-' AND l !~ '^--- ')
@@ -26,6 +29,16 @@ BEGIN
     cmp := coalesce(nullif(btrim(review_submit.compare_url), ''),
                     board.compare_url(rem, coalesce(nullif(btrim(review_submit.base), ''), 'master'), btrim(review_submit.branch)));
     IF NOT FOUND THEN
+        -- guy 12-08: "for any change or feature or bugfix or fucking anything asked from any agents it needs to have a task
+        -- id provided!!! and the branch created and offered for review must have that task id encoded" (slashes -> dashes).
+        -- Enforced for new reviews; a review opened before this keeps taking revisions on its branch.
+        IF tid IS NULL THEN
+            RAISE EXCEPTION 'a review needs its task (guy 12-08): board review submit --task N (the task this change serves; create one with board task new if none exists)';
+        END IF;
+        IF btrim(review_submit.branch) !~ ('(^|[^0-9])' || replace((SELECT t.path FROM board.task t WHERE t.id = tid), '/', '-') || '([^0-9]|$)') THEN
+            RAISE EXCEPTION 'branch % must carry its task id (guy 12-08): for task #% name it e.g. feat/%-<topic> (slashes in the task id become dashes)',
+                btrim(review_submit.branch), (SELECT t.path FROM board.task t WHERE t.id = tid), replace((SELECT t.path FROM board.task t WHERE t.id = tid), '/', '-');
+        END IF;
         INSERT INTO review (agent, repo, branch, base, title, description, compare_url, task_id, remote, task_ids)
         VALUES (me, btrim(review_submit.repo), btrim(review_submit.branch), coalesce(nullif(btrim(review_submit.base), ''), 'master'),
                 left(coalesce(nullif(btrim(review_submit.title), ''), btrim(review_submit.repo) || ': ' || btrim(review_submit.branch)), 300),
@@ -66,7 +79,7 @@ BEGIN
         || CASE WHEN length(coalesce(r.description, '')) > 300 AND r.description !~ E'\n\\s*([-*]|\\d+\\.|#{1,4}) '
                 THEN E'\nNOTE (guy 12-02): write the description in Markdown: a one-line summary, then short sections (**What**, **Who asked** (who requested or initiated it), **Why**, **Checked**) with "- " bullets and blank lines. Resubmit with a Markdown -m/-f to update it.'
                 ELSE '' END;
-END $$;
+END $_$;
 
 
 --
