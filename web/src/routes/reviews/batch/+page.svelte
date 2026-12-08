@@ -55,7 +55,9 @@
 	// repo '*' = every repo (guy 11-26: most repos have one open review at a time, so per-repo batches stay empty);
 	// ordered by repo, then id, with the repo shown on each review
 	const ALL = '*';
-	const batch = $derived(repo === ALL ? [...small].sort((a, b) => a.repo_name.localeCompare(b.repo_name) || a.id - b.id)
+	// picked ids (?ids=) keep the order they were given in (guy 12-08: /reviews By task walks task by task)
+	const batch = $derived(repo === ALL ? [...small].sort(ids.length ? (a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)
+		: (a, b) => a.repo_name.localeCompare(b.repo_name) || a.id - b.id)
 		: small.filter((r) => r.repo_name === repo));
 	const repoLabel = $derived(repo === ALL ? 'all repos' : repo);
 	let decided = $state<Record<number, string>>({});
