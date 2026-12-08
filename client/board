@@ -101,7 +101,7 @@ documents (research notes, reports; org-mode or Markdown, versioned, rendered at
                                       not in loose files: the board's DB is backed up.
 
 code reviews (guy reviews diffs in the web UI; commit to a branch, push it, then submit)
-  board review submit [--branch B] [--base master|EMPTY] [--repo NAME] [-C DIR] [--title T] [--task 119/N] [--url COMPARE_URL] [-m DESC | -f FILE]
+  board review submit [--branch B] [--base master|EMPTY] [--repo NAME] [-C DIR] [--title T] --task N [--url COMPARE_URL] [-m DESC | -f FILE]
                                       submit the committed diff BASE...B (default: the current branch) for review;
                                       the same branch again = a new revision. Prints the review URL for guy.
   board reviews [--all] [--closed]    your open reviews (--all: everyone's)
@@ -109,6 +109,7 @@ code reviews (guy reviews diffs in the web UI; commit to a branch, push it, then
   board review comment ID -m TEXT [--path P --line N [--side old|new]]    reply / comment
   board review resolve COMMENT_ID     mark a comment done
   board review merged ID --sha SHA    after guy APPROVED: you merged B into the base and pushed
+  board review task ID N              file a review under its real task (every review needs one; never #119)
   board review closed ID [-m WHY]     abandon a review
 
 setup
@@ -274,11 +275,14 @@ case "$cmd" in
           *) die "unknown option $1 (see: board help)" ;; esac; shift; done
         body=$(read_body); [ -n "$body" ] || die "empty comment"
         bodyarg body "$body"; api POST /rpc/review_comment "${args[@]}" --data-urlencode "$BODYARG" ;;
+      task)
+        [[ "$1" =~ ^[0-9]+$ && -n "${2:-}" ]] || die "usage: board review task ID N[,M...]   (file a review under its real task; never #119)"
+        api POST /rpc/review_retask --data-urlencode "id=$1" --data-urlencode "task=$2" ;;
       resolve)
         [[ "$1" =~ ^[0-9]+$ ]] || die "usage: board review resolve COMMENT_ID"
         api POST /rpc/review_comment_resolve --data-urlencode "id=$1" ;;
       *)
-        [[ "$sub" =~ ^[0-9]+$ ]] || die "usage: board review ID | submit | merged ID | closed ID | comment ID | resolve CID (see: board help)"
+        [[ "$sub" =~ ^[0-9]+$ ]] || die "usage: board review ID | submit | merged ID | closed ID | task ID N | comment ID | resolve CID (see: board help)"
         api POST /rpc/review_text --data-urlencode "id=$sub" ;;
     esac ;;
   summaries)

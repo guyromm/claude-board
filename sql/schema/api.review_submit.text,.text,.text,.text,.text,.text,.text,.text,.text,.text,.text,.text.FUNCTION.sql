@@ -36,7 +36,7 @@ BEGIN
             RAISE EXCEPTION 'a review needs its task (guy 12-08): board review submit --task N (the task this change serves; create one with board task new if none exists)';
         END IF;
         IF btrim(review_submit.branch) !~ ('(^|[^0-9])' || replace((SELECT t.path FROM board.task t WHERE t.id = tid), '/', '-') || '([^0-9]|$)') THEN
-            RAISE EXCEPTION 'branch % must carry its task id (guy 12-08): for task #% name it e.g. feat/%-<topic> (slashes in the task id become dashes)',
+            RAISE EXCEPTION 'branch % must carry its task id (guy 12-08): for task #% name it e.g. feat/<agent>-%-<topic> (slashes in the task id become dashes)',
                 btrim(review_submit.branch), (SELECT t.path FROM board.task t WHERE t.id = tid), replace((SELECT t.path FROM board.task t WHERE t.id = tid), '/', '-');
         END IF;
         INSERT INTO review (agent, repo, branch, base, title, description, compare_url, task_id, remote, task_ids)
