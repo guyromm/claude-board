@@ -3076,9 +3076,13 @@ CREATE OR REPLACE FUNCTION board.review_group(r board.review) RETURNS text LANGU
 $$;
 -- the newest change to a review that a pre-review should see: the review row, a revision, a comment
 CREATE OR REPLACE FUNCTION board.review_mark(r board.review) RETURNS timestamptz LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
-    SELECT greatest(r.updated_at, r.created_at,
+    -- what makes a pre-review out of date: a new review or revision, a comment, or a decision by guy that says
+    -- something (changes / closed, or any decision with a note). A plain approval doesn't: the verdict stands (guy 12-08).
+    SELECT greatest(r.created_at,
                     (SELECT max(v.created_at) FROM board.review_rev v WHERE v.review_id = r.id),
-                    (SELECT max(c.created_at) FROM board.review_comment c WHERE c.review_id = r.id))
+                    (SELECT max(c.created_at) FROM board.review_comment c WHERE c.review_id = r.id),
+                    CASE WHEN r.decided_at IS NOT NULL AND (r.status IN ('changes', 'closed') OR btrim(coalesce(r.decision_note, '')) <> '')
+                         THEN r.decided_at END)
 $$;
 CREATE TABLE IF NOT EXISTS board.review_prereview (
     grp text PRIMARY KEY,                  -- task path, or '!<review id>' for a review with no task
@@ -3118,18 +3122,29 @@ BEGIN
     IF NOT FOUND THEN RETURN NULL; END IF;
     IF EXISTS (SELECT 1 FROM board.review_prereview p WHERE p.prompted_at > now() - interval '45 minutes'
                AND (p.saved_at IS NULL OR p.saved_at < p.prompted_at)) THEN RETURN NULL; END IF;
-    SELECT * INTO d FROM board.review_groups g
-    WHERE g.mark > coalesce(g.through, '-infinity') AND g.mark < now() - (SELECT prereview_delay FROM board.policy)
+    -- guy's decisions since the last pre-review (changes / closed / with a note) come first and skip the quiet delay:
+    -- board re-weighs the group's other reviews in their light (guy 12-08)
+    SELECT g.*, dec.line INTO d FROM board.review_groups g
+    LEFT JOIN LATERAL (
+        SELECT string_agg(format('%s %s !%s%s', r.decided_by,
+                   CASE r.status WHEN 'changes' THEN 'requested changes on' WHEN 'closed' THEN 'closed' ELSE 'approved' END,
+                   r.id, coalesce(': "' || left(regexp_replace(nullif(btrim(r.decision_note), ''), '\s+', ' ', 'g'), 200) || '"', '')), '; ' ORDER BY r.decided_at) AS line
+        FROM board.review r
+        WHERE r.id = ANY (g.all_ids) AND r.decided_at > coalesce(g.through, now() - interval '1 day')   -- never pre-reviewed: only fresh decisions
+          AND (r.status IN ('changes', 'closed') OR btrim(coalesce(r.decision_note, '')) <> '')) dec ON true
+    WHERE g.mark > coalesce(g.through, '-infinity')
+      AND (dec.line IS NOT NULL OR g.mark < now() - (SELECT prereview_delay FROM board.policy))
       AND (g.prompted_mark IS NULL OR g.prompted_mark < g.mark OR g.prompted_at < now() - interval '6 hours')
-    ORDER BY (g.through IS NOT NULL) DESC, g.mark LIMIT 1;   -- re-reviews of changed groups first, then the oldest
+    ORDER BY (dec.line IS NOT NULL) DESC, (g.through IS NOT NULL) DESC, g.mark LIMIT 1;   -- guy's decisions, then re-reviews, then the oldest
     IF NOT FOUND THEN RETURN NULL; END IF;
     INSERT INTO board.review_prereview AS p (grp, prompted_at, prompted_mark) VALUES (d.grp, now(), d.mark)
     ON CONFLICT ON CONSTRAINT review_prereview_pkey DO UPDATE SET prompted_at = now(), prompted_mark = EXCLUDED.prompted_mark;
     SELECT t.title INTO ttl FROM board.task t WHERE t.path = d.grp;
-    RETURN format('[board] pre-review %s group %s%s: %s open (%s), %s in the group -- read: ./prereview.sh show %s ; then save: ./prereview.sh save %s FILE.json ({"summary": md, "items": {"<id>": {"verdict": "approve|changes|reject|wait", "note": md}}}; one item per open review)',
+    RETURN format('[board] pre-review %s group %s%s: %s open (%s), %s in the group%s -- read: ./prereview.sh show %s ; then save: ./prereview.sh save %s FILE.json ({"summary": md, "items": {"<id>": {"verdict": "approve|changes|reject|wait", "note": md}}}; one item per open review)',
                   CASE WHEN d.through IS NULL THEN 'due:' ELSE 'out of date:' END,
                   CASE WHEN d.grp LIKE '!%' THEN d.grp ELSE '#' || d.grp END, coalesce(' "' || left(ttl, 80) || '"', ''),
                   cardinality(d.open_ids), (SELECT string_agg('!' || x, ' ') FROM unnest(d.open_ids) x), cardinality(d.all_ids),
+                  coalesce('. ' || d.line || ' -- re-weigh the other reviews in its light', ''),
                   quote_literal(d.grp), quote_literal(d.grp));
 END $$;
 
