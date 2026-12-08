@@ -81,17 +81,17 @@
 	Click a column header to sort, a row to list its reviews; <b>▶ Review N open</b> walks just that task's reviews.</p>
 <div class="wrap panel">
 <table>
-	<thead><tr><th class=""><button class="sort" onclick={() => sortBy('task')}>Task{sortKey === 'task' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('walk')}>Review in succession{sortKey === 'walk' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class="num"><button class="sort" onclick={() => sortBy('open')}>Open / all{sortKey === 'open' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('pre')}>Pre-review{sortKey === 'pre' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class="num"><button class="sort" onclick={() => sortBy('adds')}>+{sortKey === 'adds' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class="num"><button class="sort" onclick={() => sortBy('dels')}>−{sortKey === 'dels' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class="num"><button class="sort" onclick={() => sortBy('files')}>Files{sortKey === 'files' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('repos')}>Repos{sortKey === 'repos' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('agents')}>Agents{sortKey === 'agents' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('tasks')}>Also tasks{sortKey === 'tasks' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('deps')}>Depends on{sortKey === 'deps' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('needed')}>Needed by{sortKey === 'needed' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('updated')}>Updated{sortKey === 'updated' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class="num"><button class="sort" onclick={() => sortBy('vol')}>Lines{sortKey === 'vol' ? (desc ? ' ▾' : ' ▴') : ''}</button></th></tr></thead>
+	<thead><tr><th class=""><button class="sort" onclick={() => sortBy('task')}>Task{sortKey === 'task' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('pre')}>Pre-review{sortKey === 'pre' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('walk')}>Review in succession{sortKey === 'walk' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class="num"><button class="sort" onclick={() => sortBy('open')}>Open / all{sortKey === 'open' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class="num"><button class="sort" onclick={() => sortBy('adds')}>+{sortKey === 'adds' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class="num"><button class="sort" onclick={() => sortBy('dels')}>−{sortKey === 'dels' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class="num"><button class="sort" onclick={() => sortBy('files')}>Files{sortKey === 'files' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('repos')}>Repos{sortKey === 'repos' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('agents')}>Agents{sortKey === 'agents' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('tasks')}>Also tasks{sortKey === 'tasks' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('deps')}>Depends on{sortKey === 'deps' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('needed')}>Needed by{sortKey === 'needed' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class=""><button class="sort" onclick={() => sortBy('updated')}>Updated{sortKey === 'updated' ? (desc ? ' ▾' : ' ▴') : ''}</button></th><th class="num"><button class="sort" onclick={() => sortBy('vol')}>Lines{sortKey === 'vol' ? (desc ? ' ▾' : ' ▴') : ''}</button></th></tr></thead>
 	{#each sorted as g (g.key)}
 		<tbody>
 			<tr class="gh" onclick={(e) => { if (!(e.target as HTMLElement).closest('a')) openKeys[g.key] = !openKeys[g.key]; }}>
 				<td class="task"><span class="tw">{openKeys[g.key] ? '▾' : '▸'}</span>
 					<b>{#if g.path}<a href="/tasks/{g.path}">#{g.path}</a>{:else}<a href="/reviews/{g.rs[0].id}">!{g.rs[0].id}</a> (no task){/if}</b>
 					{#if g.path && titles[g.path]}<span class="small"> {titles[g.path]}</span>{/if}</td>
+				<td><span class="st st-{g.state} small">{stateLabel[g.state]}</span></td>
 				<td class="nowrap">{#if g.open.length}<a class="walk" href={walk(g.open)}>▶ Review {g.open.length} open</a>{/if}
 					{#if g.rs.length > g.open.length}<a class="small" href={walk(g.rs)}>all {g.rs.length}</a>{/if}</td>
 				<td class="num">{g.open.length} / {g.rs.length}</td>
-				<td><span class="st st-{g.state} small">{stateLabel[g.state]}</span></td>
 				<td class="num plus">+{g.adds.toLocaleString('en')}</td>
 				<td class="num minus">−{g.dels.toLocaleString('en')}</td>
 				<td class="num">{g.files}</td>
@@ -107,9 +107,10 @@
 				{#if g.summary}<tr class="sub"><td colspan="14"><details open class="small"><summary>board's pre-review of the group</summary><Md text={g.summary} /></details></td></tr>{/if}
 				{#each g.rs as r (r.id)}
 					<tr class="sub">
-						<td class="title" colspan="3"><a href="/reviews/{r.id}">!{r.id}</a> <a href="/reviews/{r.id}">{r.title}</a> <span class="badge s-{r.status}">{r.status}</span></td>
+						<td class="title"><a href="/reviews/{r.id}">!{r.id}</a> <a href="/reviews/{r.id}">{r.title}</a> <span class="badge s-{r.status}">{r.status}</span></td>
 						<td>{#if pre[r.id]}<a class="badge pv-{pre[r.id].verdict}" class:stale={pre[r.id].stale} href="/reviews/{r.id}#prereview"
 							title={pre[r.id].note}>{pre[r.id].verdict}{pre[r.id].stale ? ' ⟳' : ''}</a>{:else if r.status === 'open'}<span class="muted small">—</span>{/if}</td>
+						<td colspan="2"></td>
 						<td class="num plus">+{r.adds}</td>
 						<td class="num minus">−{r.dels}</td>
 						<td class="num">{r.files}</td>
