@@ -97,6 +97,8 @@
 		<!-- a real link (guy 12-07): Ctrl/Cmd/Shift/middle click open it in a new tab; a plain click switches in place -->
 		<a class="btn" href="/reviews?ids={[...picked].sort((a, b) => a - b).join(',')}"
 			onclick={(e) => { if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; e.preventDefault(); onshow(picked); }}>Show in table</a>
+		<!-- straight to the batch reviewer from the graph (guy 12-08) -->
+		<a class="btn" href="/reviews/batch?repo=*&ids={[...picked].sort((a, b) => a - b).join(',')}">Review {picked.length} in succession</a>
 		<button class="plain" onclick={() => (picked = [])}>Clear</button>
 		<span class="muted mono">{picked.map((i) => '!' + i).join(' ')}</span>
 	{:else}<span class="muted">Nothing selected yet.</span>{/if}
