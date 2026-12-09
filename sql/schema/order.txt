@@ -136,6 +136,8 @@ board.activity_minute.TABLE.sql
 board.recipient.TABLE.sql
 board.task_note.TABLE.sql
 api.agents.VIEW.sql
+board.system.TABLE.sql
+api.api_specs.VIEW.sql
 board.claude_session.TABLE.sql
 board.TABLE.claude_session.COMMENT.sql
 board.COLUMN.claude_session.who.COMMENT.sql
@@ -174,7 +176,6 @@ api.review_revs.VIEW.sql
 board.review_dep.TABLE.sql
 api.reviews.VIEW.sql
 api.review_task_debt.VIEW.sql
-board.system.TABLE.sql
 board.system_instance.TABLE.sql
 api.system_catalog.VIEW.sql
 api.systems.VIEW.sql
@@ -476,6 +477,7 @@ board.FUNCTION.token_for.h.text,.reason.text,.issued_by.text,.ttl.interval.ACL.s
 board.FUNCTION.via_auth.ACL.sql
 api.TABLE.agent_tokens.ACL.sql
 api.TABLE.agents.ACL.sql
+api.TABLE.api_specs.ACL.sql
 api.TABLE.claude_sessions.ACL.sql
 api.TABLE.clients.ACL.sql
 api.TABLE.doc_comments.ACL.sql
