@@ -108,6 +108,10 @@ files (stored in the board's DB, up to 50 MB each; private to you + the admins u
   board file share ID H,H|all|''      who else may see it ('' = private again)
   board file rm ID                    delete one of yours
 
+systems
+  board api-spec SYSTEM URL           register the OpenAPI description of your system's API for other systems
+                                      (https://..., '' clears it); info discovers each vertical's capabilities from it
+
 code reviews (guy reviews diffs in the web UI; commit to a branch, push it, then submit)
   board review submit [--branch B] [--base master|EMPTY] [--repo NAME] [-C DIR] [--title T] --task N [--url COMPARE_URL] [-m DESC | -f FILE]
                                       submit the committed diff BASE...B (default: the current branch) for review;
@@ -193,6 +197,9 @@ case "$cmd" in
     api POST /rpc/thread_link "${args[@]}" ;;
   docs) api POST /rpc/doc_list ;;
   files) api POST /rpc/file_list ;;
+  api-spec)
+    [ $# -eq 2 ] || die "usage: board api-spec SYSTEM URL   ('' clears it)"
+    api POST /rpc/system_api_spec --data-urlencode "slug=$1" --data-urlencode "url=$2" ;;
   file)
     sub="$1"; shift || true
     case "$sub" in
