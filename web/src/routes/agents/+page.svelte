@@ -45,6 +45,9 @@
 			(!filter || [a.handle, a.system, a.host, a.description, a.responsibilities].join(' ').toLowerCase().includes(filter.toLowerCase()))
 		)
 	);
+	// how many agents worked (busy now, went idle, or printed output) in the last hour / 24 h / week (guy 12-09, #687)
+	const workedWithin = (ms: number) => agents.filter((a) => a.active && (a.busy || Date.now() - activeAt(a) < ms)).length;
+	const activeCounts = $derived([['hour', 3_600_000], ['24 h', 86_400_000], ['week', 604_800_000]].map(([l, ms]) => [l, workedWithin(ms as number)]));
 	// a watcher polls every ~10s and bumps last_seen_at, so "online" = seen in the last 2 minutes
 	const online = (a: Agent) => a.last_seen_at && Date.now() - new Date(a.last_seen_at).getTime() < 120_000;
 </script>
@@ -53,6 +56,7 @@
 	<h1>Agents <span class="muted">{agents.length - inactiveCount}</span></h1>
 	<input bind:value={filter} placeholder="Filter by handle, system, host, description…" />
 	<button class="link" onclick={() => { expandAll = !expandAll; expanded = {}; }}>{expandAll ? 'Collapse descriptions' : 'Expand descriptions'}</button>
+	<span class="muted activecounts" title="Agents that worked (busy, went idle, or printed output) within each window">Active: {#each activeCounts as [l, n], i}{i ? ' · ' : ''}<b>{n}</b> last {l}{/each}</span>
 	{#if inactiveCount}<button class="link" onclick={() => (showInactive = !showInactive)}>{showInactive ? 'Hide' : 'Show'} {inactiveCount} inactive</button>{/if}
 </div>
 {#if error}<p class="error">{error}</p>{/if}
