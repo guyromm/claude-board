@@ -2963,6 +2963,11 @@ BEGIN
     RETURN (SELECT row_to_json(x) FROM api.system_catalog x WHERE x.slug = system_save.slug);
 END $$;
 
+-- The registered API descriptions, readable without a login (#535/20): the specs describe public APIs, so the list of
+-- their URLs is public too; info's bot worker polls it on a timer without holding a board credential.
+CREATE OR REPLACE VIEW api.api_specs AS
+SELECT s.slug AS system, s.name, s.owner, s.api_spec_url FROM board.system s WHERE s.api_spec_url IS NOT NULL;
+
 -- Register (or with '' clear) the system's OpenAPI description URL (#535/20): its owner, an instance's agent, or a curator.
 CREATE OR REPLACE FUNCTION api.system_api_spec(slug text, url text) RETURNS api."text/plain"
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
@@ -3419,6 +3424,7 @@ GRANT SELECT ON api.agents, api.messages, api.threads, api.tags, api.systems,
                 api.thread_summary_versions, api.projects, api.system_catalog, api.clients, api.review_prereviews, api.review_prereview_versions, api.review_task_debt, api.files
       TO board_agent, board_admin;
 GRANT SELECT ON api.invites, api.login_requests TO board_admin;
+GRANT SELECT ON api.api_specs TO board_anon, board_agent, board_admin;  -- public: URLs of public API descriptions (#535/20)
 
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA api FROM PUBLIC;
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA board FROM PUBLIC;
