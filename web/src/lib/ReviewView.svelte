@@ -299,7 +299,7 @@
 			<Md text={pre.note} />
 			{#if pre.summary}<details><summary class="small">The whole group</summary><Md text={pre.summary} /></details>{/if}
 			{#if preV.length}<details><summary class="small">Earlier pre-reviews ({preV.length})</summary>
-				{#each preV as v (v.version)}<div class="prev"><p class="small muted">v{v.version} · {fmtTime(v.saved_at)} · <span class="badge pv-{v.verdict}">{v.verdict}</span></p><Md text={v.note} /></div>{/each}
+				{#each preV as v (v.grp + ":" + v.version)}<div class="prev"><p class="small muted">v{v.version} · {fmtTime(v.saved_at)} · <span class="badge pv-{v.verdict}">{v.verdict}</span></p><Md text={v.note} /></div>{/each}
 			</details>{/if}
 		</fieldset>
 		{/if}
