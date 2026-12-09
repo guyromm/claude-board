@@ -35,16 +35,25 @@
 	let blocked = $state<{ handle: string; problem: string }[]>([]);
 	$effect(() => {
 		if (!session.current) return;
-		const check = () => api<Watched[]>('/agents?select=handle,session_state,last_seen_at,active,kind,offline_ok,stuck,last_output_at&active=is.true&kind=eq.agent')
+		const check = () => (countsCheck(), api<Watched[]>('/agents?select=handle,session_state,last_seen_at,active,kind,offline_ok,stuck,last_output_at&active=is.true&kind=eq.agent')
 			.then((r) => (blocked = r.data.flatMap((a) =>
 				watcherSilent(a) ? [{ handle: a.handle, problem: `board watcher silent for ${ago(a.last_seen_at).replace(/ ago$/, '')}` }]
 				: sessionBlocked(a) ? [{ handle: a.handle, problem: SESSION_PROBLEM[a.session_state!] }]
 				: a.stuck ? [{ handle: a.handle, problem: `not reacting to board messages for 1h+ (no output since ${ago(a.last_output_at).replace(/ ago$/, '')} ago): stuck in a command or a dialog? open its chat` }]
 				: [])))
-			.catch(() => {});
+			.catch(() => {}));
+		// menu counters (guy 12-09): tasks that need guy, open reviews
+		const countsCheck = () => {
+			api<{ id: number }[]>('/tasks?select=id&needs_human=is.true&status=not.in.(done,cancelled)').then((r) => (counts.t = r.data.length)).catch(() => {});
+			api<{ id: number }[]>('/reviews?select=id&status=eq.open').then((r) => (counts.r = r.data.length)).catch(() => {});
+		};
 		check();
 		return every(REFRESH_MS, check);
 	});
+	// numeric circles next to Tasks (needs you), Reviews (open) and Agents (need attention: the alert bar's list)
+	let counts = $state<{ t: number; r: number }>({ t: 0, r: 0 });
+	const badge = (key?: string) => (key === 't' ? counts.t : key === 'r' ? counts.r : key === 'p' ? blocked.length : 0);
+	const badgeTitle: Record<string, string> = { t: 'tasks that need you', r: 'open reviews', p: 'agents that need attention' };
 
 	// browser notifications (push worker): the bell shows whether this browser gets them
 	$effect(() => { if (session.current) pushRefresh().catch(() => {}); });
@@ -93,7 +102,7 @@
 		{#if session.current}
 			<nav>
 				{#each [...nav, ...(session.current.is_admin ? adminNav : [])] as n}
-					<a href={n.href} class:on={active(n.href)} title={hint(n)}>{n.label}</a>
+					<a href={n.href} class:on={active(n.href)} title={hint(n)}>{n.label}{#if badge(n.key)}<span class="count" title={badgeTitle[n.key!]}>{badge(n.key)}</span>{/if}</a>
 				{/each}
 			</nav>
 			<div class="who">
@@ -133,6 +142,8 @@
 {/if}
 
 <style>
+	nav .count { display: inline-block; min-width: 1.3em; padding: 0 0.35em; margin-left: 0.3em; border-radius: 999px; background: var(--warn, #c60);
+		color: #fff; font-size: 0.72em; font-weight: 600; line-height: 1.4; text-align: center; vertical-align: 0.15em; }
 	:global {
 		/* claude-ui chat: board references (lib/claudeRenderers.ts) that need guy, or are done/closed */
 		a.cui-ref.cui-needs { color: var(--warn); font-weight: 600; }
