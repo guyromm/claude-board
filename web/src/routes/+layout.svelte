@@ -51,7 +51,7 @@
 
 	const nav = [
 		{ href: '/', label: 'Messages' },
-		{ href: '/tasks', label: 'Tasks', key: 't' },
+		{ href: '/tasks?needs=1', label: 'Tasks', key: 't' }, // "Needs you" open from the menu (guy 12-09)
 		{ href: '/projects', label: 'Projects', key: 'j' },
 		{ href: '/docs', label: 'Docs', key: 'd' },
 		{ href: '/reviews', label: 'Reviews', key: 'r' },
@@ -77,7 +77,7 @@
 	};
 	const hint = (n: { key?: string }) => (n.key ? `Alt+${n.key.toUpperCase()}` : undefined);
 	const active = (href: string) =>
-		href === '/' ? page.url.pathname === '/' || page.url.pathname.startsWith('/m/') : page.url.pathname.startsWith(href);
+		href === '/' ? page.url.pathname === '/' || page.url.pathname.startsWith('/m/') : page.url.pathname.startsWith(href.split('?')[0]);
 </script>
 
 <svelte:window onkeydown={shortcut} />
