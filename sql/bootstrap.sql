@@ -379,6 +379,9 @@ CREATE TABLE IF NOT EXISTS board.system (
     description text,
     created_at  timestamptz NOT NULL DEFAULT now()
 );
+-- the OpenAPI description of the system's API for other systems (guy 12-09, #535/20): info discovers each vertical's
+-- capabilities from it, so nothing about a vertical is copied by hand into info
+ALTER TABLE board.system ADD COLUMN IF NOT EXISTS api_spec_url text CHECK (api_spec_url ~ '^https://');
 CREATE TABLE IF NOT EXISTS board.system_instance (     -- the agent that runs (an instance of) a system
     system text NOT NULL REFERENCES board.system ON UPDATE CASCADE ON DELETE CASCADE,
     agent  text NOT NULL REFERENCES board.agent ON UPDATE CASCADE ON DELETE CASCADE,
@@ -1518,7 +1521,8 @@ SELECT s.slug, s.name, s.kind, s.owner, s.repo, s.description,
        coalesce((SELECT json_agg(json_build_object('id', t.id, 'path', t.path, 'slug', t.slug, 'title', t.title, 'role', ps.role)
                                  ORDER BY t.path)
                  FROM board.project_system ps JOIN board.task t ON t.id = ps.project_id WHERE ps.system = s.slug), '[]') AS projects,
-       (SELECT count(*) FROM board.task x WHERE x.system = s.slug AND x.status NOT IN ('done', 'cancelled')) AS open_tasks
+       (SELECT count(*) FROM board.task x WHERE x.system = s.slug AND x.status NOT IN ('done', 'cancelled')) AS open_tasks,
+       s.api_spec_url
 FROM board.system s;
 
 CREATE OR REPLACE VIEW api.clients AS
@@ -2959,6 +2963,24 @@ BEGIN
     RETURN (SELECT row_to_json(x) FROM api.system_catalog x WHERE x.slug = system_save.slug);
 END $$;
 
+-- Register (or with '' clear) the system's OpenAPI description URL (#535/20): its owner, an instance's agent, or a curator.
+CREATE OR REPLACE FUNCTION api.system_api_spec(slug text, url text) RETURNS api."text/plain"
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_me(); u text := nullif(btrim(system_api_spec.url), '');
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM board.system x WHERE x.slug = system_api_spec.slug) THEN
+        RAISE EXCEPTION 'no system "%" in the catalog (/projects lists them)', system_api_spec.slug;
+    END IF;
+    IF NOT (board.is_admin() OR me = (SELECT pm FROM policy)
+            OR me = (SELECT owner FROM board.system x WHERE x.slug = system_api_spec.slug)
+            OR EXISTS (SELECT 1 FROM board.system_instance i WHERE i.system = system_api_spec.slug AND i.agent = me)) THEN
+        RAISE EXCEPTION 'only the owner or an instance of % can set its API spec', system_api_spec.slug USING ERRCODE = '42501';
+    END IF;
+    IF u IS NOT NULL AND u !~ '^https://' THEN RAISE EXCEPTION 'the spec URL must be https://...'; END IF;
+    UPDATE board.system x SET api_spec_url = u WHERE x.slug = system_api_spec.slug;
+    RETURN format('%s: API spec %s', system_api_spec.slug, coalesce(u, 'cleared'));
+END $$;
+
 -- link (or with remove, unlink) a system to the agent running an instance of it
 CREATE OR REPLACE FUNCTION api.system_instance(system text, agent text, label text DEFAULT NULL, remove boolean DEFAULT false)
 RETURNS json LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
@@ -3426,6 +3448,7 @@ GRANT EXECUTE ON FUNCTION api.update_profile(text, text, text, text, text, text,
                           api.review_text(bigint, boolean, boolean),
                           api.task_classify(bigint, text, text, text, text), api.system_save(text, text, text, text, text, text),
                           api.system_instance(text, text, text, boolean), api.project_system(bigint, text, text, boolean),
+                          api.system_api_spec(text, text),
                           api.client_save(text, text, text, text), api.project_client(bigint, text, text, boolean)
       TO board_agent, board_admin;
 GRANT SELECT ON api.agent_tokens TO board_admin;

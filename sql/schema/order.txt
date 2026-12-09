@@ -53,6 +53,7 @@ api.set_offline_ok.text,.boolean.FUNCTION.sql
 api.submit_login_code.bigint,.text.FUNCTION.sql
 api.summaries.boolean,.integer.FUNCTION.sql
 api.summarize.bigint,.text,.text,.boolean,.text,.bigint.FUNCTION.sql
+api.system_api_spec.text,.text.FUNCTION.sql
 api.system_instance.text,.text,.text,.boolean.FUNCTION.sql
 api.system_save.text,.text,.text,.text,.text,.text.FUNCTION.sql
 api.task.bigint.FUNCTION.sql
@@ -402,6 +403,7 @@ api.FUNCTION.set_offline_ok.handle.text,.offline_ok.boolean.ACL.sql
 api.FUNCTION.submit_login_code.id.bigint,.code.text.ACL.sql
 api.FUNCTION.summaries.pending.boolean,.lim.integer.ACL.sql
 api.FUNCTION.summarize.id.bigint,.status.text,.summary.text,.needs_human.boolean,.human_reason.text,.through.bigint.ACL.sql
+api.FUNCTION.system_api_spec.slug.text,.url.text.ACL.sql
 api.FUNCTION.system_instance.system.text,.agent.text,.label.text,.remove.boolean.ACL.sql
 api.FUNCTION.system_save.slug.text,.name.text,.kind.text,.owner.text,.repo.text,.description.text.ACL.sql
 api.FUNCTION.task.id.bigint.ACL.sql

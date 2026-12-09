@@ -18,7 +18,8 @@ CREATE OR REPLACE VIEW api.system_catalog AS
           WHERE (ps.system = s.slug)), '[]'::json) AS projects,
     ( SELECT count(*) AS count
            FROM board.task x
-          WHERE ((x.system = s.slug) AND (x.status <> ALL (ARRAY['done'::text, 'cancelled'::text])))) AS open_tasks
+          WHERE ((x.system = s.slug) AND (x.status <> ALL (ARRAY['done'::text, 'cancelled'::text])))) AS open_tasks,
+    api_spec_url
    FROM board.system s;
 
 
