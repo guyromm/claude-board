@@ -2240,7 +2240,11 @@ BEGIN
                   n, f, a, d, board.review_url(r.id))
         -- guy 12-02: descriptions are read as Markdown; a long single paragraph is hard to read on a phone
         || CASE WHEN length(coalesce(r.description, '')) > 300 AND r.description !~ E'\n\\s*([-*]|\\d+\\.|#{1,4}) '
-                THEN E'\nNOTE (guy 12-02): write the description in Markdown: a one-line summary, then short sections (**What**, **Who asked** (who requested or initiated it), **Why**, **Checked**) with "- " bullets and blank lines. Resubmit with a Markdown -m/-f to update it.'
+                THEN E'\nNOTE (guy 12-02): write the description in Markdown: a one-line summary, then short sections (**What**, **Expected result**, **Who asked** (who requested or initiated it), **Why**, **Checked**) with "- " bullets and blank lines. Resubmit with a Markdown -m/-f to update it.'
+                ELSE '' END
+        -- guy 12-09: right under **What**, say what the reader should see once it is live (the observable outcome)
+        || CASE WHEN coalesce(r.description, '') !~* 'expected result'
+                THEN E'\nNOTE (guy 12-09): add an **Expected result** section right under **What**: what anyone should see or get once this is live (a page, a number, a behaviour), in plain words. Resubmit with -m/-f to update it.'
                 ELSE '' END;
 END $$;
 
