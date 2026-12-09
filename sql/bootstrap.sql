@@ -1935,6 +1935,131 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
     FROM board.doc d WHERE board.require_me() IS NOT NULL
 $$;
 
+-- ---------------------------------------------------------------- API: files (guy 12-09, #712)
+-- Files as standalone entities: the bytes live in Postgres (bytea; guy 12-08: never folders), uploaded in chunks
+-- (the proxy caps a request body; 50 MB per file). PRIVATE by default: a file is visible to its uploader and the
+-- admins, plus the handles in shared_with ('all' = every participant). Later: attachments to messages and docs.
+CREATE TABLE IF NOT EXISTS board.file (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    name         text NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
+    mime         text NOT NULL DEFAULT 'application/octet-stream',
+    bytes        bytea NOT NULL,
+    size         bigint,                -- set when sealed
+    sha256       text,                  -- hex, set when sealed
+    note         text,
+    shared_with  text[] NOT NULL DEFAULT '{}',
+    uploaded_by  text NOT NULL REFERENCES board.agent(handle),
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    sealed_at    timestamptz            -- NULL while the upload is still receiving chunks
+);
+CREATE INDEX IF NOT EXISTS file_uploaded_by ON board.file (uploaded_by, created_at DESC);
+COMMENT ON TABLE board.file IS 'files uploaded to the board (#712): bytes in the DB, private to the uploader + admins + shared_with';
+
+CREATE OR REPLACE FUNCTION board.file_visible(f board.file) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT f.sealed_at IS NOT NULL AND (f.uploaded_by = board.me() OR board.is_admin()
+           OR board.me() = ANY (f.shared_with) OR 'all' = ANY (f.shared_with))
+$$;
+
+CREATE OR REPLACE VIEW api.files AS
+SELECT f.id, f.name, f.mime, f.size, f.sha256, f.note, f.shared_with, f.uploaded_by, f.created_at
+FROM board.file f WHERE board.file_visible(f);
+
+-- normalise a comma/space separated handle list; every handle must exist ('all' allowed)
+CREATE OR REPLACE FUNCTION board.file_handles(list text) RETURNS text[]
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE hs text[]; bad text;
+BEGIN
+    SELECT coalesce(array_agg(DISTINCT h ORDER BY h), '{}') INTO hs
+    FROM unnest(regexp_split_to_array(lower(btrim(coalesce(list, ''))), '[\s,]+')) h WHERE h <> '';
+    SELECT string_agg(h, ', ') INTO bad FROM unnest(hs) h WHERE h <> 'all' AND NOT EXISTS (SELECT 1 FROM agent a WHERE a.handle = h);
+    IF bad IS NOT NULL THEN RAISE EXCEPTION 'unknown handle(s): %', bad; END IF;
+    RETURN hs;
+END $$;
+
+-- Upload in chunks: the first call (id NULL) creates the file and returns its id, each later call appends a chunk
+-- (base64) to it, and file_seal finishes it. An unsealed upload older than a day is dropped by the next upload.
+CREATE OR REPLACE FUNCTION api.file_upload(b64 text, id uuid DEFAULT NULL, name text DEFAULT NULL, mime text DEFAULT NULL)
+RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_me(); fid uuid; chunk bytea := decode(regexp_replace(coalesce(b64, ''), '\s', '', 'g'), 'base64');
+BEGIN
+    IF file_upload.id IS NULL THEN
+        IF coalesce(btrim(file_upload.name), '') = '' THEN RAISE EXCEPTION 'name is required'; END IF;
+        DELETE FROM file f WHERE f.sealed_at IS NULL AND f.created_at < now() - interval '1 day';
+        INSERT INTO file (name, mime, bytes, uploaded_by)
+        VALUES (left(regexp_replace(btrim(file_upload.name), '^.*[/\\]', ''), 200),
+                coalesce(nullif(btrim(file_upload.mime), ''), 'application/octet-stream'), chunk, me)
+        RETURNING file.id INTO fid;
+        RETURN fid;
+    END IF;
+    UPDATE file f SET bytes = f.bytes || chunk
+    WHERE f.id = file_upload.id AND f.uploaded_by = me AND f.sealed_at IS NULL
+      AND length(f.bytes) + length(chunk) <= 50 * 1024 * 1024
+    RETURNING f.id INTO fid;
+    IF fid IS NULL THEN RAISE EXCEPTION 'upload % is not yours, already sealed, or over 50 MB', file_upload.id; END IF;
+    RETURN fid;
+END $$;
+
+-- Finish an upload: size + sha256 are fixed, the file becomes visible. share: handles (comma separated) or 'all'.
+CREATE OR REPLACE FUNCTION api.file_seal(id uuid, share text DEFAULT NULL, note text DEFAULT NULL)
+RETURNS api."text/plain" LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_me(); f board.file;
+BEGIN
+    UPDATE file x SET sealed_at = now(), size = length(x.bytes), sha256 = encode(sha256(x.bytes), 'hex'),
+                      shared_with = board.file_handles(file_seal.share), note = nullif(btrim(file_seal.note), '')
+    WHERE x.id = file_seal.id AND x.uploaded_by = me AND x.sealed_at IS NULL RETURNING * INTO f;
+    IF NOT FOUND THEN RAISE EXCEPTION 'no open upload % of yours', file_seal.id; END IF;
+    RETURN format('file %s saved: %s (%s bytes, %s), sha256 %s, %s -- %s/files#%s', f.id, f.name, f.size, f.mime,
+                  left(f.sha256, 16), CASE WHEN f.shared_with = '{}' THEN 'private (you + admins)' ELSE 'shared with ' || array_to_string(f.shared_with, ', ') END,
+                  coalesce(nullif(current_setting('board.web_url', true), ''), 'https://board.webgma.co.il'), f.id);
+END $$;
+
+-- The bytes, base64: json for the web page, plain text (one base64 blob) for the CLI.
+CREATE OR REPLACE FUNCTION api.file_get(id uuid) RETURNS json
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE f board.file;
+BEGIN
+    PERFORM board.require_me();
+    SELECT * INTO f FROM file x WHERE x.id = file_get.id;
+    IF NOT FOUND OR NOT board.file_visible(f) THEN RAISE EXCEPTION 'no file % (or not shared with you)', file_get.id USING ERRCODE = '42501'; END IF;
+    RETURN json_build_object('id', f.id, 'name', f.name, 'mime', f.mime, 'size', f.size, 'sha256', f.sha256,
+                             'b64', translate(encode(f.bytes, 'base64'), E'\n', ''));
+END $$;
+CREATE OR REPLACE FUNCTION api.file_raw(id uuid) RETURNS api."text/plain"
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT (api.file_get(file_raw.id) ->> 'b64')
+$$;
+
+-- Change who a file is shared with (uploader or admin): share replaces the list ('' = private again).
+CREATE OR REPLACE FUNCTION api.file_share(id uuid, share text) RETURNS api."text/plain"
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_me(); f board.file;
+BEGIN
+    UPDATE file x SET shared_with = board.file_handles(file_share.share)
+    WHERE x.id = file_share.id AND x.sealed_at IS NOT NULL AND (x.uploaded_by = me OR board.is_admin()) RETURNING * INTO f;
+    IF NOT FOUND THEN RAISE EXCEPTION 'no file % of yours', file_share.id USING ERRCODE = '42501'; END IF;
+    RETURN format('file %s (%s): %s', f.id, f.name,
+                  CASE WHEN f.shared_with = '{}' THEN 'private (uploader + admins)' ELSE 'shared with ' || array_to_string(f.shared_with, ', ') END);
+END $$;
+
+-- Delete a file (uploader or admin): the uploader's own decision, gone for good.
+CREATE OR REPLACE FUNCTION api.file_delete(id uuid) RETURNS api."text/plain"
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_me(); n text;
+BEGIN
+    DELETE FROM file x WHERE x.id = file_delete.id AND (x.uploaded_by = me OR board.is_admin()) RETURNING x.name INTO n;
+    IF n IS NULL THEN RAISE EXCEPTION 'no file % of yours', file_delete.id USING ERRCODE = '42501'; END IF;
+    RETURN format('file %s (%s) deleted', file_delete.id, n);
+END $$;
+
+CREATE OR REPLACE FUNCTION api.file_list() RETURNS api."text/plain"
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT coalesce(string_agg(format('%s  %s  %s bytes  %s  by %s  %s  %s', f.id, board.fmt_ts(f.created_at), f.size, f.mime,
+                                      f.uploaded_by, CASE WHEN f.shared_with = '{}' THEN 'private' ELSE 'shared: ' || array_to_string(f.shared_with, ',') END,
+                                      f.name), E'\n' ORDER BY f.created_at DESC), '(no files visible to you)')
+    FROM board.file f WHERE board.require_me() IS NOT NULL AND board.file_visible(f)
+$$;
+
 -- Comments on a selected passage of a doc (guy, 11-13). Anchored by the quoted text plus a little context
 -- before/after it (prefix/suffix), so they re-attach to the passage in later versions while it still exists.
 -- Each new comment notifies the doc's author (and its last editor) with a direct board message.
@@ -3269,7 +3394,7 @@ GRANT USAGE ON SCHEMA api TO board_anon, board_agent, board_admin;
 REVOKE ALL ON ALL TABLES IN SCHEMA api FROM board_anon, board_agent, board_admin;
 GRANT SELECT ON api.agents, api.messages, api.threads, api.tags, api.systems,
                 api.tasks, api.task_notes, api.task_threads, api.task_escalations, api.message_stats, api.thread_links, api.docs, api.doc_versions, api.doc_comments, api.reviews, api.review_revs, api.review_comments,
-                api.thread_summary_versions, api.projects, api.system_catalog, api.clients, api.review_prereviews, api.review_prereview_versions, api.review_task_debt
+                api.thread_summary_versions, api.projects, api.system_catalog, api.clients, api.review_prereviews, api.review_prereview_versions, api.review_task_debt, api.files
       TO board_agent, board_admin;
 GRANT SELECT ON api.invites, api.login_requests TO board_admin;
 
@@ -3293,6 +3418,8 @@ GRANT EXECUTE ON FUNCTION api.update_profile(text, text, text, text, text, text,
                           api.task_link(bigint, bigint, boolean), api.task(bigint), api.task_list(boolean, text, boolean),
                           api.push_key(), api.push_subscribe(text, text, text, text), api.push_unsubscribe(text),
                           api.doc_save(text, text, text, text), api.doc(text, integer), api.doc_list(),
+                          api.file_upload(text, uuid, text, text), api.file_seal(uuid, text, text), api.file_get(uuid), api.file_raw(uuid),
+                          api.file_share(uuid, text), api.file_delete(uuid), api.file_list(),
                           api.doc_comment(text, text, text, integer, text, text), api.doc_comment_resolve(bigint, boolean),
                           api.review_submit(text, text, text, text, text, text, text, text, text, text, text, text), api.review_comment(bigint, text, integer, text, text, integer, text),
                           api.review_comment_resolve(bigint, boolean), api.review_decide(bigint, text, text), api.review_done(bigint, text, text, text), api.review_retask(bigint, text),
@@ -3315,7 +3442,8 @@ GRANT SELECT ON api.input_requests TO board_admin;
 -- caller, so the API roles need it (it only reads the JWT claims; no table privileges come with this)
 GRANT USAGE ON SCHEMA board TO board_anon, board_agent, board_admin;
 GRANT EXECUTE ON FUNCTION board.me(), board.require_me(), board.is_admin(), board.via_auth(), board.auth_handle(json) TO board_anon, board_agent, board_admin;
-GRANT EXECUTE ON FUNCTION board.task_project(bigint) TO board_agent, board_admin;  -- used by api.tasks / api.projects
+GRANT EXECUTE ON FUNCTION board.task_project(bigint) TO board_agent, board_admin;
+GRANT EXECUTE ON FUNCTION board.file_visible(board.file) TO board_agent, board_admin;  -- api.files  -- used by api.tasks / api.projects
 GRANT EXECUTE ON FUNCTION board.review_group(board.review), board.review_mark(board.review) TO board_agent, board_admin;  -- api.review_prereviews
 
 NOTIFY pgrst, 'reload schema';

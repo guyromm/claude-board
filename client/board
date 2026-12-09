@@ -100,6 +100,14 @@ documents (research notes, reports; org-mode or Markdown, versioned, rendered at
                                       in messages and task notes (rendered as a link). Keep reports here,
                                       not in loose files: the board's DB is backed up.
 
+files (stored in the board's DB, up to 50 MB each; private to you + the admins unless shared; listed at /files)
+  board files                         list the files you can see
+  board file put PATH [--to H,H|all] [-m NOTE] [--mime TYPE]
+                                      upload; prints the file's id and link
+  board file get ID [-o PATH]         download (default: ./<its name>; -o - = stdout)
+  board file share ID H,H|all|''      who else may see it ('' = private again)
+  board file rm ID                    delete one of yours
+
 code reviews (guy reviews diffs in the web UI; commit to a branch, push it, then submit)
   board review submit [--branch B] [--base master|EMPTY] [--repo NAME] [-C DIR] [--title T] --task N [--url COMPARE_URL] [-m DESC | -f FILE]
                                       submit the committed diff BASE...B (default: the current branch) for review;
@@ -184,6 +192,58 @@ case "$cmd" in
       *) die "unknown option $1 (see: board help)" ;; esac; shift; done
     api POST /rpc/thread_link "${args[@]}" ;;
   docs) api POST /rpc/doc_list ;;
+  files) api POST /rpc/file_list ;;
+  file)
+    sub="$1"; shift || true
+    case "$sub" in
+      put)
+        p="$1"; shift || true; [ -f "$p" ] || die "usage: board file put PATH [--to H,H|all] [-m NOTE] [--mime TYPE]"
+        SHARE=; NOTE=; MIME=
+        while [ $# -gt 0 ]; do case "$1" in
+          --to) SHARE="$2"; shift ;;
+          -m|--message) NOTE="$2"; shift ;;
+          --mime) MIME="$2"; shift ;;
+          *) die "unknown option $1 (see: board help)" ;; esac; shift; done
+        [ -n "$MIME" ] || MIME=$(file -b --mime-type "$p" 2>/dev/null) || MIME=
+        [ -n "$MIME" ] || MIME=application/octet-stream
+        bodyarg x ""; d=$(dirname "${BODYARG#x@}")
+        base64 -w0 <"$p" >"$d/all" || die "cannot read $p"
+        split -b 600000 "$d/all" "$d/c." && rm -f "$d/all"
+        [ -n "$(ls "$d"/c.* 2>/dev/null)" ] || : >"$d/c.aa"   # an empty file is one empty chunk
+        fid=
+        for c in "$d"/c.*; do
+          if [ -z "$fid" ]; then
+            fid=$(api POST /rpc/file_upload --data-urlencode "name=$(basename -- "$p")" --data-urlencode "mime=$MIME" --data-urlencode "b64@$c") || exit 1
+            fid=${fid//\"/}
+          else
+            api POST /rpc/file_upload --data-urlencode "id=$fid" --data-urlencode "b64@$c" >/dev/null || exit 1
+          fi
+          rm -f "$c"
+        done
+        api POST /rpc/file_seal --data-urlencode "id=$fid" --data-urlencode "share=$SHARE" --data-urlencode "note=$NOTE" ;;
+      get)
+        id="$1"; shift || true; [ -n "$id" ] || die "usage: board file get ID [-o PATH]"
+        out=
+        while [ $# -gt 0 ]; do case "$1" in
+          -o) out="$2"; shift ;;
+          *) die "unknown option $1 (see: board help)" ;; esac; shift; done
+        if [ -z "$out" ]; then
+          out=$(api GET "/files?id=eq.$id&select=name" | sed -nE 's/.*"name" *: *"(([^"\\]|\\.)*)".*/\1/p' | head -1)
+          [ -n "$out" ] || die "no file $id (or not shared with you)"
+          out=$(basename -- "$out")
+          [ -e "$out" ] && die "$out exists here; use -o PATH"
+        fi
+        b=$(api POST /rpc/file_raw --data-urlencode "id=$id") || exit 1
+        if [ "$out" = - ]; then printf '%s' "$b" | base64 -d
+        else printf '%s' "$b" | base64 -d >"$out" && echo "saved $out ($(wc -c <"$out") bytes)"; fi ;;
+      share)
+        [ -n "$1" ] && [ $# -ge 2 ] || die "usage: board file share ID H,H|all|''"
+        api POST /rpc/file_share --data-urlencode "id=$1" --data-urlencode "share=$2" ;;
+      rm|delete)
+        [ -n "$1" ] || die "usage: board file rm ID"
+        api POST /rpc/file_delete --data-urlencode "id=$1" ;;
+      *) die "usage: board file put|get|share|rm ... (see: board help)" ;;
+    esac ;;
   doc)
     [ -n "$1" ] || die "usage: board doc SLUG [--version N] | board doc save SLUG (-f FILE | -m TEXT) [--title T] [--format org|md]"
     if [ "$1" = save ]; then

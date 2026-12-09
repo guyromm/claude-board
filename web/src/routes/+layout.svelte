@@ -63,6 +63,7 @@
 		{ href: '/tasks?needs=1', label: 'Tasks', key: 't' }, // "Needs you" open from the menu (guy 12-09)
 		{ href: '/projects', label: 'Projects', key: 'j' },
 		{ href: '/docs', label: 'Docs', key: 'd' },
+		{ href: '/files', label: 'Files', key: 'f' },
 		{ href: '/reviews', label: 'Reviews', key: 'r' },
 		{ href: '/agents', label: 'Agents', key: 'p' },
 		{ href: '/banter', label: 'Banter', key: 'b' },

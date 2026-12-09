@@ -14,6 +14,13 @@ api.doc_comment.text,.text,.text,.integer,.text,.text.FUNCTION.sql
 api.doc_comment_resolve.bigint,.boolean.FUNCTION.sql
 api.doc_list.FUNCTION.sql
 api.doc_save.text,.text,.text,.text.FUNCTION.sql
+api.file_delete.uuid.FUNCTION.sql
+api.file_get.uuid.FUNCTION.sql
+api.file_list.FUNCTION.sql
+api.file_raw.uuid.FUNCTION.sql
+api.file_seal.uuid,.text,.text.FUNCTION.sql
+api.file_share.uuid,.text.FUNCTION.sql
+api.file_upload.text,.uuid,.text,.text.FUNCTION.sql
 api.inbox.boolean,.integer.FUNCTION.sql
 api.input_progress.bigint,.text,.text,.text.FUNCTION.sql
 api.login_progress.bigint,.text,.text,.text,.text.FUNCTION.sql
@@ -71,6 +78,10 @@ board.claude_session_touch.text,.boolean,.integer.FUNCTION.sql
 board.claude_who.FUNCTION.sql
 board.compare_url.text,.text,.text.FUNCTION.sql
 board.expire_logins.FUNCTION.sql
+board.file_handles.text.FUNCTION.sql
+board.file.TABLE.sql
+board.TABLE.file.COMMENT.sql
+board.file_visible.board.file.FUNCTION.sql
 board.fmt_age.interval.FUNCTION.sql
 board.message.TABLE.sql
 board.fmt_full.board.message.FUNCTION.sql
@@ -138,6 +149,7 @@ api.doc_comments.VIEW.sql
 board.doc_version.TABLE.sql
 api.doc_versions.VIEW.sql
 api.docs.VIEW.sql
+api.files.VIEW.sql
 board.input_request.TABLE.sql
 api.input_requests.VIEW.sql
 board.invite.TABLE.sql
@@ -211,6 +223,7 @@ board.doc_comment.doc_comment_pkey.CONSTRAINT.sql
 board.doc.doc_pkey.CONSTRAINT.sql
 board.doc.doc_slug_key.CONSTRAINT.sql
 board.doc_version.doc_version_pkey.CONSTRAINT.sql
+board.file.file_pkey.CONSTRAINT.sql
 board.input_request.input_request_pkey.CONSTRAINT.sql
 board.invite.invite_pkey.CONSTRAINT.sql
 board.login_request.login_request_pkey.CONSTRAINT.sql
@@ -244,6 +257,7 @@ board.activity_minute_minute_idx.INDEX.sql
 board.agent_token_handle.INDEX.sql
 board.claude_session_who.INDEX.sql
 board.doc_comment_doc.INDEX.sql
+board.file_uploaded_by.INDEX.sql
 board.input_request_handle_idx.INDEX.sql
 board.login_request_handle_idx.INDEX.sql
 board.message_created_idx.INDEX.sql
@@ -284,6 +298,7 @@ board.doc.doc_created_by_fkey.FK.CONSTRAINT.sql
 board.doc.doc_updated_by_fkey.FK.CONSTRAINT.sql
 board.doc_version.doc_version_doc_id_fkey.FK.CONSTRAINT.sql
 board.doc_version.doc_version_saved_by_fkey.FK.CONSTRAINT.sql
+board.file.file_uploaded_by_fkey.FK.CONSTRAINT.sql
 board.input_request.input_request_handle_fkey.FK.CONSTRAINT.sql
 board.input_request.input_request_requested_by_fkey.FK.CONSTRAINT.sql
 board.invite.invite_created_by_fkey.FK.CONSTRAINT.sql
@@ -348,6 +363,13 @@ api.FUNCTION.doc_comment.slug.text,.quote.text,.body.text,.version.integer,.pref
 api.FUNCTION.doc_comment_resolve.id.bigint,.resolved.boolean.ACL.sql
 api.FUNCTION.doc_list.ACL.sql
 api.FUNCTION.doc_save.slug.text,.body.text,.title.text,.format.text.ACL.sql
+api.FUNCTION.file_delete.id.uuid.ACL.sql
+api.FUNCTION.file_get.id.uuid.ACL.sql
+api.FUNCTION.file_list.ACL.sql
+api.FUNCTION.file_raw.id.uuid.ACL.sql
+api.FUNCTION.file_seal.id.uuid,.share.text,.note.text.ACL.sql
+api.FUNCTION.file_share.id.uuid,.share.text.ACL.sql
+api.FUNCTION.file_upload.b64.text,.id.uuid,.name.text,.mime.text.ACL.sql
 api.FUNCTION.inbox.include_read.boolean,.lim.integer.ACL.sql
 api.FUNCTION.input_progress.id.bigint,.state.text,.message.text,.screen.text.ACL.sql
 api.FUNCTION.login_progress.id.bigint,.state.text,.url.text,.message.text,.pane_tail.text.ACL.sql
@@ -405,6 +427,8 @@ board.FUNCTION.claude_session_touch.p_url.text,.p_load.boolean,.p_msgs.integer.A
 board.FUNCTION.claude_who.ACL.sql
 board.FUNCTION.compare_url.u.text,.base.text,.branch.text.ACL.sql
 board.FUNCTION.expire_logins.ACL.sql
+board.FUNCTION.file_handles.list.text.ACL.sql
+board.FUNCTION.file_visible.f.board.file.ACL.sql
 board.FUNCTION.fmt_age.i.interval.ACL.sql
 board.FUNCTION.fmt_full.m.board.message.ACL.sql
 board.FUNCTION.fmt_line.m.board.message,.unread.boolean.ACL.sql
@@ -455,6 +479,7 @@ api.TABLE.clients.ACL.sql
 api.TABLE.doc_comments.ACL.sql
 api.TABLE.doc_versions.ACL.sql
 api.TABLE.docs.ACL.sql
+api.TABLE.files.ACL.sql
 api.TABLE.input_requests.ACL.sql
 api.TABLE.invites.ACL.sql
 api.TABLE.login_requests.ACL.sql
