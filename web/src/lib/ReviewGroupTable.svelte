@@ -34,18 +34,19 @@
 	function toggle(k: string) { by = by.includes(k) ? by.filter((x) => x !== k) : [...by, k]; }
 	function preset(ks: string[]) { by = ks; }
 
-	type G = { key: string; vals: (string | number)[]; rs: Row[]; open: Row[]; adds: number; dels: number; files: number; stale: number; updated: string };
+	type G = { key: string; vals: (string | number)[]; rs: Row[]; open: Row[]; adds: number; dels: number; files: number; stale: number; appr: number; updated: string };
 	const groups = $derived.by(() => {
 		const m = new Map<string, G>();
 		for (const r of rows) {
 			const vals = fields.map((f) => f.get(r));
 			const key = JSON.stringify(vals);
 			let g = m.get(key);
-			if (!g) m.set(key, (g = { key, vals, rs: [], open: [], adds: 0, dels: 0, files: 0, stale: 0, updated: '' }));
+			if (!g) m.set(key, (g = { key, vals, rs: [], open: [], adds: 0, dels: 0, files: 0, stale: 0, appr: 0, updated: '' }));
 			g.rs.push(r);
 			if (r.status === 'open') g.open.push(r);
 			g.adds += r.adds; g.dels += r.dels; g.files += r.files;
 			if (pre[r.id]?.stale && r.status === 'open') g.stale++;
+			if (pre[r.id]?.verdict === 'approve' && r.status === 'open') g.appr++;
 			if (r.updated_at > g.updated) g.updated = r.updated_at;
 		}
 		for (const g of m.values()) { g.rs.sort((a, b) => a.id - b.id); g.open.sort((a, b) => a.id - b.id); }
@@ -55,11 +56,13 @@
 	// keys, a click on a key already in the list flips it; reset = by the group fields in their order. In the URL (?gsort=).
 	type K = string; // 'f:<field>' | 'open' | 'all' | 'adds' | 'dels' | 'files' | 'updated' | 'lines'
 	type S = { k: K; desc: boolean };
-	let sorts = $state<S[]>(gsort ?? []);
+	// default (guy 12-10): pre-approved groups first, then the most lines
+	const DEFAULT: S[] = [{ k: 'appr', desc: true }, { k: 'lines', desc: true }];
+	let sorts = $state<S[]>(gsort?.length ? gsort : DEFAULT);
 	$effect(() => { gsort = sorts; });
 	const gval = (g: G, k: K): string | number => k.startsWith('f:') ? g.vals[fields.findIndex((f) => f.key === k.slice(2))] ?? ''
 		: k === 'open' ? g.open.length : k === 'all' ? g.rs.length : k === 'adds' ? g.adds : k === 'dels' ? g.dels : k === 'files' ? g.files
-		: k === 'updated' ? g.updated : g.adds + g.dels;
+		: k === 'updated' ? g.updated : k === 'appr' ? (g.open.length ? g.appr / g.open.length : -1) : g.adds + g.dels;
 	const cmp = (x: string | number, y: string | number) => typeof x === 'number' && typeof y === 'number' ? x - y
 		: String(x).localeCompare(String(y), undefined, { numeric: true });
 	const sorted = $derived([...groups].sort((a, b) => {
@@ -75,7 +78,7 @@
 	}
 	const mark = (k: K) => { const i = sorts.findIndex((x) => x.k === k); return i < 0 ? '' : ` ${sorts.length > 1 ? i + 1 : ''}${sorts[i].desc ? '▾' : '▴'}`; };
 	const colName = (k: K) => k.startsWith('f:') ? FIELDS.find((f) => f.key === k.slice(2))?.label ?? k
-		: ({ open: 'open', all: 'all', adds: '+ lines', dels: '− lines', files: 'files', updated: 'updated', lines: 'lines' } as Record<string, string>)[k] ?? k;
+		: ({ appr: 'pre-approved share', open: 'open', all: 'all', adds: '+ lines', dels: '− lines', files: 'files', updated: 'updated', lines: 'lines' } as Record<string, string>)[k] ?? k;
 	let openKeys = $state<Record<string, boolean>>({});
 	const walk = (rs: Row[]) => `/reviews/batch?repo=*&ids=${rs.map((r) => r.id).join(',')}`;
 	const totalOpen = $derived(rows.filter((r) => r.status === 'open').length);
@@ -96,7 +99,8 @@
 	<span>Sorted by <b>{sorts.length ? sorts.map((x) => colName(x.k) + (x.desc ? ' ↓' : ' ↑')).join(', then ') : 'the group fields'}</b></span>
 	<button class="linkish" onclick={() => (sorts = [{ k: 'open', desc: true }])}>most open first</button>
 	<button class="linkish" onclick={() => (sorts = [{ k: 'lines', desc: true }])}>most lines first</button>
-	{#if sorts.length}<button class="linkish" onclick={() => (sorts = [])}>reset</button>{/if}
+	<button class="linkish" onclick={() => (sorts = DEFAULT)}>pre-approved first, most lines</button>
+	<button class="linkish" onclick={() => (sorts = [])}>by the group fields</button>
 	<span class="muted">· {sorted.length} group{sorted.length === 1 ? '' : 's'}, {totalOpen} open review{totalOpen === 1 ? '' : 's'}</span>
 </div>
 <p class="muted small">Click any column header to sort; more clicks add the next sort keys (click one again to flip it). Each row is one combination of the chosen fields. <b>▶ Review N open</b> walks that group's open reviews on one screen,
@@ -105,6 +109,7 @@
 <table>
 	<thead><tr>
 		{#each fields as f}<th><button class="sort" onclick={() => sortBy('f:' + f.key)}>{f.label}{mark('f:' + f.key)}</button></th>{/each}
+		<th><button class="sort" onclick={() => sortBy('appr')} title="share of the group's open reviews board's pre-review approves">Pre-approved{mark('appr')}</button></th>
 		<th><button class="sort" onclick={() => sortBy('open')}>Review in succession{mark('open')}</button></th>
 		<th class="num"><button class="sort" onclick={() => sortBy('all')}>Open / all{mark('all')}</button></th>
 		<th class="num"><button class="sort" onclick={() => sortBy('adds')}>+{mark('adds')}</button></th>
@@ -123,6 +128,7 @@
 						{#if f.key === 'pre'}<span class="badge pv-{PRE[Number(v)] ?? 'none'}">{f.show(v)}</span>
 						{:else if href}<a href={href}>{f.show(v)}</a>{:else}<span class:mono={f.key === 'repo'}>{f.show(v)}</span>{/if}</td>
 				{/each}
+				<td class="num">{g.open.length ? `${g.appr} / ${g.open.length}` : ''}</td>
 				<td class="nowrap">{#if g.open.length}<a class="walk" href={walk(g.open)}>▶ Review {g.open.length} open</a>{/if}
 					{#if g.stale}<span class="small muted" title="board's pre-review is out of date for these">⟳ {g.stale}</span>{/if}</td>
 				<td class="num">{g.open.length} / {g.rs.length}</td>
@@ -139,7 +145,7 @@
 							<span class="badge s-{r.status}">{r.status}</span>
 							{#if pre[r.id]}<a class="badge pv-{pre[r.id].verdict}" class:stale={pre[r.id].stale} href="/reviews/{r.id}#prereview" title={pre[r.id].note}>{pre[r.id].verdict}{pre[r.id].stale ? ' ⟳' : ''}</a>{/if}
 							<span class="muted small">{r.repo_name} · {r.agent}{#if primary(r)} · <a href="/tasks/{primary(r)}">#{primary(r)}</a>{/if}</span></td>
-						<td></td><td></td>
+						<td></td><td></td><td></td>
 						<td class="num plus">+{r.adds}</td>
 						<td class="num minus">−{r.dels}</td>
 						<td class="num">{r.files}</td>
@@ -150,7 +156,7 @@
 			{/if}
 		</tbody>
 	{:else}
-		<tbody><tr><td colspan={fields.length + 7} class="muted">No reviews.</td></tr></tbody>
+		<tbody><tr><td colspan={fields.length + 8} class="muted">No reviews.</td></tr></tbody>
 	{/each}
 </table>
 </div>
