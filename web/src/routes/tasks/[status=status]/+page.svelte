@@ -52,16 +52,25 @@
 	const counts = $derived(
 		Object.fromEntries([...TASK_STATUSES, 'cancelled'].map((s) => [s, tasks.filter((t) => t.status === s && inScope(t)).length]))
 	);
-	const projects = $derived.by(() => {
+	const columns = (list: Task[]) => {
 		const cols = new Map<number, { root: Task; items: Task[] }>();
-		for (const t of tasks) {
-			if (t.status !== status || !inScope(t)) continue;
+		for (const t of list) {
 			const r = rootOf(t);
 			if (!cols.has(r.id)) cols.set(r.id, { root: r, items: [] });
 			cols.get(r.id)!.items.push(t);
 		}
 		return [...cols.values()].sort((a, b) => b.items.length - a.items.length || a.root.id - b.root.id);
-	});
+	};
+	const shown = $derived(tasks.filter((t) => t.status === status && inScope(t)));
+	const projects = $derived(columns(shown));
+	// /tasks/ongoing (guy 12-10, #733): one horizontal band per cadence, most frequent first, project columns inside
+	const CADENCES = ['hourly', 'daily', 'weekly', 'monthly', 'continuous'] as const;
+	const CADENCE_LABEL: Record<string, string> = { hourly: 'Hourly', daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', continuous: 'Continuous', none: 'No cadence set' };
+	const bands = $derived(status !== 'ongoing' ? [{ key: '', cols: projects, n: shown.length }]
+		: [...CADENCES, 'none'].map((c) => {
+			const items = shown.filter((t) => (t.cadence ?? 'none') === c);
+			return { key: c, cols: columns(items), n: items.length };
+		}).filter((b) => b.n));
 
 	function setWho(v: string) {
 		const q = new URLSearchParams(page.url.search);
@@ -94,8 +103,10 @@
 	<p class="muted">No tasks are {TASK_LABEL[status].toLowerCase()}{who ? ` for ${who}` : ''}.</p>
 {/if}
 
+{#each bands as b (b.key)}
+{#if b.key}<h2 class="band">{CADENCE_LABEL[b.key]} <span class="muted">{b.n}</span></h2>{/if}
 <div class="board">
-	{#each projects as p (p.root.id)}
+	{#each b.cols as p (p.root.id)}
 		<section class="col" style="--proj: {color(p.root.id)}" aria-label="project #{p.root.id}">
 			<h2><a href="/tasks?root={p.root.id}" title="this project on the board"><span class="sw"></span>#{p.root.id}/ {p.root.title}</a>
 				<span class="muted">{p.items.length}</span></h2>
@@ -117,8 +128,11 @@
 		</section>
 	{/each}
 </div>
+{/each}
 
 <style>
+	.band { font-size: 1rem; margin: 1.1rem 0 0.5rem; padding-bottom: 0.25rem; border-bottom: 1px solid var(--line); }
+	.band:first-of-type { margin-top: 0.2rem; }
 	.head { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.6rem; }
 	.head h1 { margin: 0; flex: 1; min-width: 12rem; }
 	.head h1 a { color: inherit; }

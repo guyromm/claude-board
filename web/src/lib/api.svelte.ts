@@ -295,6 +295,7 @@ export type Task = {
 	project_id: number | null;
 	assignee_system: string | null; // the system its assignee runs (labels #119/-style umbrella subtasks)
 	human_level: 1 | 2 | 3; // how urgent its "needs you" is: 1 urgent, 2 soon, 3 whenever (api.task_urgency)
+	cadence: 'continuous' | 'hourly' | 'daily' | 'weekly' | 'monthly' | null; // how often an ongoing task's own work recurs (#733)
 };
 export const HUMAN_LEVEL = ['', 'Urgent', 'Soon', 'Whenever'] as const;
 export type ProjectInfo = { id: number; path: string; slug: string; title: string; status: TaskStatus; lead: string | null;
