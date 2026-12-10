@@ -16,7 +16,7 @@
 	let { children }: LayoutProps = $props();
 
 	// tab title: "<page> · board" (lib/title.svelte.ts); a detail page sets head.title, cleared on navigation
-	afterNavigate((n) => { if (n.from?.url.pathname !== n.to?.url.pathname) head.title = ''; });
+	afterNavigate((n) => { if (n.from?.url?.pathname !== n.to?.url?.pathname) head.title = ''; });
 	const tabTitle = $derived([head.title || sectionTitle(page.url.pathname), 'board'].filter(Boolean).join(' · '));
 
 	const PUBLIC = ['/login'];
