@@ -1,10 +1,9 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { api, ago, TASK_STATUSES, TASK_LABEL, HUMAN_LEVEL, type Task, type TaskStatus, type TaskEscalation, type Agent, type SystemInfo, taskRef, taskHref } from '#lib/api.svelte.ts';
+	import { api, ago, TASK_STATUSES, TASK_LABEL, HUMAN_LEVEL, type Task, type TaskStatus, type Agent, type SystemInfo, taskRef, taskHref } from '#lib/api.svelte.ts';
 	import { every, REFRESH_MS } from '#lib/poll.ts';
 	import { groupTree } from '#lib/tasktree.ts';
-	import Body from '#lib/Body.svelte';
 	import Md from '#lib/Md.svelte';
 	import { mdTeaser } from '#lib/links.ts';
 
@@ -24,14 +23,10 @@
 	const who = $derived(page.url.searchParams.get('who') ?? '');
 	let projOpen = $state(false);
 
-	// escalations that ended (answered or cleared) in the last 7 days: "Needs you" items that were just answered
-	let ended = $state<TaskEscalation[]>([]);
+	// (guy 12-10: no "Answered recently" list here; answers stay on each task's page)
 	const load = () =>
-		Promise.all([
-			api<Task[]>('/tasks?status=neq.cancelled&order=position,id'),
-			api<TaskEscalation[]>(`/task_escalations?outcome=in.(answered,cleared)&ended_at=gte.${new Date(Date.now() - 7 * 864e5).toISOString()}&order=ended_at.desc`)
-		])
-			.then(([r, e]) => { tasks = r.data; ended = e.data; error = ''; })
+		api<Task[]>('/tasks?status=neq.cancelled&order=position,id')
+			.then((r) => { tasks = r.data; error = ''; })
 			.catch((e) => (error = e.message));
 	$effect(() => { load(); return every(REFRESH_MS, load); });
 	$effect(() => { api<Agent[]>('/agents?select=handle,kind,active&active=is.true&order=kind.desc,handle').then((r) => (agents = r.data)); });
@@ -115,17 +110,6 @@
 		catch (e) { error = (e as Error).message; }
 		finally { busy = false; }
 	}
-	// the latest ended escalation per task in view, unless the task needs the human again
-	const answered = $derived.by(() => {
-		const seen = new Set<number>(), out: TaskEscalation[] = [];
-		for (const e of ended) {
-			const t = byId.get(e.task_id);
-			if (seen.has(e.task_id) || !t || t.needs_human || !shown.includes(t)) continue;
-			seen.add(e.task_id); out.push(e);
-		}
-		return out;
-	});
-	const answeredOpen = $derived(page.url.searchParams.get('answered') === '1');
 	// folded "Needs you": per level, the task numbers grouped by project, in first-seen order
 	const attnByLevel = $derived([1, 2, 3].map((l) => {
 		const m = new Map<string, Task[]>();
@@ -279,7 +263,7 @@
 	</form>
 {/if}
 
-{#if attention.length || answered.length}
+{#if attention.length}
 	<div class="attn">
 		<button class="attn-head" onclick={toggleNeeds} aria-expanded={needsOpen}>
 			<span class="caret">{needsOpen ? '▾' : '▸'}</span> <b>Needs you</b> <span class="muted">{attention.length}</span>
@@ -316,27 +300,6 @@
 				{#each ps as [name, ts], g (name)}{g ? ', ' : ''}<span class="pname" style="--proj: {projColor(ts[0])}">{name}</span>
 					({#each ts as t, i (t.id)}{i ? ', ' : ''}<a href={taskHref(t)} title={t.title}>{taskRef(t)}</a>{/each}){/each}</div>
 			{/each}
-		{/if}
-		{#if answered.length}
-			<div class="answered">
-				<button class="attn-head" onclick={() => setParam('answered', answeredOpen ? '' : '1', { replace: true, reset: false })} aria-expanded={answeredOpen}>
-					<span class="caret">{answeredOpen ? '▾' : '▸'}</span> <b>Answered recently</b> <span class="muted">{answered.length} · 7 days</span>
-				</button>
-				{#if answeredOpen}
-					<ol>
-						{#each answered as e (e.id)}
-							{@const t = byId.get(e.task_id)!}
-							<li><span class="pname" style="--proj: {projColor(t)}">{projName(t)}</span>
-								<a href={taskHref(t)}><b>{taskRef(t)}</b> {t.title}</a>
-								<span class="muted small">· {e.outcome} by {e.ended_by} {ago(e.ended_at ?? '')}</span>
-								{#if e.answer}<div class="ans"><b>{e.ended_by}:</b> <Body text={e.answer} inline /></div>{/if}
-								<details><summary class="muted small">what was asked</summary><div class="why"><Md text={e.reason} /></div></details></li>
-						{/each}
-					</ol>
-				{:else}
-					<span class="ids">{#each answered as e, i (e.id)}{i ? ', ' : ''}<a href="/tasks/{e.task_id}" title={e.task_title}>#{e.task_id}</a>{/each}</span>
-				{/if}
-			</div>
 		{/if}
 	</div>
 {/if}
@@ -429,8 +392,6 @@
 	.attn .replyform { margin-top: 0.35rem; display: grid; gap: 0.3rem; }
 	.attn .replyform textarea { width: 100%; font: inherit; }
 	.attn .replyform div { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; }
-	.attn .answered { margin-top: 0.4rem; padding-top: 0.4rem; border-top: 1px solid color-mix(in srgb, #d9480f 25%, transparent); }
-	.attn .ans { margin-top: 0.15rem; white-space: pre-wrap; }
 	.attn details summary { cursor: pointer; }
 	.small { font-size: 0.78rem; }
 	.board { display: grid; grid-template-columns: repeat(6, minmax(180px, 1fr)); gap: 0.75rem; overflow-x: auto; padding-bottom: 1rem; }
