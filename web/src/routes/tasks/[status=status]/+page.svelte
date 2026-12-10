@@ -45,6 +45,8 @@
 	const scopeLabel = $derived(
 		[incl.length ? `only ${incl.map((id) => byId.get(id)?.title.split(/ \(|:/)[0].trim() ?? `#${id}`).join(', ')}` : '',
 		 excl.length ? `except ${excl.map((id) => byId.get(id)?.title.split(/ \(|:/)[0].trim() ?? `#${id}`).join(', ')}` : ''].filter(Boolean).join(', '));
+	// a column's header: the project's name (its slug, else its title up to " (" or ":"), as on /tasks (guy 12-10)
+	const projName = (r: Task) => r.slug ?? r.title.split(/ \(|:/)[0].trim();
 	// same colour per project as on /tasks
 	const hue = (id: number) => Math.round((id * 137.508) % 360);
 	const color = (id: number) => `hsl(${hue(id)} 65% 50%)`;
@@ -108,7 +110,7 @@
 <div class="board">
 	{#each b.cols as p (p.root.id)}
 		<section class="col" style="--proj: {color(p.root.id)}" aria-label="project #{p.root.id}">
-			<h2><a href="/tasks?root={p.root.id}" title="this project on the board"><span class="sw"></span>#{p.root.id}/ {p.root.title}</a>
+			<h2><a href="/tasks?root={p.root.id}" title="#{p.root.id}/ {p.root.title}: this project on the board"><span class="sw"></span>{projName(p.root)} <span class="muted rid">#{p.root.id}/</span></a>
 				<span class="muted">{p.items.length}</span></h2>
 			{#each groupTree(p.items, byId) as { t, depth } (t.id)}
 				<a class="card panel" class:sub={depth > 0} style="--depth: {depth}" href={taskHref(t)} class:human={t.needs_human}>
@@ -153,6 +155,7 @@
 		padding: 0.5rem; display: flex; flex-direction: column; gap: 0.5rem; }
 	.col h2 { font-size: 0.85rem; margin: 0.1rem 0.2rem; display: flex; gap: 0.4rem; align-items: baseline; }
 	.col h2 a { color: var(--ink); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.rid { font-weight: 400; font-size: 0.75rem; }
 	.sw { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 2px; background: var(--proj); margin-right: 0.35rem; }
 	.card { display: grid; gap: 0.3rem; padding: 0.55rem 0.65rem; color: var(--ink); font-size: 0.88rem;
 		border-left: 4px solid var(--proj); background: color-mix(in srgb, var(--proj) 7%, var(--panel)); }
