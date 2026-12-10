@@ -18,6 +18,7 @@ BEGIN
     END IF;
     RETURN format(E'== doc:%s v%s "%s" [%s] by %s, updated %s by %s\n\n%s', d.slug, d.version, d.title, d.format,
                   d.created_by, board.fmt_ts(d.updated_at), d.updated_by, d.body)
+        || coalesce(E'\n\n' || board.fmt_attachments(NULL, d.id), '')
         || coalesce(format(E'\n\n== open comments (reply or resolve at %s/docs/%s#comments)\n',
                            coalesce(nullif(current_setting('board.web_url', true), ''), 'https://board.webgma.co.il'), d.slug) || (
             SELECT string_agg(format(E'#%s %s %s (on v%s) on "%s":\n    %s', c.id, c.author, board.fmt_ts(c.created_at), c.version,

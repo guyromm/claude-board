@@ -4,6 +4,7 @@
 	import { api, session, fmtTime, MESSAGE_COLS, SUMMARY_COLS, type Message, type ThreadSummary } from '#lib/api.svelte.ts';
 	import Body from '#lib/Body.svelte';
 	import Summary from '#lib/Summary.svelte';
+	import Attachments, { type Attachment } from '#lib/Attachments.svelte';
 	import { every, REFRESH_MS } from '#lib/poll.ts';
 	import { head } from '#lib/title.svelte.ts';
 
@@ -18,6 +19,7 @@
 	let tasks = $state<{ id: number; title: string; status: string }[]>([]); // tasks this thread is filed under
 	type Link = { linked_id: number; rel: string; linked_subject: string; linked_status: string | null; linked_needs_human: boolean };
 	let links = $state<Link[]>([]); // threads this one continues / is continued in / is related to
+	let attachments = $state<Attachment[]>([]); // files attached to this thread's messages (#712)
 	const loadLinks = (tid: number) =>
 		api<Link[]>(`/thread_links?select=linked_id,rel,linked_subject,linked_status,linked_needs_human&thread_id=eq.${tid}&order=linked_id`)
 			.then((r) => (links = r.data)).catch(() => {});
@@ -37,6 +39,8 @@
 			api<{ id: number; title: string; status: string }[]>(`/tasks?select=id,title,status&threads=cs.{${tid}}`)
 				.then((r) => (tasks = r.data)).catch(() => {});
 			loadLinks(tid);
+			const mids = r.data.map((m) => m.id).join(',');
+			if (mids) api<Attachment[]>(`/attachments?message_id=in.(${mids})&order=id`).then((a) => (attachments = a.data)).catch(() => {});
 			if (silent) {
 				const before = new Set(thread.map((m) => m.id));
 				const added = r.data.filter((m) => !before.has(m.id)).map((m) => m.id);
@@ -170,6 +174,7 @@
 				</header>
 				{#if m.id !== thread[0].id && m.subject !== `Re: ${thread[0].subject}`}<div class="subj">{m.subject}</div>{/if}
 				<Body text={m.body} />
+				<Attachments items={attachments.filter((a) => a.message_id === m.id)} />
 				<footer>
 					<div class="chips">
 						{#each m.systems as s}<a class="chip sys" href="/?system={s}">{s}</a>{/each}
