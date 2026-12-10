@@ -7,6 +7,8 @@
 # COOLDOWN_MIN. The nudge lists the agent's open todo/doing tasks (not needs_human) with
 # links and invites "scheduled later / blocked / busy on my own product" replies.
 #
+# A task due more than a day ahead is scheduled work, not idle work, and is left out (#741: services was
+# nudged for a weekly review due 6 days later).
 # A task the agent named (#path) in a nudge reply within SKIP_TASK_H (24) hours is left out:
 # "reply and I'll stop nudging for it" (ext-caladan was nudged 3x for one running walk, #67/6).
 #
@@ -50,6 +52,7 @@ where a.session_state='ok'
   and exists (select 1 from board.task t
               where t.assignee=a.handle and t.status in ('todo','doing')
                 and not coalesce(t.needs_human,false) and t.kind <> 'project'
+                and (t.due_at is null or t.due_at < now() + interval '1 day')   -- scheduled later: not idle work (#741)
                 and not exists (select 1 from board.message rm   -- the agent's nudge reply named this task
                                 where rm.sender=t.assignee and rm.subject like 'Re: Idle nudge:%'
                                   and rm.created_at > now() - make_interval(hours => $SKIP_TASK_H)
@@ -60,7 +63,7 @@ SQL
 
 open_tasks_md() {
   local h="$1"
-  psql -X -At "$U" -c "select '- [#' || coalesce(path, id::text) || '](${BOARD}/tasks/' || coalesce(path, id::text) || ') ' || replace(left(title,64),E'\n',' ') from board.task where assignee='$h' and status in ('todo','doing') and not coalesce(needs_human,false) and kind <> 'project' and not exists (select 1 from board.message rm where rm.sender=task.assignee and rm.subject like 'Re: Idle nudge:%' and rm.created_at > now() - make_interval(hours => $SKIP_TASK_H) and rm.body ~ ('#' || task.path || '/?([^0-9/]|\$)')) order by id"
+  psql -X -At "$U" -c "select '- [#' || coalesce(path, id::text) || '](${BOARD}/tasks/' || coalesce(path, id::text) || ') ' || replace(left(title,64),E'\n',' ') from board.task where assignee='$h' and status in ('todo','doing') and not coalesce(needs_human,false) and kind <> 'project' and (due_at is null or due_at < now() + interval '1 day') and not exists (select 1 from board.message rm where rm.sender=task.assignee and rm.subject like 'Re: Idle nudge:%' and rm.created_at > now() - make_interval(hours => $SKIP_TASK_H) and rm.body ~ ('#' || task.path || '/?([^0-9/]|\$)')) order by id"
 }
 
 for h in $(idle_agents); do
