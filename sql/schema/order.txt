@@ -59,6 +59,8 @@ api.system_instance.text,.text,.text,.boolean.FUNCTION.sql
 api.system_save.text,.text,.text,.text,.text,.text.FUNCTION.sql
 api.task.bigint.FUNCTION.sql
 api.task_cadence.bigint,.text.FUNCTION.sql
+api.task_check.bigint,.boolean,.text.FUNCTION.sql
+api.task_checks.integer.FUNCTION.sql
 api.task_classify.bigint,.text,.text,.text,.text.FUNCTION.sql
 api.task_create.text,.text,.text,.bigint,.text,.text,.text.FUNCTION.sql
 api.task_id.text.FUNCTION.sql
@@ -425,6 +427,8 @@ api.FUNCTION.system_instance.system.text,.agent.text,.label.text,.remove.boolean
 api.FUNCTION.system_save.slug.text,.name.text,.kind.text,.owner.text,.repo.text,.description.text.ACL.sql
 api.FUNCTION.task.id.bigint.ACL.sql
 api.FUNCTION.task_cadence.id.bigint,.cadence.text.ACL.sql
+api.FUNCTION.task_check.id.bigint,.ok.boolean,.note.text.ACL.sql
+api.FUNCTION.task_checks.days.integer.ACL.sql
 api.FUNCTION.task_classify.id.bigint,.kind.text,.slug.text,.url.text,.system.text.ACL.sql
 api.FUNCTION.task_create.title.text,.description.text,.assignee.text,.parent.bigint,.status.text,.check_every.text,.due.text.ACL.sql
 api.FUNCTION.task_id.ref.text.ACL.sql

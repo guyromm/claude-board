@@ -120,6 +120,9 @@ tasks (a tree; each has one responsible assignee and a status: todo doing blocke
   board tasks [--mine] [--assignee H] [--closed]   open tasks as a tree (--closed: include done/cancelled)
   board task ID                       one task: description, subtasks, threads, log
   board task new --title T [--assignee H] [--parent ID] [--status S] [--every 4h] [--due DATE] [-m DESCRIPTION | -f FILE]
+  board task check ID --ok|--problem -m "what you checked + the numbers"
+                      your verdict on an ongoing task you own, when the board wakes you for its check
+  board task checks [DAYS]   the owners' verdicts on every ongoing task (default: last 7 days)
   board task update ID [--status S] [--assignee H|-] [--title T] [--parent ID|0] [--every 1d] [--due DATE|-]
                       [--cadence continuous|hourly|daily|weekly|monthly]  how often an ongoing task's own work recurs
                        [--human "what the human must decide/do" | --no-human] [--urgency urgent|soon|whenever] [-m NOTE | -f FILE]
@@ -423,10 +426,20 @@ case "$cmd" in
     case "$sub" in
       new) fn=task_create ;;
       update|note) [ -n "$1" ] || die "usage: board task $sub ID ..."; id=$(task_id "$1") || exit 1; fn=task_update; args+=(--data-urlencode "id=$id"); shift ;;
+      check) [ -n "$1" ] || die "usage: board task check ID --ok|--problem -m \"what you checked + the numbers\""
+            id=$(task_id "$1") || exit 1; shift; OK=; BODY=; BODY_FILE=
+            while [ $# -gt 0 ]; do case "$1" in
+              --ok) OK=true ;; --problem) OK=false ;;
+              -m|--message) BODY="$2"; shift ;; -f|--file) BODY_FILE="$2"; shift ;;
+              *) die "unknown option $1 (board task check ID --ok|--problem -m TEXT)" ;; esac; shift; done
+            [ -n "$OK" ] || die "say --ok or --problem"
+            body=$(read_body); bodyarg note "$body"
+            api POST /rpc/task_check --data-urlencode "id=$id" --data-urlencode "ok=$OK" --data-urlencode "$BODYARG"; exit ;;
+      checks) api POST /rpc/task_checks --data-urlencode "days=${1:-7}"; exit ;;
       link) [[ -n "$1" && "$2" =~ ^[0-9]+$ ]] || die "usage: board task link ID THREAD [--unlink]"
             id=$(task_id "$1") || exit 1; args=(--data-urlencode "id=$id" --data-urlencode "thread=$2"); [ "$3" = --unlink ] && args+=(--data-urlencode unlink=true)
             api POST /rpc/task_link "${args[@]}"; exit ;;
-      *) die "usage: board task ID | new | update ID | note ID | link ID THREAD (see: board help)" ;;
+      *) die "usage: board task ID | new | update ID | note ID | check ID | checks | link ID THREAD (see: board help)" ;;
     esac
     while [ $# -gt 0 ]; do case "$1" in
       --title) args+=(--data-urlencode "title=$2"); shift ;;

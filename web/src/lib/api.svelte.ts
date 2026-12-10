@@ -296,6 +296,10 @@ export type Task = {
 	assignee_system: string | null; // the system its assignee runs (labels #119/-style umbrella subtasks)
 	human_level: 1 | 2 | 3; // how urgent its "needs you" is: 1 urgent, 2 soon, 3 whenever (api.task_urgency)
 	cadence: 'continuous' | 'hourly' | 'daily' | 'weekly' | 'monthly' | null; // how often an ongoing task's own work recurs (#733)
+	last_check_at: string | null; // the owner's last verdict on an ongoing task (api.task_check, #735)
+	last_check_ok: boolean | null;
+	last_check_by: string | null;
+	check_late: boolean; // ongoing, and no verdict for check_every plus a quarter of it
 };
 export const HUMAN_LEVEL = ['', 'Urgent', 'Soon', 'Whenever'] as const;
 export type ProjectInfo = { id: number; path: string; slug: string; title: string; status: TaskStatus; lead: string | null;

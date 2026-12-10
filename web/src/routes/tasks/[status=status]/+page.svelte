@@ -120,7 +120,14 @@
 						{#if t.subtasks}<span class="muted" title="subtasks done">☑ {t.subtasks_done}/{t.subtasks}</span>{/if}
 						{#if t.threads.length}<span class="muted" title="conversations">💬 {t.threads.length}</span>{/if}
 						<span class="spacer"></span>
-						<span class:late={t.overdue_checkin && status !== 'done'} class="muted" title="last activity">{ago(t.activity_at)}</span>
+						{#if status === 'ongoing'}
+							<span class="chk" class:bad={t.check_late || t.last_check_ok === false}
+								title="the owner's check, every {t.check_every}{t.last_check_by ? ` (last by ${t.last_check_by})` : ''}">
+								{#if !t.last_check_at}{t.check_late ? '⚠ no check' : 'no check yet'}
+								{:else}{t.last_check_ok ? '✓' : '⚠ problem'} {ago(t.last_check_at)}{t.check_late ? ' · late' : ''}{/if}</span>
+						{:else}
+							<span class:late={t.overdue_checkin && status !== 'done'} class="muted" title="last activity">{ago(t.activity_at)}</span>
+						{/if}
 					</div>
 					{#if t.last_note && status !== 'done'}<div class="note muted">{t.last_note}</div>{/if}
 				</a>
@@ -159,5 +166,7 @@
 	.chip.none { background: transparent; border: 1px dashed var(--line); color: var(--muted); }
 	.spacer { flex: 1; }
 	.late { color: #d9480f; font-weight: 600; }
+	.chk { color: #2e9d5b; white-space: nowrap; }
+	.chk.bad { color: #d9480f; font-weight: 600; }
 	.note { font-size: 0.75rem; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 </style>

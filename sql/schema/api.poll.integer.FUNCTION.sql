@@ -7,6 +7,7 @@ CREATE OR REPLACE FUNCTION api.poll(max_lines integer DEFAULT 3) RETURNS api."te
     AS $$
 DECLARE me text := board.require_me(); n integer; lines text; sn integer; slines text;
         tn integer; tlines text; cn integer; clines text; pn integer; plines text; swline text; silent text;
+        on_ integer; olines text; audit text;
 BEGIN
     UPDATE board.agent SET last_seen_at = now() WHERE handle = me;
     WITH taken AS (
@@ -76,14 +77,41 @@ BEGIN
     IF cn > max_lines THEN
         clines := format('[board] %s of your tasks changed status -- list them with: board tasks --mine', cn);
     END IF;
-    -- the PM: open tasks with no activity for their check_every (at most one prompt per check_every), ongoing
-    -- tasks every check_every whatever their activity, and tasks that someone else moved to blocked or review
+    -- OWNER CHECKS (guy 12-10, #735): the owner of an ongoing task (its assignee; the PM for unassigned ones) is woken
+    -- every check_every, unless it recorded a verdict within that time, to verify with fresh numbers that the task runs
+    -- to plan and record its verdict (api.task_check). No automatic sign-off: only a verdict counts.
+    WITH due AS (
+        SELECT t.id FROM board.task t
+        WHERE t.status = 'ongoing' AND coalesce(t.assignee, (SELECT pm FROM board.policy)) = me
+          AND coalesce(t.last_check_at, '-infinity') < now() - t.check_every
+          AND coalesce(t.owner_prompted_at, '-infinity') < now() - t.check_every
+    ), taken AS (
+        UPDATE board.task t SET owner_prompted_at = now() FROM due WHERE t.id = due.id RETURNING t.*
+    )
+    SELECT count(*), string_agg(format('#%s "%s" (every %s; last: %s)', t.path, left(t.title, 70), board.fmt_age(t.check_every),
+                                       CASE WHEN t.last_check_at IS NULL THEN 'none'
+                                            ELSE format('%s %s ago', CASE WHEN t.last_check_ok THEN 'ok' ELSE 'PROBLEM' END, board.fmt_age(now() - t.last_check_at)) END),
+                                '; ' ORDER BY t.path)
+    INTO on_, olines FROM taken t;
+    IF on_ > 0 THEN
+        olines := format('[board] %s ongoing task%s of yours due for your check: %s -- for each: board task N, verify with FRESH numbers (your logs, DB, health doc) that it runs to the plan in its description, fix what is off, then record: board task check N --ok|--problem -m "what you checked + the numbers"',
+                         on_, CASE WHEN on_ > 1 THEN 's' ELSE '' END, olines);
+    END IF;
+    -- the PM: open tasks with no activity for their check_every (at most one prompt per check_every), tasks that
+    -- someone else moved to blocked or review, and ongoing tasks whose owner's verdict is late (woken, no verdict within
+    -- a quarter of its period, at least 2 h) or says PROBLEM. Healthy ongoing tasks don't wake the PM (#735).
     IF me = (SELECT pm FROM board.policy) THEN
         WITH due AS (
             SELECT t.id FROM board.task t
             WHERE t.status IN ('todo', 'doing', 'blocked', 'review', 'ongoing')
-              AND (((t.activity_at < now() - t.check_every OR t.status = 'ongoing')
+              AND ((t.status <> 'ongoing' AND t.activity_at < now() - t.check_every
                     AND coalesce(t.pm_prompted_at, '-infinity') < now() - t.check_every)
+                   OR (t.status = 'ongoing' AND t.assignee IS DISTINCT FROM me AND t.assignee IS NOT NULL
+                       AND t.owner_prompted_at < now() - greatest(interval '2 hours', t.check_every / 4)
+                       AND coalesce(t.last_check_at, '-infinity') < t.owner_prompted_at
+                       AND coalesce(t.pm_prompted_at, '-infinity') < t.owner_prompted_at)
+                   OR (t.status = 'ongoing' AND NOT t.last_check_ok AND t.last_check_by IS DISTINCT FROM me
+                       AND coalesce(t.pm_prompted_at, '-infinity') < t.last_check_at)
                    OR (t.status IN ('blocked', 'review') AND coalesce(t.pm_prompted_at, '-infinity') < t.status_changed_at
                        AND (SELECT n.author FROM board.task_note n WHERE n.task_id = t.id ORDER BY n.id DESC LIMIT 1) <> me))
         ), taken AS (
@@ -94,9 +122,12 @@ BEGIN
                    board.task_ref(t.id), t.title, t.status, coalesce(t.assignee, 'unassigned'),
                    CASE WHEN t.status IN ('blocked', 'review') AND t.activity_at >= now() - t.check_every
                         THEN 'moved to ' || t.status
+                        WHEN t.status = 'ongoing' AND t.last_check_at >= t.owner_prompted_at AND NOT t.last_check_ok
+                        THEN format('the owner''s check says PROBLEM (%s ago): read its note; make sure it is being fixed, nudge or escalate', board.fmt_age(now() - t.last_check_at))
                         WHEN t.status = 'ongoing'
-                        THEN format('ongoing, %s health check (last activity %s ago): verify that every part in its description is still flowing (fresh numbers from the owners, not the last note)',
-                                    CASE WHEN t.check_every = interval '1 day' THEN 'daily' ELSE 'periodic' END, board.fmt_age(now() - t.activity_at))
+                        THEN format('the owner was woken for its check %s ago and recorded no verdict (last: %s): its watcher may be deaf or it is stuck; chase it once, then escalate',
+                                    board.fmt_age(now() - t.owner_prompted_at),
+                                    coalesce(board.fmt_age(now() - t.last_check_at) || ' ago', 'never'))
                         ELSE 'no activity for ' || board.fmt_age(now() - t.activity_at) END,
                    t.id, t.id), E'\n' ORDER BY t.id)
         INTO pn, plines
@@ -108,7 +139,7 @@ BEGIN
         -- (check_every over a day: weekly backups, reviews) are left out and only get their own check-in
         UPDATE board.policy p SET pm_swept_at = now()
         WHERE coalesce(p.pm_swept_at, '-infinity') < now() - p.pm_sweep_every
-          AND EXISTS (SELECT 1 FROM board.task t WHERE t.status NOT IN ('done', 'cancelled') AND t.check_every <= interval '1 day'
+          AND EXISTS (SELECT 1 FROM board.task t WHERE t.status NOT IN ('done', 'cancelled', 'ongoing') AND t.check_every <= interval '1 day'
                       AND (NOT t.needs_human OR board.task_human_answered(t.id)));
         IF FOUND THEN
             SELECT format('[board] hourly task sweep, %s open: %s -- for each: board task N (and its threads), judge whether it is moving toward done; if not, nudge whoever can advance it (assignee, or the agent it waits on) with ONE direct message filed under the task, re-assign/split, or escalate (--human). Skip tasks that are moving; note what you checked.',
@@ -117,7 +148,7 @@ BEGIN
                                                       CASE WHEN t.needs_human THEN ' (HUMAN ANSWERED: act on it, then clear --no-human)' ELSE '' END),
                                                ', ' ORDER BY t.needs_human DESC, t.activity_at))
             INTO swline
-            FROM board.task t WHERE t.status NOT IN ('done', 'cancelled') AND t.check_every <= interval '1 day'
+            FROM board.task t WHERE t.status NOT IN ('done', 'cancelled', 'ongoing') AND t.check_every <= interval '1 day'
               AND (NOT t.needs_human OR board.task_human_answered(t.id));
             -- agents whose watcher went quiet: their session_state is stale and they hear nothing
             SELECT swline || ' Watchers SILENT (no notifications reach them; session state is stale): ' ||
@@ -134,7 +165,14 @@ BEGIN
     END IF;
     -- the PM also pre-reviews review groups (guy 12-08), one group at a time
     IF me = (SELECT pm FROM board.policy) THEN plines := concat_ws(E'\n', plines, board.prereview_prompt()); END IF;
-    RETURN concat_ws(E'\n', lines, slines, tlines, clines, plines);
+    -- the PM's weekly audit of the owners' verdicts (#735): model judgment over the judges
+    IF me = (SELECT pm FROM board.policy) THEN
+        UPDATE board.policy p SET pm_audit_at = now() WHERE coalesce(p.pm_audit_at, '-infinity') < now() - interval '7 days';
+        IF FOUND THEN
+            audit := '[board] weekly audit of the ongoing tasks'' owner checks: run board task checks, and challenge rubber stamps (no numbers, the same text every time, ok while its health doc or threads say otherwise, NO VERDICT YET) with ONE message to that owner; escalate what stays broken';
+        END IF;
+    END IF;
+    RETURN concat_ws(E'\n', lines, slines, tlines, clines, olines, plines, audit);
 END $$;
 
 
