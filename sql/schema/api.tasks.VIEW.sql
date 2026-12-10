@@ -50,7 +50,11 @@ CREATE OR REPLACE VIEW api.tasks AS
           ORDER BY i.system
          LIMIT 1) AS assignee_system,
     human_level,
-    cadence
+    cadence,
+    last_check_at,
+    last_check_ok,
+    last_check_by,
+    COALESCE(((status = 'ongoing'::text) AND (owner_prompted_at < (now() - GREATEST('02:00:00'::interval, (check_every / (4)::double precision)))) AND (COALESCE(last_check_at, '-infinity'::timestamp with time zone) < owner_prompted_at)), false) AS check_late
    FROM board.task t;
 
 

@@ -17,6 +17,7 @@ CREATE TABLE board.policy (
     pm_notify_hourly integer DEFAULT 60 NOT NULL,
     prereview_checked_at timestamp with time zone,
     prereview_delay interval DEFAULT '00:10:00'::interval NOT NULL,
+    pm_audit_at timestamp with time zone,
     CONSTRAINT policy_singleton_check CHECK (singleton)
 );
 
