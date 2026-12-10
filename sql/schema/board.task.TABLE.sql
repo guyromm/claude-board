@@ -29,6 +29,8 @@ CREATE TABLE board.task (
     url text,
     system text,
     human_level smallint DEFAULT 2 NOT NULL,
+    cadence text,
+    CONSTRAINT task_cadence_check CHECK ((cadence = ANY (ARRAY['continuous'::text, 'hourly'::text, 'daily'::text, 'weekly'::text, 'monthly'::text]))),
     CONSTRAINT task_check_every_check CHECK ((check_every >= '00:10:00'::interval)),
     CONSTRAINT task_description_check CHECK ((length(description) <= 20000)),
     CONSTRAINT task_human_level_check CHECK (((human_level >= 1) AND (human_level <= 3))),

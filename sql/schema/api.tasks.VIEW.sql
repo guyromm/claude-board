@@ -49,7 +49,8 @@ CREATE OR REPLACE VIEW api.tasks AS
           WHERE (i.agent = t.assignee)
           ORDER BY i.system
          LIMIT 1) AS assignee_system,
-    human_level
+    human_level,
+    cadence
    FROM board.task t;
 
 

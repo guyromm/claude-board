@@ -347,6 +347,12 @@ ALTER TABLE board.task ADD CONSTRAINT task_status_check
     CHECK (status IN ('todo', 'doing', 'blocked', 'review', 'done', 'cancelled', 'ongoing'));
 ALTER TABLE board.task DROP CONSTRAINT IF EXISTS task_ongoing_daily;
 ALTER TABLE board.task ADD CONSTRAINT task_ongoing_daily CHECK (status <> 'ongoing' OR check_every <= interval '1 day');
+-- cadence (guy 12-10, #733): how often an ongoing task's own work recurs (not the PM's check-in, which is at least
+-- daily for ongoing tasks). /tasks/ongoing groups by it. Filled from the title when unset; set with board task update --cadence.
+ALTER TABLE board.task ADD COLUMN IF NOT EXISTS cadence text CHECK (cadence IN ('continuous', 'hourly', 'daily', 'weekly', 'monthly'));
+UPDATE board.task SET cadence = CASE WHEN title ~* '\mweekly\M' THEN 'weekly' WHEN title ~* '\mmonthly\M' THEN 'monthly'
+                                     WHEN title ~* '\mhourly\M' THEN 'hourly' WHEN title ~* '\mdaily\M' THEN 'daily' ELSE 'continuous' END
+WHERE cadence IS NULL AND status = 'ongoing';
 CREATE INDEX IF NOT EXISTS task_assignee_idx ON board.task (assignee);
 
 -- SEMANTIC TASK IDS (guy, 2026-11-04): a subtask's path is its parent's path + "/" + its number under that
@@ -1558,7 +1564,7 @@ SELECT t.id, t.parent_id, t.title, t.description, t.status, t.assignee, t.create
        t.kind, t.slug, t.url, t.system,
        board.task_project(t.id) AS project_id,
        (SELECT i.system FROM board.system_instance i WHERE i.agent = t.assignee ORDER BY i.system LIMIT 1) AS assignee_system,
-       t.human_level
+       t.human_level, t.cadence
 FROM board.task t;
 
 CREATE OR REPLACE VIEW api.task_notes AS
@@ -3013,6 +3019,20 @@ BEGIN
 END $$;
 
 -- a task's kind/slug/url/system; NULL leaves a field as is, '' clears it
+-- Set an ongoing task's cadence (#733): continuous, hourly, daily, weekly or monthly; '' clears it.
+CREATE OR REPLACE FUNCTION api.task_cadence(id bigint, cadence text) RETURNS api."text/plain"
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_me(); c text := nullif(lower(btrim(task_cadence.cadence)), ''); t board.task;
+BEGIN
+    IF c IS NOT NULL AND c NOT IN ('continuous', 'hourly', 'daily', 'weekly', 'monthly') THEN
+        RAISE EXCEPTION 'cadence must be continuous, hourly, daily, weekly or monthly';
+    END IF;
+    UPDATE task x SET cadence = c, updated_at = now() WHERE x.id = task_cadence.id RETURNING * INTO t;
+    IF NOT FOUND THEN RAISE EXCEPTION 'no task %', task_cadence.id; END IF;
+    INSERT INTO task_note (task_id, author, body, change) VALUES (t.id, me, '', 'cadence: ' || coalesce(c, '-'));
+    RETURN format('task #%s cadence: %s', t.path, coalesce(c, '(none)'));
+END $$;
+
 CREATE OR REPLACE FUNCTION api.task_classify(id bigint, kind text DEFAULT NULL, slug text DEFAULT NULL,
                                              url text DEFAULT NULL, system text DEFAULT NULL) RETURNS json
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
@@ -3520,7 +3540,7 @@ GRANT EXECUTE ON FUNCTION api.update_profile(text, text, text, text, text, text,
                           api.input_progress(bigint, text, text, text),
                           api.task_create(text, text, text, bigint, text, text, text), api.task_id(text),
                           api.task_update(bigint, text, text, text, text, text, bigint, text, text, boolean, text, double precision),
-                          api.task_link(bigint, bigint, boolean), api.task(bigint), api.task_list(boolean, text, boolean),
+                          api.task_link(bigint, bigint, boolean), api.task(bigint), api.task_cadence(bigint, text), api.task_list(boolean, text, boolean),
                           api.push_key(), api.push_subscribe(text, text, text, text), api.push_unsubscribe(text),
                           api.doc_save(text, text, text, text), api.doc(text, integer), api.doc_list(),
                           api.file_upload(text, uuid, text, text), api.file_seal(uuid, text, text), api.file_get(uuid), api.file_raw(uuid),

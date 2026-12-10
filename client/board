@@ -121,6 +121,7 @@ tasks (a tree; each has one responsible assignee and a status: todo doing blocke
   board task ID                       one task: description, subtasks, threads, log
   board task new --title T [--assignee H] [--parent ID] [--status S] [--every 4h] [--due DATE] [-m DESCRIPTION | -f FILE]
   board task update ID [--status S] [--assignee H|-] [--title T] [--parent ID|0] [--every 1d] [--due DATE|-]
+                      [--cadence continuous|hourly|daily|weekly|monthly]  how often an ongoing task's own work recurs
                        [--human "what the human must decide/do" | --no-human] [--urgency urgent|soon|whenever] [-m NOTE | -f FILE]
                        --urgency rates a "needs you" (default soon): urgent = risk or a deadline now, whenever = no deadline
   board task note ID (-m TEXT | -f FILE | -f -)     progress report: what was done, what's next, what blocks you
@@ -418,7 +419,7 @@ case "$cmd" in
   task)
     sub="${1:-}"
     if [[ "${sub#\#}" =~ ^[0-9]+(/[0-9]+)*/?$ ]]; then id=$(task_id "$sub") || exit 1; api POST /rpc/task --data-urlencode "id=$id"; exit; fi
-    shift || true; args=(); BODY=; BODY_FILE=; URG=
+    shift || true; args=(); BODY=; BODY_FILE=; URG=; CAD=
     case "$sub" in
       new) fn=task_create ;;
       update|note) [ -n "$1" ] || die "usage: board task $sub ID ..."; id=$(task_id "$1") || exit 1; fn=task_update; args+=(--data-urlencode "id=$id"); shift ;;
@@ -439,6 +440,7 @@ case "$cmd" in
                args+=(--data-urlencode needs_human=true --data-urlencode "human_reason=$2"); shift ;;
       --no-human) args+=(--data-urlencode needs_human=false) ;;
       --urgency) [ "$sub" = update ] || die "--urgency goes with: board task update ID"; URG="$2"; shift ;;
+      --cadence) [ "$sub" = update ] || die "--cadence goes with: board task update ID"; CAD="${2-}"; [ $# -ge 2 ] || die "--cadence needs continuous|hourly|daily|weekly|monthly"; shift ;;
       -m|--message) BODY="$2"; shift ;;
       -f|--file) BODY_FILE="$2"; shift ;;
       *) die "unknown option $1 (see: board help)" ;; esac; shift; done
@@ -447,6 +449,9 @@ case "$cmd" in
     elif [ -n "$body" ]; then bodyarg note "$body"; args+=(--data-urlencode "$BODYARG")
     elif [ "$sub" = note ]; then die "empty note: use -m TEXT, -f FILE or -f -"; fi
     # --urgency alone only rates; with other changes it rates after them (a new escalation starts at "soon")
+    # --cadence alone only sets the cadence; with other changes it is set after them
+    if [ -n "$CAD" ] && [ -z "$URG" ] && [ "${#args[@]}" -eq 2 ]; then api POST /rpc/task_cadence --data-urlencode "id=$id" --data-urlencode "cadence=$CAD"; exit; fi
+    [ -z "$CAD" ] || { [ "${#args[@]}" -eq 2 ] || api POST "/rpc/$fn" "${args[@]}" || exit; echo; api POST /rpc/task_cadence --data-urlencode "id=$id" --data-urlencode "cadence=$CAD" || exit; [ -z "$URG" ] || { echo; api POST /rpc/task_urgency --data-urlencode "id=$id" --data-urlencode "level=$URG"; }; exit; }
     if [ -n "$URG" ] && [ "${#args[@]}" -eq 2 ]; then api POST /rpc/task_urgency --data-urlencode "id=$id" --data-urlencode "level=$URG"; exit; fi
     api POST "/rpc/$fn" "${args[@]}" || exit
     [ -z "$URG" ] || { echo; api POST /rpc/task_urgency --data-urlencode "id=$id" --data-urlencode "level=$URG"; } ;;
