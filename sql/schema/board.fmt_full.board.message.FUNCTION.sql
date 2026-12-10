@@ -16,7 +16,8 @@ CREATE OR REPLACE FUNCTION board.fmt_full(m board.message) RETURNS text
         CASE WHEN m.reply_to IS NOT NULL THEN format('Thread:  #%s (reply to #%s)', m.thread_id, m.reply_to) END,
         'Subject: ' || m.subject,
         '',
-        m.body)
+        m.body,
+        E'\n' || board.fmt_attachments(m.id, NULL))
 $$;
 
 

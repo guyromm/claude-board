@@ -6,6 +6,7 @@
 	import { head } from '#lib/title.svelte.ts';
 	import { tick } from 'svelte';
 	import { highlight, context, idsAt, norm } from '#lib/anchor.ts';
+	import Attachments, { type Attachment } from '#lib/Attachments.svelte';
 
 	type Doc = { slug: string; title: string; format: 'org' | 'md'; body: string; version: number;
 		created_by: string; created_at: string; updated_by: string; updated_at: string };
@@ -13,6 +14,7 @@
 
 	const slug = $derived(page.params.slug ?? '');
 	let doc = $state<Doc | null>(null);
+	let attachments = $state<Attachment[]>([]); // files attached to this doc (#712)
 	$effect(() => { if (doc) head.title = `${doc.title || doc.slug} (doc:${doc.slug})`; });
 	let versions = $state<Ver[]>([]);
 	// the shown version lives in the URL (?v=N, guy 11-15) so a link opens the same revision; none = current
@@ -54,6 +56,8 @@
 			.then((r) => { if (!r.data.length) throw new Error(`no document "${s}"`); doc = r.data[0]; })
 			.catch((e) => (error = e.message));
 		loadVersions(s);
+		attachments = [];
+		api<Attachment[]>(`/attachments?doc_slug=eq.${encodeURIComponent(s)}&order=id`).then((r) => (attachments = r.data)).catch(() => {});
 		comments = []; sel = null; composing = false; hover = null;
 		loadComments(s);
 	});
@@ -279,6 +283,8 @@
 			{#if hover.pinned}<button class="link close" onclick={() => (hover = null)}>close</button>{/if}
 		</div>
 	{/if}
+
+	{#if attachments.length}<section class="attachments"><h2>Attached files</h2><Attachments items={attachments} /></section>{/if}
 
 	{#if comments.length}
 		<section id="comments" class="clist">

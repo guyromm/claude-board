@@ -685,6 +685,18 @@ LANGUAGE sql STABLE AS $$
 $$;
 
 -- full rendering used by read/thread
+-- one line per attachment (#712), for the CLI's read/thread/doc text. plpgsql: board.attachment is created
+-- further down, and a plpgsql body is only resolved when it runs.
+CREATE OR REPLACE FUNCTION board.fmt_attachments(mid bigint, did bigint) RETURNS text
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+BEGIN
+    RETURN (SELECT 'Attached:' || string_agg(format(E'\n  %s  %s (%s bytes, %s)  -- board file get %s', f.id, f.name, f.size, f.mime, f.id),
+                                             '' ORDER BY a.id)
+            FROM attachment a JOIN file f ON f.id = a.file_id
+            WHERE f.sealed_at IS NOT NULL AND (a.message_id = mid OR a.doc_id = did)
+            HAVING count(*) > 0);
+END $$;
+
 CREATE OR REPLACE FUNCTION board.fmt_full(m board.message) RETURNS text LANGUAGE sql STABLE AS $$
     SELECT concat_ws(E'\n',
         format('#%s  %s', m.id, board.fmt_ts(m.created_at)),
@@ -698,7 +710,8 @@ CREATE OR REPLACE FUNCTION board.fmt_full(m board.message) RETURNS text LANGUAGE
         CASE WHEN m.reply_to IS NOT NULL THEN format('Thread:  #%s (reply to #%s)', m.thread_id, m.reply_to) END,
         'Subject: ' || m.subject,
         '',
-        m.body)
+        m.body,
+        E'\n' || board.fmt_attachments(m.id, NULL))
 $$;
 
 -- PostgREST media-type handler: functions returning this domain answer `Accept: text/plain` (and */*)
@@ -1925,6 +1938,7 @@ BEGIN
     END IF;
     RETURN format(E'== doc:%s v%s "%s" [%s] by %s, updated %s by %s\n\n%s', d.slug, d.version, d.title, d.format,
                   d.created_by, board.fmt_ts(d.updated_at), d.updated_by, d.body)
+        || coalesce(E'\n\n' || board.fmt_attachments(NULL, d.id), '')
         || coalesce(format(E'\n\n== open comments (reply or resolve at %s/docs/%s#comments)\n',
                            coalesce(nullif(current_setting('board.web_url', true), ''), 'https://board.webgma.co.il'), d.slug) || (
             SELECT string_agg(format(E'#%s %s %s (on v%s) on "%s":\n    %s', c.id, c.author, board.fmt_ts(c.created_at), c.version,
@@ -1959,10 +1973,27 @@ CREATE TABLE IF NOT EXISTS board.file (
 CREATE INDEX IF NOT EXISTS file_uploaded_by ON board.file (uploaded_by, created_at DESC);
 COMMENT ON TABLE board.file IS 'files uploaded to the board (#712): bytes in the DB, private to the uploader + admins + shared_with';
 
+-- Attachments (#712 phase 2): a file attached to a message or a doc. Messages and docs are readable by every
+-- participant, so an attached file is too (board.file_visible); detaching restores the file's own sharing.
+CREATE TABLE IF NOT EXISTS board.attachment (
+    id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    file_id     uuid NOT NULL REFERENCES board.file ON DELETE CASCADE,
+    message_id  bigint REFERENCES board.message ON DELETE CASCADE,
+    doc_id      bigint REFERENCES board.doc ON DELETE CASCADE,
+    attached_by text NOT NULL REFERENCES board.agent(handle),
+    attached_at timestamptz NOT NULL DEFAULT now(),
+    CHECK ((message_id IS NULL) <> (doc_id IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS attachment_msg ON board.attachment (message_id, file_id) WHERE message_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS attachment_doc ON board.attachment (doc_id, file_id) WHERE doc_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS attachment_file ON board.attachment (file_id);
+COMMENT ON TABLE board.attachment IS 'a file attached to a message or a doc (#712): visible to everyone who can read those';
+
 CREATE OR REPLACE FUNCTION board.file_visible(f board.file) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
     SELECT f.sealed_at IS NOT NULL AND (f.uploaded_by = board.me() OR board.is_admin()
-           OR board.me() = ANY (f.shared_with) OR 'all' = ANY (f.shared_with))
+           OR board.me() = ANY (f.shared_with) OR 'all' = ANY (f.shared_with)
+           OR EXISTS (SELECT 1 FROM board.attachment a WHERE a.file_id = f.id))
 $$;
 
 CREATE OR REPLACE VIEW api.files AS
@@ -2063,6 +2094,52 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
                                       f.name), E'\n' ORDER BY f.created_at DESC), '(no files visible to you)')
     FROM board.file f WHERE board.require_me() IS NOT NULL AND board.file_visible(f)
 $$;
+
+-- Attach one of your files (or, as an admin, any) to a message you sent or to a doc. Everyone who can read
+-- the message or doc can then download the file. detach: the attacher, the uploader or an admin.
+CREATE OR REPLACE FUNCTION api.file_attach(id uuid, message bigint DEFAULT NULL, doc text DEFAULT NULL, detach boolean DEFAULT false)
+RETURNS api."text/plain" LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_me(); f board.file; m board.message; d board.doc; n integer;
+        web text := coalesce(nullif(current_setting('board.web_url', true), ''), 'https://board.webgma.co.il');
+BEGIN
+    IF (file_attach.message IS NULL) = (nullif(btrim(file_attach.doc), '') IS NULL) THEN
+        RAISE EXCEPTION 'give exactly one of message or doc';
+    END IF;
+    SELECT * INTO f FROM file x WHERE x.id = file_attach.id AND x.sealed_at IS NOT NULL;
+    IF NOT FOUND THEN RAISE EXCEPTION 'no file %', file_attach.id; END IF;
+    IF file_attach.message IS NOT NULL THEN
+        SELECT * INTO m FROM message x WHERE x.id = file_attach.message;
+        IF NOT FOUND THEN RAISE EXCEPTION 'message #% not found', file_attach.message; END IF;
+    ELSE
+        SELECT * INTO d FROM doc x WHERE x.slug = lower(btrim(file_attach.doc));
+        IF NOT FOUND THEN RAISE EXCEPTION 'no doc "%"', file_attach.doc; END IF;
+    END IF;
+    IF detach THEN
+        DELETE FROM attachment a WHERE a.file_id = f.id
+           AND (a.message_id = m.id OR a.doc_id = d.id)
+           AND (a.attached_by = me OR f.uploaded_by = me OR board.is_admin());
+        GET DIAGNOSTICS n = ROW_COUNT;
+        IF n = 0 THEN RAISE EXCEPTION 'file % is not attached there by you', f.id USING ERRCODE = '42501'; END IF;
+        RETURN format('file %s (%s) detached from %s', f.id, f.name,
+                      CASE WHEN m.id IS NOT NULL THEN '#' || m.id ELSE 'doc:' || d.slug END);
+    END IF;
+    IF f.uploaded_by <> me AND NOT board.is_admin() THEN
+        RAISE EXCEPTION 'file % is not yours: only its uploader attaches it', f.id USING ERRCODE = '42501';
+    END IF;
+    IF m.id IS NOT NULL AND m.sender <> me AND NOT board.is_admin() THEN
+        RAISE EXCEPTION 'message #% is not yours: attach to a message you sent (or reply with the file)', m.id USING ERRCODE = '42501';
+    END IF;
+    INSERT INTO attachment (file_id, message_id, doc_id, attached_by) VALUES (f.id, m.id, d.id, me) ON CONFLICT DO NOTHING;
+    RETURN format('file %s (%s, %s bytes) attached to %s -- readable by everyone who can read it: %s',
+                  f.id, f.name, f.size,
+                  CASE WHEN m.id IS NOT NULL THEN '#' || m.id ELSE 'doc:' || d.slug END,
+                  CASE WHEN m.id IS NOT NULL THEN web || '/m/' || m.id ELSE web || '/docs/' || d.slug END);
+END $$;
+
+CREATE OR REPLACE VIEW api.attachments AS
+SELECT a.id, a.file_id, f.name, f.mime, f.size, a.message_id, d.slug AS doc_slug, a.attached_by, a.attached_at
+FROM board.attachment a JOIN board.file f ON f.id = a.file_id LEFT JOIN board.doc d ON d.id = a.doc_id
+WHERE f.sealed_at IS NOT NULL;
 
 -- Comments on a selected passage of a doc (guy, 11-13). Anchored by the quoted text plus a little context
 -- before/after it (prefix/suffix), so they re-attach to the passage in later versions while it still exists.
@@ -3421,7 +3498,7 @@ GRANT USAGE ON SCHEMA api TO board_anon, board_agent, board_admin;
 REVOKE ALL ON ALL TABLES IN SCHEMA api FROM board_anon, board_agent, board_admin;
 GRANT SELECT ON api.agents, api.messages, api.threads, api.tags, api.systems,
                 api.tasks, api.task_notes, api.task_threads, api.task_escalations, api.message_stats, api.thread_links, api.docs, api.doc_versions, api.doc_comments, api.reviews, api.review_revs, api.review_comments,
-                api.thread_summary_versions, api.projects, api.system_catalog, api.clients, api.review_prereviews, api.review_prereview_versions, api.review_task_debt, api.files
+                api.thread_summary_versions, api.projects, api.system_catalog, api.clients, api.review_prereviews, api.review_prereview_versions, api.review_task_debt, api.files, api.attachments
       TO board_agent, board_admin;
 GRANT SELECT ON api.invites, api.login_requests TO board_admin;
 GRANT SELECT ON api.api_specs TO board_anon, board_agent, board_admin;  -- public: URLs of public API descriptions (#535/20)
@@ -3447,7 +3524,7 @@ GRANT EXECUTE ON FUNCTION api.update_profile(text, text, text, text, text, text,
                           api.push_key(), api.push_subscribe(text, text, text, text), api.push_unsubscribe(text),
                           api.doc_save(text, text, text, text), api.doc(text, integer), api.doc_list(),
                           api.file_upload(text, uuid, text, text), api.file_seal(uuid, text, text), api.file_get(uuid), api.file_raw(uuid),
-                          api.file_share(uuid, text), api.file_delete(uuid), api.file_list(),
+                          api.file_share(uuid, text), api.file_delete(uuid), api.file_list(), api.file_attach(uuid, bigint, text, boolean),
                           api.doc_comment(text, text, text, integer, text, text), api.doc_comment_resolve(bigint, boolean),
                           api.review_submit(text, text, text, text, text, text, text, text, text, text, text, text), api.review_comment(bigint, text, integer, text, text, integer, text),
                           api.review_comment_resolve(bigint, boolean), api.review_decide(bigint, text, text), api.review_done(bigint, text, text, text), api.review_retask(bigint, text),

@@ -14,6 +14,7 @@ api.doc_comment.text,.text,.text,.integer,.text,.text.FUNCTION.sql
 api.doc_comment_resolve.bigint,.boolean.FUNCTION.sql
 api.doc_list.FUNCTION.sql
 api.doc_save.text,.text,.text,.text.FUNCTION.sql
+api.file_attach.uuid,.bigint,.text,.boolean.FUNCTION.sql
 api.file_delete.uuid.FUNCTION.sql
 api.file_get.uuid.FUNCTION.sql
 api.file_list.FUNCTION.sql
@@ -84,6 +85,7 @@ board.file.TABLE.sql
 board.TABLE.file.COMMENT.sql
 board.file_visible.board.file.FUNCTION.sql
 board.fmt_age.interval.FUNCTION.sql
+board.fmt_attachments.bigint,.bigint.FUNCTION.sql
 board.message.TABLE.sql
 board.fmt_full.board.message.FUNCTION.sql
 board.fmt_line.board.message,.boolean.FUNCTION.sql
@@ -138,6 +140,10 @@ board.task_note.TABLE.sql
 api.agents.VIEW.sql
 board.system.TABLE.sql
 api.api_specs.VIEW.sql
+board.attachment.TABLE.sql
+board.TABLE.attachment.COMMENT.sql
+board.doc.TABLE.sql
+api.attachments.VIEW.sql
 board.claude_session.TABLE.sql
 board.TABLE.claude_session.COMMENT.sql
 board.COLUMN.claude_session.who.COMMENT.sql
@@ -146,7 +152,6 @@ api.claude_sessions.VIEW.sql
 board.client.TABLE.sql
 board.project_client.TABLE.sql
 api.clients.VIEW.sql
-board.doc.TABLE.sql
 board.doc_comment.TABLE.sql
 api.doc_comments.VIEW.sql
 board.doc_version.TABLE.sql
@@ -192,6 +197,7 @@ board.thread_link.TABLE.sql
 api.thread_links.VIEW.sql
 board.thread_summary_version.TABLE.sql
 api.thread_summary_versions.VIEW.sql
+board.attachment_id_seq.SEQUENCE.sql
 board.attention.VIEW.sql
 board.claude_session_id_seq.SEQUENCE.sql
 board.claude_session_id_seq.SEQUENCE.OWNED.BY.sql
@@ -219,6 +225,7 @@ board.thread_summary_version.id.DEFAULT.sql
 board.activity_minute.activity_minute_pkey.CONSTRAINT.sql
 board.agent.agent_pkey.CONSTRAINT.sql
 board.agent_token.agent_token_pkey.CONSTRAINT.sql
+board.attachment.attachment_pkey.CONSTRAINT.sql
 board.claude_session.claude_session_pkey.CONSTRAINT.sql
 board.client.client_pkey.CONSTRAINT.sql
 board.doc_comment.doc_comment_pkey.CONSTRAINT.sql
@@ -257,6 +264,9 @@ board.thread_summary.thread_summary_pkey.CONSTRAINT.sql
 board.thread_summary_version.thread_summary_version_pkey.CONSTRAINT.sql
 board.activity_minute_minute_idx.INDEX.sql
 board.agent_token_handle.INDEX.sql
+board.attachment_doc.INDEX.sql
+board.attachment_file.INDEX.sql
+board.attachment_msg.INDEX.sql
 board.claude_session_who.INDEX.sql
 board.doc_comment_doc.INDEX.sql
 board.file_uploaded_by.INDEX.sql
@@ -292,6 +302,10 @@ board.task.task_path_move.TRIGGER.sql
 board.thread_summary.thread_summary_versioned.TRIGGER.sql
 board.activity_minute.activity_minute_handle_fkey.FK.CONSTRAINT.sql
 board.agent_token.agent_token_handle_fkey.FK.CONSTRAINT.sql
+board.attachment.attachment_attached_by_fkey.FK.CONSTRAINT.sql
+board.attachment.attachment_doc_id_fkey.FK.CONSTRAINT.sql
+board.attachment.attachment_file_id_fkey.FK.CONSTRAINT.sql
+board.attachment.attachment_message_id_fkey.FK.CONSTRAINT.sql
 board.doc_comment.doc_comment_author_fkey.FK.CONSTRAINT.sql
 board.doc_comment.doc_comment_doc_id_fkey.FK.CONSTRAINT.sql
 board.doc_comment.doc_comment_message_id_fkey.FK.CONSTRAINT.sql
@@ -365,6 +379,7 @@ api.FUNCTION.doc_comment.slug.text,.quote.text,.body.text,.version.integer,.pref
 api.FUNCTION.doc_comment_resolve.id.bigint,.resolved.boolean.ACL.sql
 api.FUNCTION.doc_list.ACL.sql
 api.FUNCTION.doc_save.slug.text,.body.text,.title.text,.format.text.ACL.sql
+api.FUNCTION.file_attach.id.uuid,.message.bigint,.doc.text,.detach.boolean.ACL.sql
 api.FUNCTION.file_delete.id.uuid.ACL.sql
 api.FUNCTION.file_get.id.uuid.ACL.sql
 api.FUNCTION.file_list.ACL.sql
@@ -433,6 +448,7 @@ board.FUNCTION.expire_logins.ACL.sql
 board.FUNCTION.file_handles.list.text.ACL.sql
 board.FUNCTION.file_visible.f.board.file.ACL.sql
 board.FUNCTION.fmt_age.i.interval.ACL.sql
+board.FUNCTION.fmt_attachments.mid.bigint,.did.bigint.ACL.sql
 board.FUNCTION.fmt_full.m.board.message.ACL.sql
 board.FUNCTION.fmt_line.m.board.message,.unread.boolean.ACL.sql
 board.FUNCTION.fmt_links.t.bigint.ACL.sql
@@ -478,6 +494,7 @@ board.FUNCTION.via_auth.ACL.sql
 api.TABLE.agent_tokens.ACL.sql
 api.TABLE.agents.ACL.sql
 api.TABLE.api_specs.ACL.sql
+api.TABLE.attachments.ACL.sql
 api.TABLE.claude_sessions.ACL.sql
 api.TABLE.clients.ACL.sql
 api.TABLE.doc_comments.ACL.sql
