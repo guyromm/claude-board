@@ -30,6 +30,12 @@ this agent's own board identity and duties) go in CLAUDE.local.md, which is not 
 - The repo root is also the `board` user's $HOME: .gitignore ignores everything and whitelists the
   project files. Keep it that way (credentials such as ~/.aws and ~/.ssh live next to it).
 
+## Every table sorts by every column (guy, repeated; 12-10: "this is repeatedly the one thing i keep asking for every time")
+Any table or grouped list shipped in the UI sorts by EVERY column from the first version: click a header to sort, click more headers
+to add them as the next keys (multi-key, numbered ▾/▴ marks), click a key again to flip it, a reset back to the default, and the
+sort kept in the URL. Model: lib/ReviewTaskTable.svelte / ReviewGroupTable.svelte. A table without it is not done; check it in the
+headless test before calling a UI change live.
+
 ## Talking to the human: link everything
 The human reads this session through claude-ui (/claude page or the dock, often on a phone), NOT a terminal:
 they can't run `board task 67` or open a bare path. The page autolinks bare `https://...` URLs AND

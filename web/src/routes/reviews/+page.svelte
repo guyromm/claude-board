@@ -31,6 +31,9 @@
 	let grouped = $state(v0 === 'group' || (!v0 && !sp.has('ids') && !sp.has('sort')));
 	const BY0 = ['repo', 'pre'];
 	let by = $state<string[]>(sp.get('by') ? sp.get('by')!.split(',').filter(Boolean) : BY0);
+	// its column sort (?gsort=lines.d,f:repo.a): every column sorts, multi-key (guy 12-10)
+	let gsort = $state<{ k: string; desc: boolean }[]>((sp.get('gsort') ?? '').split(',').filter(Boolean)
+		.map((x) => ({ k: x.replace(/\.[ad]$/, ''), desc: !x.endsWith('.a') })));
 	// picked reviews (guy 12-07: select in the graph, then see just those in the table): ?ids=1,2,3, any status
 	let ids = $state<number[]>((sp.get('ids') ?? '').split(',').map(Number).filter((n) => n > 0));
 	// the batch links keep the picked set (guy 12-07: "all 3 on one screen" opened all 144)
@@ -80,7 +83,7 @@
 		if (q.trim()) u.set('q', q.trim());
 		if (showClosed) u.set('closed', '1');
 		if (graph) u.set('view', 'graph');
-		else if (grouped) { if (ids.length || sortKey !== 'updated_at' || !desc) u.set('view', 'group'); if (by.join(',') !== BY0.join(',')) u.set('by', by.join(',')); }
+		else if (grouped) { if (ids.length || sortKey !== 'updated_at' || !desc) u.set('view', 'group'); if (by.join(',') !== BY0.join(',')) u.set('by', by.join(',')); if (gsort.length) u.set('gsort', gsort.map((x) => `${x.k}.${x.desc ? 'd' : 'a'}`).join(',')); }
 		else if (byTask) u.set('view', 'tasks');
 		else if (!ids.length && sortKey === 'updated_at' && desc) u.set('view', 'table');
 		if (ids.length) u.set('ids', ids.join(','));
@@ -157,7 +160,7 @@
 {:else if byTask}
 	<ReviewTaskTable rows={shown} />
 {:else if grouped}
-	<ReviewGroupTable rows={shown} {pre} bind:by />
+	<ReviewGroupTable rows={shown} {pre} bind:by bind:gsort />
 {:else}
 <div class="wrap panel">
 	<table>
