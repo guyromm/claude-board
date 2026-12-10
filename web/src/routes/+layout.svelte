@@ -5,6 +5,7 @@
 	import { head, sectionTitle } from '#lib/title.svelte.ts';
 	import { API, api, ago, session, signOut, syncAuth, sessionBlocked, watcherSilent, SESSION_PROBLEM } from '#lib/api.svelte.ts';
 	import { every, REFRESH_MS } from '#lib/poll.ts';
+	import { installHoverInfo } from '#lib/hoverinfo.ts';
 	import { push, pushSupported, pushRefresh, pushEnable, pushDisable } from '#lib/push.svelte.ts';
 	import ClaudeDock from '../../../claude-ui/web/ClaudeDock.svelte';
 	import { boardRenderers } from '#lib/claudeRenderers.ts';
@@ -35,6 +36,8 @@
 	let blocked = $state<{ handle: string; problem: string }[]>([]);
 	// guy 12-10: on a phone the bar hides once the page is scrolled down (it comes back at the top)
 	let scrollY = $state(0);
+	// hover tooltips on every task / review link: title + description (guy 12-10, #744)
+	$effect(() => installHoverInfo());
 	$effect(() => {
 		if (!session.current) return;
 		const check = () => (countsCheck(), api<Watched[]>('/agents?select=handle,session_state,last_seen_at,active,kind,offline_ok,stuck,last_output_at&active=is.true&kind=eq.agent')
