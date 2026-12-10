@@ -4,6 +4,7 @@
 	import { replaceState } from '$app/navigation';
 	import ReviewGraph from '#lib/ReviewGraph.svelte';
 	import ReviewTaskTable from '#lib/ReviewTaskTable.svelte';
+	import ReviewGroupTable from '#lib/ReviewGroupTable.svelte';
 
 	type R = { id: number; agent: string; repo: string; repo_name: string; branch: string; base: string; title: string; status: string;
 		rev: number; adds: number; dels: number; files: number; open_comments: number; created_at: string; updated_at: string;
@@ -25,12 +26,16 @@
 	// per-task view (guy 12-08): one aggregate row per task group, its reviews on click. The DEFAULT since guy 12-08
 	// ("open by default in by task"); the flat table is ?view=table, and picked ?ids= or an old ?sort= link open the table
 	const v0 = sp.get('view');
-	let byTask = $state(v0 === 'tasks' || (!v0 && !sp.has('ids') && !sp.has('sort')));
+	let byTask = $state(v0 === 'tasks');
+	// grouped view (guy 12-10, #747): group by fields the reader picks (?by=repo,pre), the DEFAULT since 12-10
+	let grouped = $state(v0 === 'group' || (!v0 && !sp.has('ids') && !sp.has('sort')));
+	const BY0 = ['repo', 'pre'];
+	let by = $state<string[]>(sp.get('by') ? sp.get('by')!.split(',').filter(Boolean) : BY0);
 	// picked reviews (guy 12-07: select in the graph, then see just those in the table): ?ids=1,2,3, any status
 	let ids = $state<number[]>((sp.get('ids') ?? '').split(',').map(Number).filter((n) => n > 0));
 	// the batch links keep the picked set (guy 12-07: "all 3 on one screen" opened all 144)
 	const idq = $derived(ids.length ? `&ids=${ids.join(',')}` : '');
-	function showPicked(p: number[]) { ids = [...p].sort((a, b) => a - b); graph = false; byTask = false; q = ''; }
+	function showPicked(p: number[]) { ids = [...p].sort((a, b) => a - b); graph = false; byTask = false; grouped = false; q = ''; }
 	$effect(() => {
 		const f = ids.length ? `&id=in.(${ids.join(',')})` : showClosed ? '' : '&status=in.(open,approved,changes)';
 		api<R[]>(`/reviews?select=id,agent,repo,repo_name,branch,base,title,status,rev,adds,dels,files,open_comments,created_at,updated_at,rev_at,task_path,decided_by,deploy_state,deploy_env,deployed_at,task_paths,depends_on,needed_by${f}`)
@@ -75,7 +80,8 @@
 		if (q.trim()) u.set('q', q.trim());
 		if (showClosed) u.set('closed', '1');
 		if (graph) u.set('view', 'graph');
-		else if (byTask) { if (ids.length || sortKey !== 'updated_at' || !desc) u.set('view', 'tasks'); }
+		else if (grouped) { if (ids.length || sortKey !== 'updated_at' || !desc) u.set('view', 'group'); if (by.join(',') !== BY0.join(',')) u.set('by', by.join(',')); }
+		else if (byTask) u.set('view', 'tasks');
 		else if (!ids.length && sortKey === 'updated_at' && desc) u.set('view', 'table');
 		if (ids.length) u.set('ids', ids.join(','));
 		const next = u.toString() ? `?${u}` : '';
@@ -117,10 +123,12 @@
 
 <h1>Code reviews</h1>
 <nav class="tabs">
-	<a href="/reviews?view=table" class:on={!graph && !byTask} onclick={(e) => { e.preventDefault(); graph = false; byTask = false; }}>Table</a>
-	<a href="/reviews" class:on={byTask} onclick={(e) => { e.preventDefault(); byTask = true; graph = false; }}
+	<a href="/reviews" class:on={grouped} onclick={(e) => { e.preventDefault(); grouped = true; byTask = false; graph = false; }}
+		title="group by the fields you pick (repo, pre-review, size, task, agent, ...), each group walkable and approvable together">Grouped</a>
+	<a href="/reviews?view=table" class:on={!graph && !byTask && !grouped} onclick={(e) => { e.preventDefault(); graph = false; byTask = false; grouped = false; }}>Table</a>
+	<a href="/reviews?view=tasks" class:on={byTask} onclick={(e) => { e.preventDefault(); byTask = true; graph = false; grouped = false; }}
 		title="one row per task: the totals of its reviews, board's pre-review state, and a link to walk them">By task</a>
-	<a href="/reviews?view=graph" class:on={graph} onclick={(e) => { e.preventDefault(); graph = true; byTask = false; }}
+	<a href="/reviews?view=graph" class:on={graph} onclick={(e) => { e.preventDefault(); graph = true; byTask = false; grouped = false; }}
 		title="the reviews as a tree: grouped by task, arrows show which review builds on which">Graph by task</a>
 </nav>
 <p class="muted small">Deploy first, review after: agents put a change live, then submit it with <code>board review submit</code>.
@@ -148,6 +156,8 @@
 	<ReviewGraph rows={shown} onshow={showPicked} />
 {:else if byTask}
 	<ReviewTaskTable rows={shown} />
+{:else if grouped}
+	<ReviewGroupTable rows={shown} {pre} bind:by />
 {:else}
 <div class="wrap panel">
 	<table>
