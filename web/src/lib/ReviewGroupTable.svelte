@@ -8,7 +8,8 @@
 
 	type Row = GR & { agent: string; adds: number; dels: number; files: number; open_comments: number; updated_at: string; repo_name: string };
 	type P = { verdict: string; note: string; stale: boolean };
-	let { rows, pre, by = $bindable() }: { rows: Row[]; pre: Record<number, P>; by: string[] } = $props();
+	type S0 = { k: string; desc: boolean };
+	let { rows, pre, by = $bindable(), gsort = $bindable([]) }: { rows: Row[]; pre: Record<number, P>; by: string[]; gsort?: S0[] } = $props();
 
 	// size buckets by lines added + removed
 	const SIZES = [[20, 'tiny (<20 lines)'], [100, 'small (<100)'], [500, 'medium (<500)'], [Infinity, 'large (500+)']] as const;
@@ -50,18 +51,31 @@
 		for (const g of m.values()) { g.rs.sort((a, b) => a.id - b.id); g.open.sort((a, b) => a.id - b.id); }
 		return [...m.values()];
 	});
-	// order: by the fields' values (in field order), or the most open reviews / most lines first
-	let order = $state<'fields' | 'count' | 'lines'>('fields');
+	// EVERY COLUMN SORTS (guy 12-10). Multi-column like By task: the first header click sorts by it, more clicks add the next
+	// keys, a click on a key already in the list flips it; reset = by the group fields in their order. In the URL (?gsort=).
+	type K = string; // 'f:<field>' | 'open' | 'all' | 'adds' | 'dels' | 'files' | 'updated' | 'lines'
+	type S = { k: K; desc: boolean };
+	let sorts = $state<S[]>(gsort ?? []);
+	$effect(() => { gsort = sorts; });
+	const gval = (g: G, k: K): string | number => k.startsWith('f:') ? g.vals[fields.findIndex((f) => f.key === k.slice(2))] ?? ''
+		: k === 'open' ? g.open.length : k === 'all' ? g.rs.length : k === 'adds' ? g.adds : k === 'dels' ? g.dels : k === 'files' ? g.files
+		: k === 'updated' ? g.updated : g.adds + g.dels;
+	const cmp = (x: string | number, y: string | number) => typeof x === 'number' && typeof y === 'number' ? x - y
+		: String(x).localeCompare(String(y), undefined, { numeric: true });
 	const sorted = $derived([...groups].sort((a, b) => {
-		if (order === 'count' && b.open.length !== a.open.length) return b.open.length - a.open.length;
-		if (order === 'lines' && b.adds + b.dels !== a.adds + a.dels) return b.adds + b.dels - (a.adds + a.dels);
-		for (let i = 0; i < a.vals.length; i++) {
-			const x = a.vals[i], y = b.vals[i];
-			const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
-			if (c) return c;
-		}
+		for (const { k, desc } of sorts) { const c = cmp(gval(a, k), gval(b, k)); if (c) return desc ? -c : c; }
+		for (let i = 0; i < a.vals.length; i++) { const c = cmp(a.vals[i], b.vals[i]); if (c) return c; }
 		return b.open.length - a.open.length;
 	}));
+	const natural = (k: K) => !k.startsWith('f:') || k === 'f:size';
+	function sortBy(k: K) {
+		const i = sorts.findIndex((x) => x.k === k);
+		if (i >= 0) sorts = sorts.map((x) => (x.k === k ? { ...x, desc: !x.desc } : x));
+		else sorts = [...sorts, { k, desc: natural(k) }];
+	}
+	const mark = (k: K) => { const i = sorts.findIndex((x) => x.k === k); return i < 0 ? '' : ` ${sorts.length > 1 ? i + 1 : ''}${sorts[i].desc ? '▾' : '▴'}`; };
+	const colName = (k: K) => k.startsWith('f:') ? FIELDS.find((f) => f.key === k.slice(2))?.label ?? k
+		: ({ open: 'open', all: 'all', adds: '+ lines', dels: '− lines', files: 'files', updated: 'updated', lines: 'lines' } as Record<string, string>)[k] ?? k;
 	let openKeys = $state<Record<string, boolean>>({});
 	const walk = (rs: Row[]) => `/reviews/batch?repo=*&ids=${rs.map((r) => r.id).join(',')}`;
 	const totalOpen = $derived(rows.filter((r) => r.status === 'open').length);
@@ -79,19 +93,25 @@
 	<button class="linkish" onclick={() => preset(['pre', 'size', 'task'])}>pre-review + size + task</button>
 </div>
 <div class="cfg small">
-	<span>Order groups:</span>
-	<label><input type="radio" bind:group={order} value="fields" /> by the fields</label>
-	<label><input type="radio" bind:group={order} value="count" /> most open reviews first</label>
-	<label><input type="radio" bind:group={order} value="lines" /> most lines first</label>
+	<span>Sorted by <b>{sorts.length ? sorts.map((x) => colName(x.k) + (x.desc ? ' ↓' : ' ↑')).join(', then ') : 'the group fields'}</b></span>
+	<button class="linkish" onclick={() => (sorts = [{ k: 'open', desc: true }])}>most open first</button>
+	<button class="linkish" onclick={() => (sorts = [{ k: 'lines', desc: true }])}>most lines first</button>
+	{#if sorts.length}<button class="linkish" onclick={() => (sorts = [])}>reset</button>{/if}
 	<span class="muted">· {sorted.length} group{sorted.length === 1 ? '' : 's'}, {totalOpen} open review{totalOpen === 1 ? '' : 's'}</span>
 </div>
-<p class="muted small">Each row is one combination of the chosen fields. <b>▶ Review N open</b> walks that group's open reviews on one screen,
+<p class="muted small">Click any column header to sort; more clicks add the next sort keys (click one again to flip it). Each row is one combination of the chosen fields. <b>▶ Review N open</b> walks that group's open reviews on one screen,
 	where <b>Approve all</b> approves them together; click a row to list its reviews. ⟳ = board's pre-review is out of date (the group changed since).</p>
 <div class="wrap panel">
 <table>
 	<thead><tr>
-		{#each fields as f}<th>{f.label}</th>{/each}
-		<th>Review in succession</th><th class="num">Open / all</th><th class="num">+</th><th class="num">−</th><th class="num">Files</th><th>Updated</th>
+		{#each fields as f}<th><button class="sort" onclick={() => sortBy('f:' + f.key)}>{f.label}{mark('f:' + f.key)}</button></th>{/each}
+		<th><button class="sort" onclick={() => sortBy('open')}>Review in succession{mark('open')}</button></th>
+		<th class="num"><button class="sort" onclick={() => sortBy('all')}>Open / all{mark('all')}</button></th>
+		<th class="num"><button class="sort" onclick={() => sortBy('adds')}>+{mark('adds')}</button></th>
+		<th class="num"><button class="sort" onclick={() => sortBy('dels')}>−{mark('dels')}</button></th>
+		<th class="num"><button class="sort" onclick={() => sortBy('files')}>Files{mark('files')}</button></th>
+		<th><button class="sort" onclick={() => sortBy('updated')}>Updated{mark('updated')}</button></th>
+		<th class="num"><button class="sort" onclick={() => sortBy('lines')}>Lines{mark('lines')}</button></th>
 	</tr></thead>
 	{#each sorted as g (g.key)}
 		<tbody>
@@ -110,6 +130,7 @@
 				<td class="num minus">−{g.dels.toLocaleString('en')}</td>
 				<td class="num">{g.files}</td>
 				<td class="small" title={fmtTime(g.updated)}>{ago(g.updated)}</td>
+				<td class="num">{(g.adds + g.dels).toLocaleString('en')}</td>
 			</tr>
 			{#if openKeys[g.key]}
 				{#each g.rs as r (r.id)}
@@ -123,17 +144,20 @@
 						<td class="num minus">−{r.dels}</td>
 						<td class="num">{r.files}</td>
 						<td class="small" title={fmtTime(r.updated_at)}>{ago(r.updated_at)}</td>
+						<td class="num">{r.adds + r.dels}</td>
 					</tr>
 				{/each}
 			{/if}
 		</tbody>
 	{:else}
-		<tbody><tr><td colspan={fields.length + 6} class="muted">No reviews.</td></tr></tbody>
+		<tbody><tr><td colspan={fields.length + 7} class="muted">No reviews.</td></tr></tbody>
 	{/each}
 </table>
 </div>
 
 <style>
+	.sort { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; cursor: pointer; color: inherit; text-align: inherit; }
+	.sort:hover { text-decoration: underline; }
 	.cfg { display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem; align-items: center; margin: 0.3rem 0; }
 	.chip { border: 1px solid var(--line); border-radius: 999px; padding: 0.1rem 0.6rem; background: none; cursor: pointer; font-size: 0.8rem; }
 	.chip.on { background: #ddf4ff; border-color: #0969da; color: #0550ae; }
