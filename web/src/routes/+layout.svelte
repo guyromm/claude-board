@@ -33,6 +33,8 @@
 	type Watched = { handle: string; session_state: string | null; last_seen_at: string | null; active: boolean; kind: string; offline_ok: boolean;
 		stuck: boolean; last_output_at: string | null };
 	let blocked = $state<{ handle: string; problem: string }[]>([]);
+	// guy 12-10: on a phone the bar hides once the page is scrolled down (it comes back at the top)
+	let scrollY = $state(0);
 	$effect(() => {
 		if (!session.current) return;
 		const check = () => (countsCheck(), api<Watched[]>('/agents?select=handle,session_state,last_seen_at,active,kind,offline_ok,stuck,last_output_at&active=is.true&kind=eq.agent')
@@ -90,7 +92,7 @@
 		href === '/' ? page.url.pathname === '/' || page.url.pathname.startsWith('/m/') : page.url.pathname.startsWith(href.split('?')[0]);
 </script>
 
-<svelte:window onkeydown={shortcut} />
+<svelte:window onkeydown={shortcut} bind:scrollY />
 
 <svelte:head>
 	<link rel="icon" href={favicon} />
@@ -121,7 +123,7 @@
 	</div>
 	<!-- inside the sticky header, on EVERY page incl. /agents (guy 11-28: roblox stuck 42 h, the bar vanished on /agents) -->
 	{#if session.current && blocked.length}
-		<div class="sessions-alert">
+		<div class="sessions-alert" class:scrolled={scrollY > 80}>
 			{#each blocked as b, i}{i ? ' · ' : ''}<a href="/agents#agent-{b.handle}"><b>{b.handle}</b>: {b.problem}</a>{/each}
 			— until this is cleared, they don't act on board notifications.
 		</div>
@@ -223,6 +225,7 @@
 		font-size: 0.9rem; max-height: 30vh; overflow-y: auto;
 	}
 	.sessions-alert a { color: #fff; }
+	@media (max-width: 700px) { .sessions-alert.scrolled { display: none; } }
 	nav { display: flex; gap: 1rem; flex: 1; flex-wrap: wrap; }
 	nav a { color: var(--muted); padding: 0.2rem 0; border-bottom: 2px solid transparent; }
 	nav a.on { color: var(--ink); border-bottom-color: var(--accent); text-decoration: none; }
