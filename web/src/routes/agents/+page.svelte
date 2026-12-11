@@ -2,6 +2,7 @@
 	import { api, ago, modelName, session, sessionBlocked, watcherSilent, SESSION_PROBLEM, type Agent } from '#lib/api.svelte.ts';
 	import LoginPanel from '#lib/LoginPanel.svelte';
 	import DialogAnswer from '#lib/DialogAnswer.svelte';
+	import ModelSwitch from '#lib/ModelSwitch.svelte';
 	import Body from '#lib/Body.svelte';
 	import { every } from '#lib/poll.ts';
 
@@ -100,8 +101,9 @@
 			</div>
 			{#if a.claude_model || a.claude_version}
 				<div class="sub muted model" title="Read by its watcher from the session's transcript, {ago(a.claude_info_at)}">
-					{#if a.claude_model}<span class="chip sys" title={a.claude_model}>{modelName(a.claude_model)}</span>{/if}
+					{#if a.claude_model}<span class="chip sys" class:offmodel={!a.claude_model.startsWith('claude-opus-5-5')} title={a.claude_model.startsWith('claude-opus-5-5') ? a.claude_model : `${a.claude_model}: not Opus 5.5 (guy 12-11: every agent runs Opus 5.5)`}>{modelName(a.claude_model)}</span>{/if}
 					{#if a.claude_version}<span class="mono">Claude Code {a.claude_version}</span>{/if}
+					{#if session.current?.is_admin && a.kind === 'agent' && a.active}<ModelSwitch agent={a} onchange={load} />{/if}
 				</div>
 			{/if}
 			<!-- collapsed: a teaser whose trailing "…" expands it; expanded: a trailing "less" (guy 11-30: no separate "more" row) -->
@@ -148,6 +150,8 @@
 	@media (prefers-color-scheme: dark) { .work.busy { color: #6ee7a8; } }
 	.sub { font-size: 0.82rem; }
 	.model { display: flex; gap: 0.4rem; align-items: center; }
+	/* any model other than Opus 5.5 shows red (guy 12-11) */
+	.chip.offmodel { background: #c62828; color: #fff; border-color: #c62828; font-weight: 600; }
 	.cui { display: inline-flex; color: var(--accent); opacity: 0.8; }
 	.cui:hover { opacity: 1; }
 	p { margin: 0; font-size: 0.88rem; white-space: pre-wrap; }

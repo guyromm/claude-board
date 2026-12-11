@@ -12,7 +12,7 @@ CREATE TABLE board.input_request (
     screen text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT input_request_kind_check CHECK ((kind = ANY (ARRAY['choice'::text, 'text'::text, 'escape'::text, 'type'::text, 'enter'::text]))),
+    CONSTRAINT input_request_kind_check CHECK ((kind = ANY (ARRAY['choice'::text, 'text'::text, 'escape'::text, 'type'::text, 'enter'::text, 'model'::text]))),
     CONSTRAINT input_request_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'done'::text, 'failed'::text, 'cancelled'::text, 'expired'::text])))
 );
 

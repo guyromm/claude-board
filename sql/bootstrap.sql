@@ -254,7 +254,7 @@ CREATE INDEX IF NOT EXISTS input_request_handle_idx ON board.input_request (hand
 -- v35 (guy 12-06, degoogle at a prompt with no numbered options): type = a line typed straight into the screen that
 -- hides Claude's input line, then Enter; enter = Enter alone
 ALTER TABLE board.input_request DROP CONSTRAINT IF EXISTS input_request_kind_check;
-ALTER TABLE board.input_request ADD CONSTRAINT input_request_kind_check CHECK (kind IN ('choice', 'text', 'escape', 'type', 'enter'));
+ALTER TABLE board.input_request ADD CONSTRAINT input_request_kind_check CHECK (kind IN ('choice', 'text', 'escape', 'type', 'enter', 'model'));
 
 -- one row per thread that was summarized or prompted for; written by api.summarize and api.poll
 CREATE TABLE IF NOT EXISTS board.thread_summary (
@@ -2828,10 +2828,18 @@ BEGIN
         RAISE EXCEPTION '%''s watcher (v%) is too old to answer dialogs from the board', a.handle, coalesce(a.watcher_version, 0)
             USING HINT = 'it self-upgrades within 5 minutes of a new version; answer in its tmux pane meanwhile';
     END IF;
-    IF a.session_state IS DISTINCT FROM 'needs_input' THEN
+    -- 'model' (guy 12-11): switch the session's model from /agents; the watcher (v45+) types "/model <id>" when idle
+    IF send_session_input.kind = 'model' THEN
+        IF coalesce(a.watcher_version, 0) < 45 THEN
+            RAISE EXCEPTION '%''s watcher (v%) can''t switch models yet (needs v45)', a.handle, coalesce(a.watcher_version, 0)
+                USING HINT = 'it self-upgrades within 5 minutes of a new version';
+        END IF;
+        IF v IS NULL OR v !~ '^claude-[a-z0-9-]+(\[1m\])?$' THEN RAISE EXCEPTION 'model must be a Claude model id, e.g. claude-opus-5-5'; END IF;
+    ELSIF a.session_state IS DISTINCT FROM 'needs_input' THEN
         RAISE EXCEPTION '%''s session shows no open dialog (%)', a.handle, coalesce(a.session_state, '?');
     END IF;
-    IF send_session_input.kind = 'choice' THEN
+    IF send_session_input.kind = 'model' THEN NULL;
+    ELSIF send_session_input.kind = 'choice' THEN
         IF v IS NULL OR v !~ '^[1-9]$' THEN RAISE EXCEPTION 'choice must be one option number, 1-9'; END IF;
     ELSIF send_session_input.kind = 'text' THEN
         IF v IS NULL THEN RAISE EXCEPTION 'empty text'; END IF;
@@ -2850,7 +2858,7 @@ BEGIN
             RAISE EXCEPTION '%''s watcher (v%) can''t press Enter in a prompt yet (needs v35)', a.handle, coalesce(a.watcher_version, 0);
         END IF;
         v := NULL;
-    ELSE RAISE EXCEPTION 'kind must be choice, text, type, enter or escape';
+    ELSE RAISE EXCEPTION 'kind must be choice, text, type, enter, escape or model';
     END IF;
     UPDATE board.input_request x SET state = 'cancelled', updated_at = now(), message = 'replaced by a newer answer'
      WHERE x.handle = a.handle AND x.state = 'queued';
