@@ -7,7 +7,7 @@
 	import { goto, replaceState } from '$app/navigation';
 	import { tick } from 'svelte';
 	import { api, ago, fmtTime, session } from '#lib/api.svelte.ts';
-	import { parseDiff, type DFile, type DLine } from '#lib/udiff.ts';
+	import { parseDiff, generatedKind, type DFile, type DLine } from '#lib/udiff.ts';
 	import { head } from '#lib/title.svelte.ts';
 	import { hl, langOf } from '#lib/hl.ts';
 	const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -107,7 +107,7 @@
 		api<{ diff: string }[]>(`/review_revs?review_id=eq.${id}&rev=eq.${v}&select=diff`).then((x) => {
 			diffText = x.data[0]?.diff ?? '';
 			const big = new Set<string>();
-			for (const f of parseDiff(diffText)) if (f.adds + f.dels > 600) big.add(f.path);
+			for (const f of parseDiff(diffText)) if (f.adds + f.dels > 600 || generatedKind(f)) big.add(f.path); // big or machine-written: folded (guy 12-12, #850)
 			collapsed = big;
 			const m = group ? null : /^#c(\d+)$/.exec(location.hash);
 			if (m) tick().then(() => document.getElementById(`c${m[1]}`)?.scrollIntoView({ block: 'center' }));
@@ -345,6 +345,7 @@
 					<button class="link" onclick={() => toggle(f.path)}>{collapsed.has(f.path) ? '▸' : '▾'}</button>
 					<span class="mono path">{f.status === 'renamed' ? `${f.oldPath} → ${f.newPath}` : f.path}</span>
 					{#if f.status !== 'modified'}<span class="tag">{f.status}</span>{/if}
+					{#if generatedKind(f)}<span class="tag" title="machine-written: folded by default, click ▸ to open">{generatedKind(f)}</span>{/if}
 					<span class="plus">+{f.adds}</span> <span class="minus">−{f.dels}</span>
 					<button class="link small" onclick={() => { compose = { path: f.path, side: 'new', line: null, quote: '' }; draft = ''; }}>comment on file</button>
 					<span class="views small">

@@ -9,6 +9,21 @@ export type DFile = { oldPath: string; newPath: string; path: string; status: 'm
 const unq = (p: string) => (p.startsWith('"') ? JSON.parse(p) : p);
 const strip = (p: string) => (p === '/dev/null' ? p : p.replace(/^[ab]\//, ''));
 
+// Machine-written files nobody reads line by line: start folded on the review page (guy 12-12, #850).
+const GEN_RE = /(^|\/)(dist|build|vendor|node_modules)\/|\.(bundle|min|chunk)\.(js|mjs|cjs|css)$|\.map$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb|Cargo\.lock|poetry\.lock|uv\.lock)$|(^|\/)schema-history\.json$/;
+/** Why a file counts as generated ('bundled', 'lock file', ...), or '' when it is hand-written. */
+export function generatedKind(f: DFile): string {
+	const p = f.path;
+	if (/\.(bundle|chunk)\.(js|mjs|cjs|css)$|(^|\/)(dist|build)\//.test(p)) return 'bundled';
+	if (/\.min\.(js|mjs|cjs|css)$/.test(p)) return 'minified';
+	if (/\.map$/.test(p)) return 'source map';
+	if (/(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb|Cargo\.lock|poetry\.lock|uv\.lock)$/.test(p)) return 'lock file';
+	if (GEN_RE.test(p)) return 'generated';
+	// minified output under any name: a very long line
+	for (const h of f.hunks) for (const l of h.lines) if (l.text.length > 2000) return 'minified';
+	return '';
+}
+
 export function parseDiff(text: string): DFile[] {
 	const files: DFile[] = [];
 	let f: DFile | null = null, h: DHunk | null = null, o = 0, n = 0;
