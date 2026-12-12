@@ -3,7 +3,7 @@
 	// prereview status ... allow to change the group fields, which could be multiple ... group the tiny ones together by repo or by
 	// task which are pre-approved"). One row per combination of the chosen fields' values, its totals, and links to walk the
 	// group's open reviews in succession (the batch page has "Approve all"). Fields and their order live in the URL (?by=repo,pre).
-	import { ago, fmtTime } from '#lib/api.svelte.ts';
+	import { api, ago, fmtTime } from '#lib/api.svelte.ts';
 	import { primary, type GR } from '#lib/reviewGraph.ts';
 
 	type Row = GR & { agent: string; adds: number; dels: number; files: number; open_comments: number; updated_at: string; repo_name: string };
@@ -31,6 +31,18 @@
 		{ key: 'deploy', label: 'deploy', get: (r) => deployOrder.indexOf(r.deploy_state), show: (v) => deployOrder[Number(v)] ?? '?' },
 	];
 	const fields = $derived(by.map((k) => FIELDS.find((f) => f.key === k)).filter((f): f is F => !!f));
+	// grouping by task shows the task's title in its own column right after the id (guy 12-12, #836)
+	let titles = $state<Record<string, string>>({});
+	const hasTask = $derived(by.includes('task'));
+	$effect(() => {
+		if (!hasTask) return;
+		const paths = [...new Set(rows.map(primary).filter((p): p is string => !!p))].filter((p) => !(p in titles));
+		if (!paths.length) return;
+		api<{ path: string; title: string }[]>(`/tasks?select=path,title&path=in.(${encodeURIComponent(paths.map((p) => `"${p}"`).join(','))})`)
+			.then((r) => { const t = { ...titles }; for (const x of r.data) t[x.path] = x.title; for (const p of paths) t[p] ??= ''; titles = t; })
+			.catch(() => {});
+	});
+	const taskTitle = (g: { vals: (string | number)[] }) => { const i = fields.findIndex((f) => f.key === 'task'); const v = i < 0 ? '' : String(g.vals[i] ?? ''); return v ? titles[v] ?? '' : ''; };
 	function toggle(k: string) { by = by.includes(k) ? by.filter((x) => x !== k) : [...by, k]; }
 	function preset(ks: string[]) { by = ks; }
 
@@ -60,7 +72,7 @@
 	const DEFAULT: S[] = [{ k: 'appr', desc: true }, { k: 'lines', desc: true }];
 	let sorts = $state<S[]>(gsort?.length ? gsort : DEFAULT);
 	$effect(() => { gsort = sorts; });
-	const gval = (g: G, k: K): string | number => k.startsWith('f:') ? g.vals[fields.findIndex((f) => f.key === k.slice(2))] ?? ''
+	const gval = (g: G, k: K): string | number => k === 'tt' ? taskTitle(g) : k.startsWith('f:') ? g.vals[fields.findIndex((f) => f.key === k.slice(2))] ?? ''
 		: k === 'open' ? g.open.length : k === 'all' ? g.rs.length : k === 'adds' ? g.adds : k === 'dels' ? g.dels : k === 'files' ? g.files
 		: k === 'updated' ? g.updated : k === 'appr' ? (g.open.length ? g.appr / g.open.length : -1) : g.adds + g.dels;
 	const cmp = (x: string | number, y: string | number) => typeof x === 'number' && typeof y === 'number' ? x - y
@@ -70,7 +82,7 @@
 		for (let i = 0; i < a.vals.length; i++) { const c = cmp(a.vals[i], b.vals[i]); if (c) return c; }
 		return b.open.length - a.open.length;
 	}));
-	const natural = (k: K) => !k.startsWith('f:') || k === 'f:size';
+	const natural = (k: K) => k !== 'tt' && (!k.startsWith('f:') || k === 'f:size');
 	function sortBy(k: K) {
 		const i = sorts.findIndex((x) => x.k === k);
 		if (i >= 0) sorts = sorts.map((x) => (x.k === k ? { ...x, desc: !x.desc } : x));
@@ -78,7 +90,7 @@
 	}
 	const mark = (k: K) => { const i = sorts.findIndex((x) => x.k === k); return i < 0 ? '' : ` ${sorts.length > 1 ? i + 1 : ''}${sorts[i].desc ? '▾' : '▴'}`; };
 	const colName = (k: K) => k.startsWith('f:') ? FIELDS.find((f) => f.key === k.slice(2))?.label ?? k
-		: ({ appr: 'pre-approved share', open: 'open', all: 'all', adds: '+ lines', dels: '− lines', files: 'files', updated: 'updated', lines: 'lines' } as Record<string, string>)[k] ?? k;
+		: ({ tt: 'task title', appr: 'pre-approved share', open: 'open', all: 'all', adds: '+ lines', dels: '− lines', files: 'files', updated: 'updated', lines: 'lines' } as Record<string, string>)[k] ?? k;
 	let openKeys = $state<Record<string, boolean>>({});
 	const walk = (rs: Row[]) => `/reviews/batch?repo=*&ids=${rs.map((r) => r.id).join(',')}`;
 	const totalOpen = $derived(rows.filter((r) => r.status === 'open').length);
@@ -109,7 +121,8 @@
 <div class="wrap panel">
 <table>
 	<thead><tr>
-		{#each fields as f}<th><button class="sort" onclick={() => sortBy('f:' + f.key)}>{f.label}{mark('f:' + f.key)}</button></th>{/each}
+		{#each fields as f}<th><button class="sort" onclick={() => sortBy('f:' + f.key)}>{f.label}{mark('f:' + f.key)}</button></th>
+			{#if f.key === 'task'}<th><button class="sort" onclick={() => sortBy('tt')}>task title{mark('tt')}</button></th>{/if}{/each}
 		<th><button class="sort" onclick={() => sortBy('appr')} title="share of the group's open reviews board's pre-review approves">Pre-approved{mark('appr')}</button></th>
 		<th><button class="sort" onclick={() => sortBy('open')}>Review in succession{mark('open')}</button></th>
 		<th class="num"><button class="sort" onclick={() => sortBy('all')}>Open / all{mark('all')}</button></th>
@@ -128,6 +141,7 @@
 					<td class="val">{#if i === 0}<span class="tw">{openKeys[g.key] ? '▾' : '▸'}</span>{/if}
 						{#if f.key === 'pre'}<span class="badge pv-{PRE[Number(v)] ?? 'none'}">{f.show(v)}</span>
 						{:else if href}<a href={href}>{f.show(v)}</a>{:else}<span class:mono={f.key === 'repo'}>{f.show(v)}</span>{/if}</td>
+					{#if f.key === 'task'}<td class="ttl">{#if href}<a href={href}>{titles[String(v)] ?? ''}</a>{/if}</td>{/if}
 				{/each}
 				<td class="num">{g.open.length ? `${g.appr} / ${g.open.length}` : ''}</td>
 				<td class="nowrap">{#if g.open.length}<a class="walk" href={walk(g.open)}>▶ Review {g.open.length} open</a>{/if}
@@ -142,7 +156,7 @@
 			{#if openKeys[g.key]}
 				{#each g.rs as r (r.id)}
 					<tr class="sub">
-						<td class="title" colspan={Math.max(fields.length, 1)}><a href="/reviews/{r.id}">!{r.id}</a> <a href="/reviews/{r.id}">{r.title}</a>
+						<td class="title" colspan={Math.max(fields.length + (hasTask ? 1 : 0), 1)}><a href="/reviews/{r.id}">!{r.id}</a> <a href="/reviews/{r.id}">{r.title}</a>
 							<span class="badge s-{r.status}">{r.status}</span>
 							{#if pre[r.id]}<a class="badge pv-{pre[r.id].verdict}" class:stale={pre[r.id].stale} href="/reviews/{r.id}#prereview" title={pre[r.id].note}>{pre[r.id].verdict}{pre[r.id].stale ? ' ⟳' : ''}</a>{/if}
 							<span class="muted small">{r.repo_name} · {r.agent}{#if primary(r)} · <a href="/tasks/{primary(r)}">#{primary(r)}</a>{/if}</span></td>
@@ -157,7 +171,7 @@
 			{/if}
 		</tbody>
 	{:else}
-		<tbody><tr><td colspan={fields.length + 8} class="muted">No reviews.</td></tr></tbody>
+		<tbody><tr><td colspan={fields.length + (hasTask ? 1 : 0) + 8} class="muted">No reviews.</td></tr></tbody>
 	{/each}
 </table>
 </div>
@@ -165,6 +179,7 @@
 <style>
 	.sort { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; cursor: pointer; color: inherit; text-align: inherit; }
 	.sort:hover { text-decoration: underline; }
+	.ttl { min-width: 12rem; max-width: 28rem; }
 	.cfg { display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem; align-items: center; margin: 0.3rem 0; }
 	.chip { border: 1px solid var(--line); border-radius: 999px; padding: 0.1rem 0.6rem; background: none; cursor: pointer; font-size: 0.8rem; }
 	.chip.on { background: #ddf4ff; border-color: #0969da; color: #0550ae; }
