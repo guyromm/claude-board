@@ -102,6 +102,7 @@ board.me.FUNCTION.sql
 board.message_human_answered.FUNCTION.sql
 board.message_thread.FUNCTION.sql
 board.needs_you_due.FUNCTION.sql
+board.needs_you_reply.text,.text,.text,.text.FUNCTION.sql
 board.prereview_context.text.FUNCTION.sql
 board.prereview_prompt.FUNCTION.sql
 board.prereview_save.text,.text,.jsonb,.text.FUNCTION.sql
@@ -207,6 +208,7 @@ board.claude_session_id_seq.SEQUENCE.sql
 board.claude_session_id_seq.SEQUENCE.OWNED.BY.sql
 board.doc_comment_id_seq.SEQUENCE.sql
 board.doc_id_seq.SEQUENCE.sql
+board.hook_reply.TABLE.sql
 board.hook_sent.TABLE.sql
 board.input_request_id_seq.SEQUENCE.sql
 board.login_request_id_seq.SEQUENCE.sql
@@ -238,6 +240,7 @@ board.doc.doc_pkey.CONSTRAINT.sql
 board.doc.doc_slug_key.CONSTRAINT.sql
 board.doc_version.doc_version_pkey.CONSTRAINT.sql
 board.file.file_pkey.CONSTRAINT.sql
+board.hook_reply.hook_reply_pkey.CONSTRAINT.sql
 board.hook_sent.hook_sent_pkey.CONSTRAINT.sql
 board.input_request.input_request_pkey.CONSTRAINT.sql
 board.invite.invite_pkey.CONSTRAINT.sql
@@ -276,6 +279,7 @@ board.attachment_msg.INDEX.sql
 board.claude_session_who.INDEX.sql
 board.doc_comment_doc.INDEX.sql
 board.file_uploaded_by.INDEX.sql
+board.hook_sent_external_idx.INDEX.sql
 board.input_request_handle_idx.INDEX.sql
 board.login_request_handle_idx.INDEX.sql
 board.message_created_idx.INDEX.sql
@@ -469,6 +473,7 @@ board.FUNCTION.me.ACL.sql
 board.FUNCTION.message_human_answered.ACL.sql
 board.FUNCTION.message_thread.ACL.sql
 board.FUNCTION.needs_you_due.ACL.sql
+board.FUNCTION.needs_you_reply.reply_id.text,.external_id.text,.handle.text,.body.text.ACL.sql
 board.FUNCTION.prereview_context.grp.text.ACL.sql
 board.FUNCTION.prereview_prompt.ACL.sql
 board.FUNCTION.prereview_save.grp.text,.summary.text,.items.jsonb,.by.text.ACL.sql

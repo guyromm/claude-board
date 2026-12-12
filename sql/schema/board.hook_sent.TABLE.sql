@@ -6,7 +6,8 @@ CREATE TABLE board.hook_sent (
     sent_at timestamp with time zone DEFAULT now() NOT NULL,
     digest boolean DEFAULT false NOT NULL,
     ok boolean DEFAULT true NOT NULL,
-    error text
+    error text,
+    external_id text
 );
 
 

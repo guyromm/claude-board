@@ -70,25 +70,32 @@ const DIGEST_HOUR = Number(process.env.NEEDS_YOU_DIGEST_HOUR ?? 6);
 const ORIGIN = PUBLIC_ORIGIN || '';
 const hookFails = new Map(); // key -> { n, next }
 
-function runHook(payload) {
+function runHook(payload, cmd = HOOK, args = []) {
 	return new Promise((resolve) => {
-		let out = '';
-		const p = spawn(HOOK, [], { stdio: ['pipe', 'pipe', 'pipe'], timeout: 60e3 });
+		let out = '', err = '';
+		const p = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], timeout: 60e3 });
 		p.stdout.on('data', (d) => (out += d));
-		p.stderr.on('data', (d) => (out += d));
+		p.stderr.on('data', (d) => (err += d));
 		p.on('error', (e) => resolve({ ok: false, err: e.message }));
-		p.on('close', (code) => resolve({ ok: code === 0, err: code === 0 ? null : `exit ${code}: ${out.trim().slice(-400)}` }));
+		p.on('close', (code) => resolve({ ok: code === 0, out,
+			err: code === 0 ? null : `exit ${code}: ${(err + out).trim().slice(-400)}` }));
 		p.stdin.end(JSON.stringify(payload));
 	});
+}
+// the hook may print {"external_id": "..."}: the id under which a reply to this item comes back (#852/1)
+function externalId(out) {
+	try { const j = JSON.parse((out || '').trim().split('\n').pop() || '{}'); return j.external_id ? String(j.external_id) : null; }
+	catch { return null; }
 }
 
 const item = (r) => ({ kind: r.kind, ref: r.ref, title: r.title, human: r.human, urgency: r.urgency,
 	url: ORIGIN + r.path, at: r.at });
 
-async function markHook(keys, { digest = false, ok = true, error = null } = {}) {
+async function markHook(keys, { digest = false, ok = true, error = null, external = null } = {}) {
 	await db.query(
-		`INSERT INTO board.hook_sent (key, digest, ok, error) SELECT unnest($1::text[]), $2, $3, $4 ON CONFLICT (key) DO NOTHING`,
-		[keys, digest, ok, error]);
+		`INSERT INTO board.hook_sent (key, digest, ok, error, external_id) SELECT unnest($1::text[]), $2, $3, $4, $5
+		 ON CONFLICT (key) DO NOTHING`,
+		[keys, digest, ok, error, external]);
 }
 
 async function deliver(rows, digest) {
@@ -96,7 +103,7 @@ async function deliver(rows, digest) {
 	const f = hookFails.get(keys.join(' '));
 	if (f && Date.now() < f.next) return;
 	const res = await runHook({ digest, items: rows.map(item) });
-	if (res.ok) { hookFails.delete(keys.join(' ')); await markHook(keys, { digest }); }
+	if (res.ok) { hookFails.delete(keys.join(' ')); await markHook(keys, { digest, external: externalId(res.out) }); }
 	else {
 		const n = (f?.n ?? 0) + 1;
 		console.error(new Date().toISOString(), `needs-you hook failed (${n}/5)`, keys.join(' '), res.err);
@@ -117,6 +124,37 @@ async function hookTick() {
 	if (held.length && new Date().getUTCHours() === DIGEST_HOUR) await deliver(held, true);
 }
 
+// Replies (#852/1): if NEEDS_YOU_REPLIES is set (a deployment command), every minute it is run as
+// `CMD poll` and prints {"replies": [{"id", "external_id", "text"}], "cursor": ...}: the human's answers to items the
+// hook sent (external_id = what the hook printed). Each is entered as NEEDS_YOU_HUMAN's own answer (a thread reply,
+// or a task note), once per id; then `CMD ack` gets {"cursor", "done": [{"id", "posted"}]} on stdin, to keep the
+// cursor and confirm to the human (posted = null: nothing matched).
+const REPLIES = process.env.NEEDS_YOU_REPLIES || '';
+const HUMAN = process.env.NEEDS_YOU_HUMAN || '';
+let lastReplies = 0;
+async function repliesTick() {
+	if (!REPLIES || !HUMAN || Date.now() - lastReplies < 60e3) return;
+	lastReplies = Date.now();
+	const res = await runHook({}, REPLIES, ['poll']);
+	if (!res.ok) { console.error(new Date().toISOString(), 'needs-you replies poll failed', res.err); return; }
+	let j; try { j = JSON.parse(res.out); } catch { console.error('needs-you replies: bad JSON'); return; }
+	const done = [];
+	for (const r of j.replies || []) {
+		try {
+			const { rows: [x] } = await db.query('SELECT board.needs_you_reply($1, $2, $3, $4) AS posted',
+				[String(r.id), r.external_id == null ? null : String(r.external_id), HUMAN, r.text || '']);
+			done.push({ id: r.id, posted: x.posted });
+			console.log(new Date().toISOString(), `needs-you reply ${r.id} -> ${x.posted ?? 'no match'}`);
+		} catch (e) {
+			console.error(new Date().toISOString(), 'needs-you reply failed', r.id, e.message);
+			return; // cursor not acked: retried next minute (each id is entered once)
+		}
+	}
+	if (!(j.replies || []).length && j.cursor == null) return;
+	const ack = await runHook({ cursor: j.cursor ?? null, done }, REPLIES, ['ack']);
+	if (!ack.ok) console.error(new Date().toISOString(), 'needs-you replies ack failed', ack.err);
+}
+
 // first run with a hook: what needs the human already is not news; only items that arise from now on go out
 if (HOOK) {
 	const { rows: [{ n }] } = await db.query('SELECT count(*)::int AS n FROM board.hook_sent');
@@ -131,6 +169,7 @@ let lastPrune = 0;
 for (;;) {
 	await tick();
 	await hookTick();
+	await repliesTick();
 	if (Date.now() - lastPrune > 3600e3) {
 		await db.query("DELETE FROM board.push_sent WHERE sent_at < now() - interval '60 days'");
 		lastPrune = Date.now();
