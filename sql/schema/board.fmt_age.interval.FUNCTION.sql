@@ -10,8 +10,4 @@ CREATE OR REPLACE FUNCTION board.fmt_age(i interval) RETURNS text
 $$;
 
 
-SET default_tablespace = '';
-
-SET default_table_access_method = heap;
-
 --
