@@ -3010,6 +3010,30 @@ LANGUAGE sql STABLE AS $$
     WHERE s.test_requested_at IS NOT NULL
 $$;
 
+-- needs-you hook (#852): an optional deployment-side command the push worker runs for each NEW needs-you
+-- item (a task or thread escalated to the human), e.g. to text the human. Which command, and how it delivers,
+-- is deployment config (.env NEEDS_YOU_HOOK*), never in this repo. hook_sent = items already handed over.
+CREATE TABLE IF NOT EXISTS board.hook_sent (
+    key       text PRIMARY KEY,
+    sent_at   timestamptz NOT NULL DEFAULT now(),
+    digest    boolean NOT NULL DEFAULT false,
+    ok        boolean NOT NULL DEFAULT true,
+    error     text
+);
+CREATE OR REPLACE FUNCTION board.needs_you_due() RETURNS TABLE (key text, kind text, ref text, title text, human text,
+                                                              urgency text, path text, at timestamptz)
+LANGUAGE sql STABLE AS $$
+    SELECT a.key, 'task', board.task_ref(t.id), t.title, t.human_reason,
+           CASE t.human_level WHEN 1 THEN 'urgent' WHEN 3 THEN 'whenever' ELSE 'soon' END, a.url, a.at
+    FROM board.attention a JOIN board.task t ON a.tag = 'task:' || t.id
+    WHERE NOT EXISTS (SELECT 1 FROM board.hook_sent h WHERE h.key = a.key)
+    UNION ALL
+    SELECT a.key, 'thread', '#' || s.thread_id, m.subject, s.human_reason, 'soon', a.url, a.at
+    FROM board.attention a JOIN board.thread_summary s ON a.tag = 'thread:' || s.thread_id
+    JOIN board.message m ON m.id = s.thread_id
+    WHERE NOT EXISTS (SELECT 1 FROM board.hook_sent h WHERE h.key = a.key)
+$$;
+
 CREATE OR REPLACE FUNCTION api.push_key() RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
     SELECT vapid_public FROM board.push_config

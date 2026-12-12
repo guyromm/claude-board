@@ -3,6 +3,7 @@
 // for DBURI and the VAPID keys; exits on any DB error so the restart loop reconnects.
 import pg from 'pg';
 import webpush from 'web-push';
+import { spawn } from 'node:child_process';
 
 const { DBURI, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, PUBLIC_ORIGIN } = process.env;
 if (!DBURI || !VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
@@ -56,9 +57,80 @@ async function tick() {
 	}
 }
 
+
+// Needs-you hook (#852): if this deployment sets NEEDS_YOU_HOOK (an executable path, kept out of this repo), every
+// NEW needs-you item (a task or thread escalated to the human) is handed to it as JSON on stdin:
+//   {"digest": false, "items": [{"kind","ref","title","human","urgency","url","at"}]}
+// Urgencies listed in NEEDS_YOU_DIGEST (e.g. "whenever") are held and handed over together once a day at
+// NEEDS_YOU_DIGEST_HOUR (UTC, default 6) with "digest": true. Exit 0 = delivered; a failure is retried every
+// 10 minutes, 5 times. Items older than a day when first seen (hook just enabled, or off for a while) are skipped.
+const HOOK = process.env.NEEDS_YOU_HOOK || '';
+const DIGEST = new Set((process.env.NEEDS_YOU_DIGEST || '').split(',').map((x) => x.trim()).filter(Boolean));
+const DIGEST_HOUR = Number(process.env.NEEDS_YOU_DIGEST_HOUR ?? 6);
+const ORIGIN = PUBLIC_ORIGIN || '';
+const hookFails = new Map(); // key -> { n, next }
+
+function runHook(payload) {
+	return new Promise((resolve) => {
+		let out = '';
+		const p = spawn(HOOK, [], { stdio: ['pipe', 'pipe', 'pipe'], timeout: 60e3 });
+		p.stdout.on('data', (d) => (out += d));
+		p.stderr.on('data', (d) => (out += d));
+		p.on('error', (e) => resolve({ ok: false, err: e.message }));
+		p.on('close', (code) => resolve({ ok: code === 0, err: code === 0 ? null : `exit ${code}: ${out.trim().slice(-400)}` }));
+		p.stdin.end(JSON.stringify(payload));
+	});
+}
+
+const item = (r) => ({ kind: r.kind, ref: r.ref, title: r.title, human: r.human, urgency: r.urgency,
+	url: ORIGIN + r.path, at: r.at });
+
+async function markHook(keys, { digest = false, ok = true, error = null } = {}) {
+	await db.query(
+		`INSERT INTO board.hook_sent (key, digest, ok, error) SELECT unnest($1::text[]), $2, $3, $4 ON CONFLICT (key) DO NOTHING`,
+		[keys, digest, ok, error]);
+}
+
+async function deliver(rows, digest) {
+	const keys = rows.map((r) => r.key);
+	const f = hookFails.get(keys.join(' '));
+	if (f && Date.now() < f.next) return;
+	const res = await runHook({ digest, items: rows.map(item) });
+	if (res.ok) { hookFails.delete(keys.join(' ')); await markHook(keys, { digest }); }
+	else {
+		const n = (f?.n ?? 0) + 1;
+		console.error(new Date().toISOString(), `needs-you hook failed (${n}/5)`, keys.join(' '), res.err);
+		if (n >= 5) { hookFails.delete(keys.join(' ')); await markHook(keys, { digest, ok: false, error: res.err }); }
+		else hookFails.set(keys.join(' '), { n, next: Date.now() + 600e3 });
+	}
+}
+
+async function hookTick() {
+	if (!HOOK) return;
+	const { rows } = await db.query('SELECT * FROM board.needs_you_due()');
+	if (!rows.length) return;
+	const stale = rows.filter((r) => new Date(r.at) < new Date(Date.now() - 86400e3));
+	if (stale.length) await markHook(stale.map((r) => r.key), { ok: false, error: 'skipped: older than a day when first seen' });
+	const fresh = rows.filter((r) => !stale.includes(r));
+	for (const r of fresh.filter((r) => !DIGEST.has(r.urgency))) await deliver([r], false);
+	const held = fresh.filter((r) => DIGEST.has(r.urgency));
+	if (held.length && new Date().getUTCHours() === DIGEST_HOUR) await deliver(held, true);
+}
+
+// first run with a hook: what needs the human already is not news; only items that arise from now on go out
+if (HOOK) {
+	const { rows: [{ n }] } = await db.query('SELECT count(*)::int AS n FROM board.hook_sent');
+	if (!n) {
+		const { rows } = await db.query('SELECT key FROM board.needs_you_due()');
+		await markHook(rows.map((r) => r.key), { ok: false, error: 'baseline: open before the hook was enabled' });
+		console.log(new Date().toISOString(), `needs-you hook on; ${rows.length} open items taken as baseline`);
+	}
+}
+
 let lastPrune = 0;
 for (;;) {
 	await tick();
+	await hookTick();
 	if (Date.now() - lastPrune > 3600e3) {
 		await db.query("DELETE FROM board.push_sent WHERE sent_at < now() - interval '60 days'");
 		lastPrune = Date.now();
