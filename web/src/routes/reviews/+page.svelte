@@ -27,9 +27,9 @@
 	// ("open by default in by task"); the flat table is ?view=table, and picked ?ids= or an old ?sort= link open the table
 	const v0 = sp.get('view');
 	let byTask = $state(v0 === 'tasks');
-	// grouped view (guy 12-10, #747): group by fields the reader picks (?by=repo,pre), the DEFAULT since 12-10
+	// grouped view (guy 12-10, #747): group by fields the reader picks (?by=...), the DEFAULT since 12-10; default fields pre-review + task (guy 12-12, #836)
 	let grouped = $state(v0 === 'group' || (!v0 && !sp.has('ids') && !sp.has('sort')));
-	const BY0 = ['repo', 'pre'];
+	const BY0 = ['pre', 'task'];
 	let by = $state<string[]>(sp.get('by') ? sp.get('by')!.split(',').filter(Boolean) : BY0);
 	// its column sort (?gsort=lines.d,f:repo.a): every column sorts, multi-key (guy 12-10)
 	let gsort = $state<{ k: string; desc: boolean }[]>((sp.get('gsort') ?? '').split(',').filter(Boolean)

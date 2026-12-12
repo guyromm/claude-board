@@ -91,6 +91,7 @@
 		<button class="chip" class:on={i >= 0} onclick={() => toggle(f.key)}>{#if i >= 0}<b>{i + 1}</b> {/if}{f.label}</button>
 	{/each}
 	<span class="muted">· presets:</span>
+	<button class="linkish" onclick={() => preset(['pre', 'task'])}>pre-review + task (default)</button>
 	<button class="linkish" onclick={() => preset(['repo', 'pre'])}>repo + pre-review</button>
 	<button class="linkish" onclick={() => preset(['pre', 'size', 'repo'])}>pre-review + size + repo</button>
 	<button class="linkish" onclick={() => preset(['pre', 'size', 'task'])}>pre-review + size + task</button>
