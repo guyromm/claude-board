@@ -37,7 +37,6 @@
 	// picked reviews (guy 12-07: select in the graph, then see just those in the table): ?ids=1,2,3, any status
 	let ids = $state<number[]>((sp.get('ids') ?? '').split(',').map(Number).filter((n) => n > 0));
 	// the batch links keep the picked set (guy 12-07: "all 3 on one screen" opened all 144)
-	const idq = $derived(ids.length ? `&ids=${ids.join(',')}` : '');
 	function showPicked(p: number[]) { ids = [...p].sort((a, b) => a - b); graph = false; byTask = false; grouped = false; q = ''; }
 	$effect(() => {
 		const f = ids.length ? `&id=in.(${ids.join(',')})` : showClosed ? '' : '&status=in.(open,approved,changes)';
@@ -111,15 +110,8 @@
 		});
 	});
 	const label: Record<string, string> = { open: 'to review', approved: 'approved', changes: 'changes', merged: 'merged', closed: 'closed' };
-	// batch review (guy, 11-26): repos with 2+ open reviews under 500 changed lines, one screen each at /reviews/batch
-	const batches = $derived.by(() => {
-		const m = new Map<string, R[]>();
-		for (const r of rows) if (r.status === 'open' && r.adds + r.dels < 500) m.set(r.repo_name, [...(m.get(r.repo_name) ?? []), r]);
-		return [...m.entries()].filter(([, rs]) => rs.length > 1).sort((x, y) => y[1].length - x[1].length);
-	});
 	const pendingN = $derived(rows.filter((r) => r.deploy_state === 'pending').length);
 	function pendingFirst() { sortKey = 'deploy_state'; desc = false; }
-	const smallOpen = $derived(rows.filter((r) => r.status === 'open' && r.adds + r.dels < 500).length);
 	const totals = $derived({ n: shown.length, files: shown.reduce((s, r) => s + r.files, 0), adds: shown.reduce((s, r) => s + r.adds, 0),
 		dels: shown.reduce((s, r) => s + r.dels, 0) });
 </script>
@@ -150,11 +142,6 @@
 		<button class="small linkish" onclick={() => (ids = [])}>show all</button></p>
 {/if}
 {#if error}<p class="error">{error}</p>{/if}
-{#if smallOpen > 1 && !ids.length}
-	<p class="batches small">Review together (open, under 500 lines): <a href="/reviews/batch?repo=*{idq}"><b>all {smallOpen} on one screen</b></a>
-		{#each batches as [name, rs]} · <a href="/reviews/batch?repo={encodeURIComponent(name)}{idq}"><span class="mono">{name}</span> ({rs.length})</a>{/each}
-		· <a href="/reviews/batch{idq ? '?' + idq.slice(1) : ''}">by repo</a></p>
-{/if}
 {#if graph}
 	<ReviewGraph rows={shown} onshow={showPicked} />
 {:else if byTask}
@@ -217,7 +204,6 @@
 	.tabs a.on { font-weight: 600; background: color-mix(in srgb, var(--line) 40%, var(--bg, #fff)); }
 	.picked .go { padding: 0.15rem 0.6rem; border-radius: 6px; background: #0969da; color: #fff; text-decoration: none; }
 	.picked { margin: 0.2rem 0 0.5rem; padding: 0.3rem 0.5rem; border-left: 3px solid #0969da; }
-	.batches { margin: 0.2rem 0 0.6rem; }
 	.bar { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center; margin: 0.6rem 0; }
 	.bar input[type='search'] { flex: 1 1 16rem; max-width: 28rem; }
 	.wrap { overflow-x: auto; padding: 0; }
