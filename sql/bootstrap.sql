@@ -3039,6 +3039,17 @@ $$;
 -- a thread item -> a reply in the thread; a task item -> a task note (which answers the escalation, as in the UI).
 ALTER TABLE board.hook_sent ADD COLUMN IF NOT EXISTS external_id text;
 CREATE INDEX IF NOT EXISTS hook_sent_external_idx ON board.hook_sent (external_id) WHERE external_id IS NOT NULL;
+-- resolved (#852/3, guy 12-13: "mark your notifications of needs-you items with a thumbs up as soon as they're resolved"):
+-- an item the hook delivered with an external_id that has since left board.attention (escalation answered, cleared or
+-- re-worded) is handed to the hook once more as {"resolved": [...]}, so the deployment can mark its message (e.g. a 👍).
+ALTER TABLE board.hook_sent ADD COLUMN IF NOT EXISTS resolved_at timestamptz;
+CREATE OR REPLACE FUNCTION board.needs_you_resolved() RETURNS TABLE (key text, external_id text, sent_at timestamptz)
+LANGUAGE sql STABLE AS $$
+    SELECT h.key, h.external_id, h.sent_at FROM board.hook_sent h
+    WHERE h.external_id IS NOT NULL AND h.ok AND NOT h.digest AND h.resolved_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM board.attention a WHERE a.key = h.key)
+    ORDER BY h.sent_at
+$$;
 CREATE TABLE IF NOT EXISTS board.hook_reply (
     reply_id   text PRIMARY KEY,       -- the channel's id of the human's reply (idempotency)
     item_key   text,

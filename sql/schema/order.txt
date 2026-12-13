@@ -103,6 +103,7 @@ board.message_human_answered.FUNCTION.sql
 board.message_thread.FUNCTION.sql
 board.needs_you_due.FUNCTION.sql
 board.needs_you_reply.text,.text,.text,.text.FUNCTION.sql
+board.needs_you_resolved.FUNCTION.sql
 board.prereview_context.text.FUNCTION.sql
 board.prereview_prompt.FUNCTION.sql
 board.prereview_save.text,.text,.jsonb,.text.FUNCTION.sql
@@ -475,6 +476,7 @@ board.FUNCTION.message_human_answered.ACL.sql
 board.FUNCTION.message_thread.ACL.sql
 board.FUNCTION.needs_you_due.ACL.sql
 board.FUNCTION.needs_you_reply.reply_id.text,.external_id.text,.handle.text,.body.text.ACL.sql
+board.FUNCTION.needs_you_resolved.ACL.sql
 board.FUNCTION.prereview_context.grp.text.ACL.sql
 board.FUNCTION.prereview_prompt.ACL.sql
 board.FUNCTION.prereview_save.grp.text,.summary.text,.items.jsonb,.by.text.ACL.sql
