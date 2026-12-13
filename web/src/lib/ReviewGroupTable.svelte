@@ -71,6 +71,9 @@
 	// default (guy 12-10): pre-approved groups first, then the most lines
 	const DEFAULT: S[] = [{ k: 'appr', desc: true }, { k: 'lines', desc: true }];
 	let sorts = $state<S[]>(gsort?.length ? gsort : DEFAULT);
+	// the default is only a starting order: the first header click REPLACES it (as ReviewTaskTable does); later clicks add
+	// keys. Appending to the default made a click look dead, since 'lines' already orders nearly every row (guy 12-13).
+	let touched = $state(!!gsort?.length && JSON.stringify(gsort) !== JSON.stringify(DEFAULT));
 	$effect(() => { gsort = sorts; });
 	const gval = (g: G, k: K): string | number => k === 'tt' ? taskTitle(g) : k.startsWith('f:') ? g.vals[fields.findIndex((f) => f.key === k.slice(2))] ?? ''
 		: k === 'open' ? g.open.length : k === 'all' ? g.rs.length : k === 'adds' ? g.adds : k === 'dels' ? g.dels : k === 'files' ? g.files
@@ -85,7 +88,8 @@
 	const natural = (k: K) => k !== 'tt' && (!k.startsWith('f:') || k === 'f:size');
 	function sortBy(k: K) {
 		const i = sorts.findIndex((x) => x.k === k);
-		if (i >= 0) sorts = sorts.map((x) => (x.k === k ? { ...x, desc: !x.desc } : x));
+		if (!touched) { sorts = [{ k, desc: natural(k) }]; touched = true; }
+		else if (i >= 0) sorts = sorts.map((x) => (x.k === k ? { ...x, desc: !x.desc } : x));
 		else sorts = [...sorts, { k, desc: natural(k) }];
 	}
 	const mark = (k: K) => { const i = sorts.findIndex((x) => x.k === k); return i < 0 ? '' : ` ${sorts.length > 1 ? i + 1 : ''}${sorts[i].desc ? '▾' : '▴'}`; };
@@ -111,8 +115,8 @@
 <div class="cfg small">
 	<span>Sorted by <b>{sorts.length ? sorts.map((x) => colName(x.k) + (x.desc ? ' ↓' : ' ↑')).join(', then ') : 'the group fields'}</b></span>
 	<button class="linkish" onclick={() => (sorts = [{ k: 'open', desc: true }])}>most open first</button>
-	<button class="linkish" onclick={() => (sorts = [{ k: 'lines', desc: true }])}>most lines first</button>
-	<button class="linkish" onclick={() => (sorts = DEFAULT)}>pre-approved first, most lines</button>
+	<button class="linkish" onclick={() => { sorts = [{ k: 'lines', desc: true }]; touched = true; }}>most lines first</button>
+	<button class="linkish" onclick={() => { sorts = DEFAULT; touched = false; }}>pre-approved first, most lines</button>
 	<button class="linkish" onclick={() => (sorts = [])}>by the group fields</button>
 	<span class="muted">· {sorted.length} group{sorted.length === 1 ? '' : 's'}, {totalOpen} open review{totalOpen === 1 ? '' : 's'}</span>
 </div>
