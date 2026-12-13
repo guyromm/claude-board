@@ -124,6 +124,28 @@ async function hookTick() {
 	if (held.length && new Date().getUTCHours() === DIGEST_HOUR) await deliver(held, true);
 }
 
+// Resolved (#852/3): a delivered item (with an external_id) that no longer needs the human is handed to the hook as
+//   {"resolved": [{"key", "external_id", "sent_at"}]}
+// so the deployment can mark the message it sent (e.g. react 👍). Exit 0 = done (resolved_at is set); a failure is
+// retried every 10 minutes, 5 times, then dropped (resolved_at set, the error logged). A hook that doesn't know
+// "resolved" should exit 0 without sending anything.
+let resolvedFail = { n: 0, next: 0 };
+async function resolvedTick() {
+	if (!HOOK || Date.now() < resolvedFail.next) return;
+	const { rows } = await db.query('SELECT * FROM board.needs_you_resolved() LIMIT 20');
+	if (!rows.length) return;
+	const res = await runHook({ resolved: rows.map((r) => ({ key: r.key, external_id: r.external_id, sent_at: r.sent_at })) });
+	if (!res.ok && ++resolvedFail.n < 5) {
+		console.error(new Date().toISOString(), `needs-you resolved hook failed (${resolvedFail.n}/5)`, res.err);
+		resolvedFail.next = Date.now() + 600e3;
+		return;
+	}
+	if (!res.ok) console.error(new Date().toISOString(), 'needs-you resolved hook failed 5x, dropped', rows.length, res.err);
+	resolvedFail = { n: 0, next: 0 };
+	await db.query('UPDATE board.hook_sent SET resolved_at = now() WHERE key = ANY($1::text[])', [rows.map((r) => r.key)]);
+	console.log(new Date().toISOString(), `needs-you resolved -> hook: ${rows.length}`);
+}
+
 // Replies (#852/1): if NEEDS_YOU_REPLIES is set (a deployment command), every minute it is run as
 // `CMD poll` and prints {"replies": [{"id", "external_id", "text"}], "cursor": ...}: the human's answers to items the
 // hook sent (external_id = what the hook printed). Each is entered as NEEDS_YOU_HUMAN's own answer (a thread reply,
@@ -169,6 +191,7 @@ let lastPrune = 0;
 for (;;) {
 	await tick();
 	await hookTick();
+	await resolvedTick();
 	await repliesTick();
 	if (Date.now() - lastPrune > 3600e3) {
 		await db.query("DELETE FROM board.push_sent WHERE sent_at < now() - interval '60 days'");

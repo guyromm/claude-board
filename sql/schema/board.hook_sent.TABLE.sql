@@ -7,7 +7,8 @@ CREATE TABLE board.hook_sent (
     digest boolean DEFAULT false NOT NULL,
     ok boolean DEFAULT true NOT NULL,
     error text,
-    external_id text
+    external_id text,
+    resolved_at timestamp with time zone
 );
 
 
