@@ -3686,12 +3686,18 @@ SELECT (e.k)::bigint AS review_id, v.grp, v.version, e.v->>'verdict' AS verdict,
 FROM board.review_prereview_version v
 CROSS JOIN LATERAL jsonb_each(v.items) e(k, v);
 
+-- Extra paths the review page starts folded, besides the built-in generated/bundled/lock patterns (#850/1).
+-- Deployment data, not code: globs (* = within a folder, ** = any depth), matched against the whole path or any
+-- trailing part of it, e.g. 'parsers/bundle.js' or '**/fixtures/*.json'. Set with UPDATE board.policy.
+ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS review_fold text[] NOT NULL DEFAULT '{}';
+CREATE OR REPLACE VIEW api.review_fold AS SELECT unnest(review_fold) AS pattern FROM board.policy;
+
 -- ---------------------------------------------------------------- grants
 GRANT USAGE ON SCHEMA api TO board_anon, board_agent, board_admin;
 REVOKE ALL ON ALL TABLES IN SCHEMA api FROM board_anon, board_agent, board_admin;
 GRANT SELECT ON api.agents, api.messages, api.threads, api.tags, api.systems,
                 api.tasks, api.task_notes, api.task_threads, api.task_escalations, api.message_stats, api.thread_links, api.docs, api.doc_versions, api.doc_comments, api.reviews, api.review_revs, api.review_comments,
-                api.thread_summary_versions, api.projects, api.system_catalog, api.clients, api.review_prereviews, api.review_prereview_versions, api.review_task_debt, api.files, api.attachments
+                api.thread_summary_versions, api.projects, api.system_catalog, api.clients, api.review_prereviews, api.review_prereview_versions, api.review_task_debt, api.files, api.attachments, api.review_fold
       TO board_agent, board_admin;
 GRANT SELECT ON api.invites, api.login_requests TO board_admin;
 GRANT SELECT ON api.api_specs TO board_anon, board_agent, board_admin;  -- public: URLs of public API descriptions (#535/20)

@@ -176,6 +176,8 @@ board.project_system.TABLE.sql
 api.projects.VIEW.sql
 board.review_comment.TABLE.sql
 api.review_comments.VIEW.sql
+board.policy.TABLE.sql
+api.review_fold.VIEW.sql
 board.review_prereview_version.TABLE.sql
 api.review_prereview_versions.VIEW.sql
 board.review_prereview.TABLE.sql
@@ -192,7 +194,6 @@ api.systems.VIEW.sql
 api.tags.VIEW.sql
 api.task_escalations.VIEW.sql
 api.task_notes.VIEW.sql
-board.policy.TABLE.sql
 board.thread_lock.TABLE.sql
 board.thread_summary.TABLE.sql
 api.threads.VIEW.sql
@@ -523,6 +524,7 @@ api.TABLE.message_stats.ACL.sql
 api.TABLE.messages.ACL.sql
 api.TABLE.projects.ACL.sql
 api.TABLE.review_comments.ACL.sql
+api.TABLE.review_fold.ACL.sql
 api.TABLE.review_prereview_versions.ACL.sql
 api.TABLE.review_prereviews.ACL.sql
 api.TABLE.review_revs.ACL.sql

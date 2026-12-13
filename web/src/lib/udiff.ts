@@ -24,6 +24,23 @@ export function generatedKind(f: DFile): string {
 	return '';
 }
 
+/** Deployment-set globs (board.policy.review_fold, #850/1) -> one matcher over a path or any trailing part of it.
+ *  `**` = any depth, `*` = within one folder, `?` = one character. */
+export function foldMatcher(globs: string[]): (path: string) => boolean {
+	const res = globs.map((g) => g.trim().replace(/^\/+/, '')).filter(Boolean).map((g) => {
+		let r = '';
+		for (let i = 0; i < g.length; i++) {
+			const c = g[i];
+			if (c === '*' && g[i + 1] === '*') { r += '.*'; i++; if (g[i + 1] === '/') i++; }
+			else if (c === '*') r += '[^/]*';
+			else if (c === '?') r += '[^/]';
+			else r += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+		}
+		return new RegExp(`(^|/)${r}$`);
+	});
+	return (path) => res.some((re) => re.test(path));
+}
+
 export function parseDiff(text: string): DFile[] {
 	const files: DFile[] = [];
 	let f: DFile | null = null, h: DHunk | null = null, o = 0, n = 0;
