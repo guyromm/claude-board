@@ -7,7 +7,7 @@
 	import { goto, replaceState } from '$app/navigation';
 	import { tick } from 'svelte';
 	import { api, ago, fmtTime, session } from '#lib/api.svelte.ts';
-	import { parseDiff, generatedKind, type DFile, type DLine } from '#lib/udiff.ts';
+	import { parseDiff, generatedKind, foldMatcher, type DFile, type DLine } from '#lib/udiff.ts';
 	import { head } from '#lib/title.svelte.ts';
 	import { hl, langOf } from '#lib/hl.ts';
 	const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -99,6 +99,14 @@
 			await loadComments();
 		} catch (e) { error = (e as Error).message; }
 	}
+	// extra start-folded paths, set per deployment in board.policy.review_fold (#850/1); loaded once per page
+	let setFold = $state<(p: string) => boolean>(() => false);
+	api<{ pattern: string }[]>('/review_fold').then((x) => {
+		const m = foldMatcher(x.data.map((d) => d.pattern));
+		setFold = m;
+		const hit = parseDiff(diffText).filter((f) => m(f.path)).map((f) => f.path); // the diff may have arrived first
+		if (hit.length) collapsed = new Set([...collapsed, ...hit]);
+	}).catch(() => {});
 	const loadComments = () => api<C[]>(`/review_comments?review_id=eq.${id}&order=created_at`).then((x) => (comments = x.data));
 	$effect(() => { void id; r = null; revs = []; diffText = ''; comments = []; error = ''; loadAll(); });
 	$effect(() => {
@@ -107,7 +115,7 @@
 		api<{ diff: string }[]>(`/review_revs?review_id=eq.${id}&rev=eq.${v}&select=diff`).then((x) => {
 			diffText = x.data[0]?.diff ?? '';
 			const big = new Set<string>();
-			for (const f of parseDiff(diffText)) if (f.adds + f.dels > 600 || generatedKind(f)) big.add(f.path); // big or machine-written: folded (guy 12-12, #850)
+			for (const f of parseDiff(diffText)) if (f.adds + f.dels > 600 || generatedKind(f) || setFold(f.path)) big.add(f.path); // big, machine-written or set by the deployment: folded (#850, #850/1)
 			collapsed = big;
 			const m = group ? null : /^#c(\d+)$/.exec(location.hash);
 			if (m) tick().then(() => document.getElementById(`c${m[1]}`)?.scrollIntoView({ block: 'center' }));
@@ -345,7 +353,7 @@
 					<button class="link" onclick={() => toggle(f.path)}>{collapsed.has(f.path) ? '▸' : '▾'}</button>
 					<span class="mono path">{f.status === 'renamed' ? `${f.oldPath} → ${f.newPath}` : f.path}</span>
 					{#if f.status !== 'modified'}<span class="tag">{f.status}</span>{/if}
-					{#if generatedKind(f)}<span class="tag" title="machine-written: folded by default, click ▸ to open">{generatedKind(f)}</span>{/if}
+					{#if generatedKind(f)}<span class="tag" title="machine-written: folded by default, click ▸ to open">{generatedKind(f)}</span>{:else if setFold(f.path)}<span class="tag" title="folded by default by this board's review_fold setting, click ▸ to open">folded</span>{/if}
 					<span class="plus">+{f.adds}</span> <span class="minus">−{f.dels}</span>
 					<button class="link small" onclick={() => { compose = { path: f.path, side: 'new', line: null, quote: '' }; draft = ''; }}>comment on file</button>
 					<span class="views small">
