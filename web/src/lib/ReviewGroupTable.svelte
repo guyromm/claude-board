@@ -90,7 +90,7 @@
 	}
 	const mark = (k: K) => { const i = sorts.findIndex((x) => x.k === k); return i < 0 ? '' : ` ${sorts.length > 1 ? i + 1 : ''}${sorts[i].desc ? '▾' : '▴'}`; };
 	const colName = (k: K) => k.startsWith('f:') ? FIELDS.find((f) => f.key === k.slice(2))?.label ?? k
-		: ({ tt: 'task title', appr: 'pre-approved share', open: 'open', all: 'all', adds: '+ lines', dels: '− lines', files: 'files', updated: 'updated', lines: 'lines' } as Record<string, string>)[k] ?? k;
+		: ({ tt: 'task title', appr: 'pre-approved share', open: 'open', all: 'reviews', adds: '+ lines', dels: '− lines', files: 'files', updated: 'updated', lines: 'lines' } as Record<string, string>)[k] ?? k;
 	let openKeys = $state<Record<string, boolean>>({});
 	const walk = (rs: Row[]) => `/reviews/batch?repo=*&ids=${rs.map((r) => r.id).join(',')}`;
 	const totalOpen = $derived(rows.filter((r) => r.status === 'open').length);
@@ -125,7 +125,8 @@
 			{#if f.key === 'task'}<th><button class="sort" onclick={() => sortBy('tt')}>task title{mark('tt')}</button></th>{/if}{/each}
 		<th><button class="sort" onclick={() => sortBy('appr')} title="share of the group's open reviews board's pre-review approves">Pre-approved{mark('appr')}</button></th>
 		<th><button class="sort" onclick={() => sortBy('open')}>Review in succession{mark('open')}</button></th>
-		<th class="num"><button class="sort" onclick={() => sortBy('all')}>Open / all{mark('all')}</button></th>
+		<th class="num"><button class="sort" onclick={() => sortBy('open')} title="open reviews in the group">Open{mark('open')}</button></th>
+		<th class="num"><button class="sort" onclick={() => sortBy('all')} title="all reviews in the group, any status (guy 12-13)">Reviews{mark('all')}</button></th>
 		<th class="num"><button class="sort" onclick={() => sortBy('adds')}>+{mark('adds')}</button></th>
 		<th class="num"><button class="sort" onclick={() => sortBy('dels')}>−{mark('dels')}</button></th>
 		<th class="num"><button class="sort" onclick={() => sortBy('files')}>Files{mark('files')}</button></th>
@@ -146,7 +147,8 @@
 				<td class="num">{g.open.length ? `${g.appr} / ${g.open.length}` : ''}</td>
 				<td class="nowrap">{#if g.open.length}<a class="walk" href={walk(g.open)}>▶ Review {g.open.length} open</a>{/if}
 					{#if g.stale}<span class="small muted" title="board's pre-review is out of date for these">⟳ {g.stale}</span>{/if}</td>
-				<td class="num">{g.open.length} / {g.rs.length}</td>
+				<td class="num">{g.open.length}</td>
+				<td class="num">{g.rs.length}</td>
 				<td class="num plus">+{g.adds.toLocaleString('en')}</td>
 				<td class="num minus">−{g.dels.toLocaleString('en')}</td>
 				<td class="num">{g.files}</td>
@@ -160,7 +162,7 @@
 							<span class="badge s-{r.status}">{r.status}</span>
 							{#if pre[r.id]}<a class="badge pv-{pre[r.id].verdict}" class:stale={pre[r.id].stale} href="/reviews/{r.id}#prereview" title={pre[r.id].note}>{pre[r.id].verdict}{pre[r.id].stale ? ' ⟳' : ''}</a>{/if}
 							<span class="muted small">{r.repo_name} · {r.agent}{#if primary(r)} · <a href="/tasks/{primary(r)}">#{primary(r)}</a>{/if}</span></td>
-						<td></td><td></td><td></td>
+						<td></td><td></td><td></td><td></td>
 						<td class="num plus">+{r.adds}</td>
 						<td class="num minus">−{r.dels}</td>
 						<td class="num">{r.files}</td>
@@ -171,7 +173,7 @@
 			{/if}
 		</tbody>
 	{:else}
-		<tbody><tr><td colspan={fields.length + (hasTask ? 1 : 0) + 8} class="muted">No reviews.</td></tr></tbody>
+		<tbody><tr><td colspan={fields.length + (hasTask ? 1 : 0) + 9} class="muted">No reviews.</td></tr></tbody>
 	{/each}
 </table>
 </div>
