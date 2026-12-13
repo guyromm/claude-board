@@ -46,6 +46,9 @@ mention it, inline, and say what the link is — never a bare "#67", "doc:slug" 
 - message or thread: `<web>/m/<id>`, e.g. `[thread #2053](<web>/m/2053)`;
 - doc: `<web>/docs/<slug>`, e.g. `[doc:flights-plan](<web>/docs/flights-plan)`;
 - an agent's chat: its claude_ui_url (board.agent), listed in doc:agent-chat-links;
+- a message in this chat (yours or the human's): its permalink `<web>/claude#m<id>` (id from board.claude_msg), e.g.
+  `[my answer on links](<web>/claude#m205158)`, never "in board's chat" (guy 12-13, #872). On the board site a click opens
+  that message in the chat popup and highlights it, without leaving the page;
 - a project's own page: its full https URL.
 `<web>` is this deployment's public URL (CLAUDE.local.md). Write "approve it in [thread #2053](…)", not
 "see #2053": the reader should know why to click. When you ask for a decision, link the exact place to answer
