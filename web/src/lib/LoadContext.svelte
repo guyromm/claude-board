@@ -14,9 +14,9 @@
 		tok_in: number; tok_out: number; calls: number };
 	type Pt = { at: string; ctx: number | null; tok_in: number; tok_out: number; calls: number };
 
-	let { span, selAgent, days, keyOf, seriesOf, color, label, targetLabel, setParams, all }: {
+	let { span, selAgent, days, keyOf, label, targetLabel, setParams, all }: {
 		span: { from: string; to: string }; selAgent: string; days: string[];
-		keyOf: (t: string) => string; seriesOf: (k: string) => string; color: (s: string) => string; label: (k: string) => string;
+		keyOf: (t: string) => string; label: (k: string) => string;
 		targetLabel: (t: string) => { text: string; href: string }; setParams: (kv: Record<string, string>) => void;
 		all: <T>(path: string, order: string) => Promise<T[]>;
 	} = $props();
@@ -57,6 +57,17 @@
 		return m < 60 ? `${m}m ago` : m < 2880 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`;
 	};
 
+	// ---- series: the 8 projects/tasks with the most tokens read in THIS view get their own colour (guy 12-14: ranking
+	// them by all-time minutes, as the Time mode does, left most tokens in 'other')
+	const SLOTS = 8;
+	const named = $derived.by(() => {
+		const n = new Map<string, number>();
+		for (const r of toks) { const k = keyOf(r.target); if (k !== 'none' && k !== 'thread') n.set(k, (n.get(k) ?? 0) + r.tok_in); }
+		return [...n.entries()].sort((a, b) => b[1] - a[1]).slice(0, SLOTS).map(([k]) => k);
+	});
+	const seriesOf = (k: string) => (k === 'none' || k === 'thread' || named.includes(k) ? k : 'other');
+	const color = (s: string) => (s === 'other' ? 'var(--s-other)' : s === 'none' ? 'var(--s-none)' : s === 'thread' ? 'var(--s-thread)' : `var(--s${named.indexOf(s) + 1})`);
+
 	// ---- bars: tokens read per agent, split by series
 	const agents = $derived.by(() => {
 		const m = new Map<string, { handle: string; total: number; by: Map<string, number> }>();
@@ -69,11 +80,7 @@
 		return [...m.values()].sort((a, b) => b.total - a.total);
 	});
 	const maxTotal = $derived(Math.max(1, ...agents.map((a) => a.total)));
-	const series = $derived.by(() => {
-		const s = new Set<string>();
-		for (const a of agents) for (const k of a.by.keys()) s.add(k);
-		return [...s];
-	});
+	const series = $derived([...named, 'other', 'thread', 'none'].filter((s) => agents.some((a) => a.by.has(s))));
 	const ctxOf = $derived(new Map(ctxs.map((c) => [c.handle, c])));
 	const grand = $derived(agents.reduce((s, a) => s + a.total, 0));
 
