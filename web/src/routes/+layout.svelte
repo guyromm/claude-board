@@ -51,12 +51,17 @@
 		const countsCheck = () => {
 			api<{ id: number }[]>('/tasks?select=id&needs_human=is.true&status=not.in.(done,cancelled)').then((r) => (counts.t = r.data.length)).catch(() => {});
 			api<{ id: number }[]>('/reviews?select=id&status=eq.open').then((r) => (counts.r = r.data.length)).catch(() => {});
+			// weekly quota used, the subscription with the worst pace first (guy 12-14, #897)
+			api<Usage[]>('/claude_usage_lst?select=weekly_pct,projected_pct,level,subscription&order=projected_pct.desc.nullslast&limit=1')
+				.then((r) => (usage = r.data[0] ?? null)).catch(() => {});
 		};
 		check();
 		return every(REFRESH_MS, check);
 	});
 	// numeric circles next to Tasks (needs you), Reviews (open) and Agents (need attention: the alert bar's list)
 	let counts = $state<{ t: number; r: number }>({ t: 0, r: 0 });
+	type Usage = { weekly_pct: number | null; projected_pct: number | null; level: string | null; subscription: string | null };
+	let usage = $state<Usage | null>(null);
 	const badge = (key?: string) => (key === 't' ? counts.t : key === 'r' ? counts.r : key === 'p' ? blocked.length : 0);
 	const badgeTitle: Record<string, string> = { t: 'tasks that need you', r: 'open reviews', p: 'agents that need attention' };
 
@@ -73,6 +78,7 @@
 		{ href: '/agents', label: 'Agents', key: 'p' },
 		{ href: '/banter', label: 'Banter', key: 'b' },
 		{ href: '/load', label: 'Load', key: 'l' },
+		{ href: '/usage', label: 'Usage', key: 'u' },
 		{ href: '/compose', label: 'Compose' }
 	];
 	const adminNav = [
@@ -108,7 +114,8 @@
 		{#if session.current}
 			<nav>
 				{#each [...nav, ...(session.current.is_admin ? adminNav : [])] as n}
-					<a href={n.href} class:on={active(n.href)} title={hint(n)}>{n.label}{#if badge(n.key)}<span class="count" title={badgeTitle[n.key!]}>{badge(n.key)}</span>{/if}</a>
+					<a href={n.href} class:on={active(n.href)} title={hint(n)}>{n.label}{#if badge(n.key)}<span class="count" title={badgeTitle[n.key!]}>{badge(n.key)}</span>{/if}{#if n.key === 'u' && usage?.weekly_pct != null}<span class="quota q-{usage.level ?? 'none'}"
+						title="{Math.round(Number(usage.weekly_pct))}% of the weekly Claude quota used; at this pace the week ends at {Math.round(Number(usage.projected_pct))}% ({usage.level === 'red' ? 'won\'t last the week' : usage.level === 'yellow' ? 'about even' : 'lasts the week'})">{Math.round(Number(usage.weekly_pct))}%</span>{/if}</a>
 				{/each}
 			</nav>
 			<div class="who">
@@ -150,6 +157,12 @@
 <style>
 	nav .count { display: inline-block; min-width: 1.3em; padding: 0 0.35em; margin-left: 0.3em; border-radius: 999px; background: var(--warn, #c60);
 		color: #fff; font-size: 0.72em; font-weight: 600; line-height: 1.4; text-align: center; vertical-align: 0.15em; }
+	/* weekly Claude quota next to Usage: red = won't last the week at this pace, yellow = about even, green = lasts */
+	nav .quota { display: inline-block; padding: 0 0.4em; margin-left: 0.3em; border-radius: 999px; font-size: 0.72em; font-weight: 600;
+		line-height: 1.4; vertical-align: 0.15em; color: #fff; background: var(--muted); }
+	nav .quota.q-red { background: #d03b3b; }
+	nav .quota.q-yellow { background: #d9a400; color: #1d1d1b; }
+	nav .quota.q-green { background: #1a8f5a; }
 	:global {
 		/* claude-ui chat: board references (lib/claudeRenderers.ts) that need guy, or are done/closed */
 		a.cui-ref.cui-needs { color: var(--warn); font-weight: 600; }

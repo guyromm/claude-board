@@ -3398,6 +3398,78 @@ BEGIN
     RETURN format('task %s: %s', board.task_ref(t.id), (ARRAY['urgent','soon','whenever'])[l]);
 END $$;
 
+-- ---------------------------------------------------------------- Claude subscription usage (guy 12-14, #897)
+-- Every watcher (v53+) asks its own Claude login's usage every 6 h, as Claude Code's /usage shows it (the usage
+-- endpoint, read-only, with the agent's own OAuth token, which never leaves its host), and pushes the answer
+-- here with the login's account/organization ids and plan (api.claude_usage_push). Agents sharing a subscription
+-- report the same numbers, so with ~40 agents each subscription gets a fresh sample every few minutes.
+-- pct = percent of the limit used; resets = when that window ends (a week = 7 days back from it).
+CREATE TABLE IF NOT EXISTS board.claude_usage (
+    id               bigserial PRIMARY KEY,
+    at               timestamptz NOT NULL DEFAULT now(),
+    handle           text NOT NULL REFERENCES board.agent (handle) ON UPDATE CASCADE ON DELETE CASCADE,
+    account_uuid     text NOT NULL,
+    org_uuid         text,
+    subscription     text,             -- the plan: max, pro, ...
+    tier             text,             -- e.g. default_claude_max_20x
+    weekly_pct       numeric,
+    weekly_resets    timestamptz,
+    session_pct      numeric,          -- the 5-hour window
+    session_resets   timestamptz,
+    raw              jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS claude_usage_account_at_idx ON board.claude_usage (account_uuid, at DESC);
+
+-- the latest sample per subscription (account), with the pace: the share of the week gone, the week's end at this
+-- rate (projected = weekly_pct / share of the week elapsed), and level: red = won't last the week (projected > 100),
+-- yellow = about even (90..100), green = below. agents = the handles that reported this account in the last 7 days.
+CREATE OR REPLACE VIEW board.claude_usage_lst AS
+    SELECT u.account_uuid, u.org_uuid, u.subscription, u.tier, u.at, u.handle AS reported_by,
+           u.weekly_pct, u.weekly_resets, u.session_pct, u.session_resets, e.el AS week_elapsed_pct, p.pr AS projected_pct,
+           CASE WHEN p.pr IS NULL THEN NULL WHEN p.pr > 100 THEN 'red' WHEN p.pr >= 90 THEN 'yellow' ELSE 'green' END AS level,
+           (SELECT array_agg(DISTINCT x.handle ORDER BY x.handle) FROM board.claude_usage x
+            WHERE x.account_uuid = u.account_uuid AND x.at > now() - interval '7 days') AS agents,
+           u.raw
+    FROM (SELECT DISTINCT ON (account_uuid) * FROM board.claude_usage ORDER BY account_uuid, at DESC) u
+    CROSS JOIN LATERAL (SELECT CASE WHEN u.weekly_resets IS NULL THEN NULL ELSE round(least(100, greatest(0.01,
+        extract(epoch FROM (u.at - (u.weekly_resets - interval '7 days'))) / (7 * 86400) * 100))::numeric, 2) END AS el) e
+    CROSS JOIN LATERAL (SELECT round(u.weekly_pct / e.el * 100, 1) AS pr) p;
+
+-- the watcher's push: the login's ids/plan and the usage endpoint's JSON answer, as is
+CREATE OR REPLACE FUNCTION api.claude_usage_push(account text, data text, org text DEFAULT NULL, subscription text DEFAULT NULL,
+                                                 tier text DEFAULT NULL)
+RETURNS api."text/plain" LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_me(); j jsonb;
+BEGIN
+    IF coalesce(account, '') !~ '^[0-9a-fA-F-]{8,64}$' THEN RETURN 'error: account must be the login''s account uuid'; END IF;
+    BEGIN j := data::jsonb; EXCEPTION WHEN others THEN RETURN 'error: data is not JSON'; END;
+    IF jsonb_typeof(j) <> 'object' THEN RETURN 'error: data is not a JSON object'; END IF;
+    INSERT INTO board.claude_usage (handle, account_uuid, org_uuid, subscription, tier, weekly_pct, weekly_resets,
+                                    session_pct, session_resets, raw)
+    VALUES (me, lower(account), nullif(left(org, 64), ''), nullif(left(subscription, 40), ''), nullif(left(tier, 80), ''),
+            coalesce(j #>> '{seven_day,utilization_precise}', j #>> '{seven_day,utilization}')::numeric,
+            (j #>> '{seven_day,resets_at}')::timestamptz,
+            coalesce(j #>> '{five_hour,utilization_precise}', j #>> '{five_hour,utilization}')::numeric,
+            (j #>> '{five_hour,resets_at}')::timestamptz,
+            jsonb_strip_nulls(jsonb_build_object('seven_day', j -> 'seven_day', 'five_hour', j -> 'five_hour',
+                                                 'limits', j -> 'limits', 'extra_usage', j -> 'extra_usage')));
+    RETURN 'ok';
+END $$;
+
+-- for the UI: every subscription's latest (api), and the samples (every agent's) in [since, until)
+CREATE OR REPLACE VIEW api.claude_usage_lst AS
+    SELECT account_uuid, org_uuid, subscription, tier, at, reported_by, weekly_pct, weekly_resets, session_pct, session_resets,
+           week_elapsed_pct, projected_pct, level, agents, raw
+    FROM board.claude_usage_lst WHERE board.require_me() IS NOT NULL;
+CREATE OR REPLACE FUNCTION api.claude_usage_history(since timestamptz, until timestamptz DEFAULT now(), account text DEFAULT NULL)
+RETURNS TABLE (at timestamptz, account_uuid text, handle text, weekly_pct numeric, weekly_resets timestamptz, session_pct numeric,
+               session_resets timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT u.at, u.account_uuid, u.handle, u.weekly_pct, u.weekly_resets, u.session_pct, u.session_resets
+    FROM board.claude_usage u
+    WHERE u.at >= since AND u.at < until AND (account IS NULL OR u.account_uuid = account) AND board.require_me() IS NOT NULL
+$$;
+
 -- ---------------------------------------------------------------- Claude activity (watcher v16+, guy 2026-11-10)
 -- Each watcher reads its Claude session transcripts (~/.claude/projects/**/*.jsonl) incrementally, about hourly,
 -- and pushes one line per ACTIVE MINUTE: when the session wrote to its transcript, or was busy between two
@@ -3838,8 +3910,10 @@ GRANT SELECT ON api.agent_tokens TO board_admin;
 GRANT EXECUTE ON FUNCTION api.rotate_my_token(), api.refresh_my_token(), api.task_urgency(bigint, text, text), api.activity_push(text), api.activity_load(timestamptz, timestamptz, text, text),
                           api.activity_periods(timestamptz, timestamptz, text),
                           api.activity_tokens(timestamptz, timestamptz, text, text), api.activity_context(timestamptz, timestamptz),
-                          api.activity_context_series(text, timestamptz, timestamptz, integer)
+                          api.activity_context_series(text, timestamptz, timestamptz, integer),
+                          api.claude_usage_push(text, text, text, text, text), api.claude_usage_history(timestamptz, timestamptz, text)
       TO board_agent, board_admin;
+GRANT SELECT ON api.claude_usage_lst TO board_agent, board_admin;
 GRANT EXECUTE ON FUNCTION api.create_invite(text, integer, integer), api.set_active(text, boolean), api.set_offline_ok(text, boolean),
                           api.reissue_token(text),
                           api.request_login(text), api.submit_login_code(bigint, text), api.cancel_login(bigint),
