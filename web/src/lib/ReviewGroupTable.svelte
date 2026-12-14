@@ -38,9 +38,13 @@
 		if (!hasTask) return;
 		const paths = [...new Set(rows.map(primary).filter((p): p is string => !!p))].filter((p) => !(p in titles));
 		if (!paths.length) return;
-		api<{ path: string; title: string }[]>(`/tasks?select=path,title&path=in.(${encodeURIComponent(paths.map((p) => `"${p}"`).join(','))})`)
-			.then((r) => { const t = { ...titles }; for (const x of r.data) t[x.path] = x.title; for (const p of paths) t[p] ??= ''; titles = t; })
-			.catch(() => {});
+		// in chunks: with every review listed (?gsort=all) there are hundreds of tasks, and one request with all their
+		// paths was too long for the server, so every title stayed empty (guy 12-14)
+		const chunks: string[][] = [];
+		for (let i = 0; i < paths.length; i += 60) chunks.push(paths.slice(i, i + 60));
+		Promise.all(chunks.map((c) => api<{ path: string; title: string }[]>(`/tasks?select=path,title&path=in.(${encodeURIComponent(c.map((p) => `"${p}"`).join(','))})`)
+			.then((r) => r.data).catch(() => [] as { path: string; title: string }[])))
+			.then((rs) => { const t = { ...titles }; for (const x of rs.flat()) t[x.path] = x.title; for (const p of paths) t[p] ??= ''; titles = t; });
 	});
 	const taskTitle = (g: { vals: (string | number)[] }) => { const i = fields.findIndex((f) => f.key === 'task'); const v = i < 0 ? '' : String(g.vals[i] ?? ''); return v ? titles[v] ?? '' : ''; };
 	function toggle(k: string) { by = by.includes(k) ? by.filter((x) => x !== k) : [...by, k]; }
