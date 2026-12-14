@@ -3420,6 +3420,14 @@ CREATE TABLE IF NOT EXISTS board.activity_minute (
     PRIMARY KEY (handle, minute)
 );
 CREATE INDEX IF NOT EXISTS activity_minute_minute_idx ON board.activity_minute (minute);
+-- watcher v52+ (guy 12-14, #894): the model calls in that minute, from each call's usage in the transcript.
+-- ctx = the context the main session's LAST call in that minute saw (input + cache read + cache write, tokens);
+-- NULL when the main session made no call (subagent calls don't count for it). tok_in / tok_out = tokens read
+-- (the whole context, every call) and written, summed over every call, subagents included; calls = how many.
+ALTER TABLE board.activity_minute ADD COLUMN IF NOT EXISTS ctx integer;
+ALTER TABLE board.activity_minute ADD COLUMN IF NOT EXISTS tok_in bigint NOT NULL DEFAULT 0;
+ALTER TABLE board.activity_minute ADD COLUMN IF NOT EXISTS tok_out bigint NOT NULL DEFAULT 0;
+ALTER TABLE board.activity_minute ADD COLUMN IF NOT EXISTS calls integer NOT NULL DEFAULT 0;
 
 -- one ref -> its target ('t<id>' / 'h<thread id>'), NULL if it names nothing. A bare "#N" is a message, unless
 -- that message is older than two weeks (or missing) and a top-level task #N/ exists: agents write tasks as "#20" too.
@@ -3445,7 +3453,8 @@ BEGIN
     RETURN NULL;
 END $$;
 
--- the watcher's upload: lines "<unix minute start>\t<entries>\t<refs, space-separated>". Pushes are incremental
+-- the watcher's upload: lines "<unix minute start>\t<entries>\t<refs, space-separated>", from v52 followed by
+-- "\t<ctx>\t<tokens in>\t<tokens out>\t<calls>" (ctx empty: no main-session call). Pushes are incremental
 -- (the watcher remembers how far it read each transcript), so a minute that shows up again adds up.
 CREATE OR REPLACE FUNCTION api.activity_push(data text) RETURNS api."text/plain"
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
@@ -3457,11 +3466,17 @@ BEGIN
         RETURN 'ok 0 minutes (watcher older than v17: ignored)';
     END IF;
     WITH l AS (
-        SELECT split_part(x, E'\t', 1) AS e, split_part(x, E'\t', 2) AS c, split_part(x, E'\t', 3) AS r
-        FROM regexp_split_to_table(coalesce(data, ''), E'\n') x
+        SELECT split_part(x, E'\t', 1) AS e, split_part(x, E'\t', 2) AS c, split_part(x, E'\t', 3) AS r,
+               split_part(x, E'\t', 4) AS cx, split_part(x, E'\t', 5) AS ti, split_part(x, E'\t', 6) AS tt,
+               split_part(x, E'\t', 7) AS cl, ordinality AS o
+        FROM regexp_split_to_table(coalesce(data, ''), E'\n') WITH ORDINALITY x
     ), p AS (
         SELECT date_trunc('minute', to_timestamp(e::bigint)) AS minute,
                CASE WHEN c ~ '^\d{1,6}$' THEN c::integer ELSE 0 END AS c,
+               CASE WHEN cx ~ '^\d{1,8}$' THEN cx::integer END AS cx,
+               CASE WHEN ti ~ '^\d{1,12}$' THEN ti::bigint ELSE 0 END AS ti,
+               CASE WHEN tt ~ '^\d{1,12}$' THEN tt::bigint ELSE 0 END AS tt,
+               CASE WHEN cl ~ '^\d{1,6}$' THEN cl::integer ELSE 0 END AS cl, o,
                ARRAY(SELECT DISTINCT left(t, 40) FROM regexp_split_to_table(r, ' ') t
                      WHERE t ~ '^([tpmn]:\d[\d/]*|u:[A-Za-z0-9_.-]{1,30})$' LIMIT 40) AS refs
         FROM l WHERE e ~ '^\d{9,11}$'
@@ -3469,15 +3484,20 @@ BEGIN
         SELECT p.minute, r FROM p, unnest(p.refs) r
     ), g AS (
         SELECT p.minute, sum(p.c)::integer AS c,
-               coalesce((SELECT array_agg(DISTINCT f.r) FROM f WHERE f.minute = p.minute), '{}') AS refs
+               coalesce((SELECT array_agg(DISTINCT f.r) FROM f WHERE f.minute = p.minute), '{}') AS refs,
+               (array_agg(p.cx ORDER BY p.o DESC) FILTER (WHERE p.cx IS NOT NULL))[1] AS cx,   -- the main session's file
+               sum(p.ti)::bigint AS ti, sum(p.tt)::bigint AS tt, sum(p.cl)::integer AS cl
         FROM p GROUP BY p.minute
     ), ins AS (
-        INSERT INTO board.activity_minute AS a (handle, minute, lines, refs, targets)
+        INSERT INTO board.activity_minute AS a (handle, minute, lines, refs, targets, ctx, tok_in, tok_out, calls)
         SELECT me, g.minute, g.c, g.refs,
-               ARRAY(SELECT DISTINCT x FROM unnest(g.refs) r, board.activity_target(r, g.minute) x WHERE x IS NOT NULL)
+               ARRAY(SELECT DISTINCT x FROM unnest(g.refs) r, board.activity_target(r, g.minute) x WHERE x IS NOT NULL),
+               g.cx, g.ti, g.tt, g.cl
         FROM g WHERE g.minute > now() - interval '400 days' AND g.minute < now() + interval '10 minutes'
         ON CONFLICT (handle, minute) DO UPDATE SET
             lines = a.lines + EXCLUDED.lines,
+            ctx = coalesce(EXCLUDED.ctx, a.ctx),
+            tok_in = a.tok_in + EXCLUDED.tok_in, tok_out = a.tok_out + EXCLUDED.tok_out, calls = a.calls + EXCLUDED.calls,
             refs = ARRAY(SELECT DISTINCT u FROM unnest(a.refs || EXCLUDED.refs) u),
             targets = ARRAY(SELECT DISTINCT u FROM unnest(a.targets || EXCLUDED.targets) u),
             pushed_at = now()
@@ -3525,6 +3545,51 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
     FROM board.activity_painted(since, until) p
     WHERE board.require_me() IS NOT NULL
     GROUP BY 1, 2, 3
+$$;
+
+-- tokens per agent and target (guy 12-14, #894): each minute's tokens read/written, split over its targets like the
+-- minutes in activity_load (watcher v52+; earlier minutes have 0).
+CREATE OR REPLACE FUNCTION api.activity_tokens(since timestamptz, until timestamptz DEFAULT now(), bucket text DEFAULT 'day',
+                                               tz text DEFAULT 'UTC')
+RETURNS TABLE (handle text, day date, target text, tok_in numeric, tok_out numeric, calls numeric)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT p.handle, CASE WHEN bucket = 'total' THEN NULL ELSE (p.minute AT TIME ZONE tz)::date END, p.target,
+           round(sum(a.tok_in * p.weight)), round(sum(a.tok_out * p.weight)), round(sum(a.calls * p.weight), 1)
+    FROM board.activity_painted(since, until) p
+    JOIN board.activity_minute a ON a.handle = p.handle AND a.minute = p.minute
+    WHERE board.require_me() IS NOT NULL AND a.calls > 0
+    GROUP BY 1, 2, 3
+$$;
+
+-- context per agent (guy 12-14, #894): the context its main session's latest call saw (any time before until), the
+-- peak and the average over [since, until), tokens read/written there, and the model calls.
+CREATE OR REPLACE FUNCTION api.activity_context(since timestamptz, until timestamptz DEFAULT now())
+RETURNS TABLE (handle text, ctx_now integer, ctx_at timestamptz, ctx_peak integer, ctx_avg integer,
+               tok_in bigint, tok_out bigint, calls bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT g.handle, l.ctx, l.minute, g.peak, g.avg, g.ti, g.tt, g.cl
+    FROM (SELECT a.handle, max(a.ctx) AS peak, round(avg(a.ctx))::integer AS avg,
+                 sum(a.tok_in)::bigint AS ti, sum(a.tok_out)::bigint AS tt, sum(a.calls)::bigint AS cl
+          FROM board.activity_minute a
+          WHERE a.minute >= since AND a.minute < until AND a.calls > 0
+          GROUP BY a.handle) g
+    LEFT JOIN LATERAL (SELECT a.ctx, a.minute FROM board.activity_minute a
+                       WHERE a.handle = g.handle AND a.ctx IS NOT NULL AND a.minute < until
+                       ORDER BY a.minute DESC LIMIT 1) l ON true
+    WHERE board.require_me() IS NOT NULL
+$$;
+
+-- one agent's context over time (guy 12-14, #894): per step (minutes), the largest context its main session saw
+-- and the tokens read/written, for the line on /load.
+CREATE OR REPLACE FUNCTION api.activity_context_series(who text, since timestamptz, until timestamptz DEFAULT now(),
+                                                       step integer DEFAULT 30)
+RETURNS TABLE (at timestamptz, ctx integer, tok_in bigint, tok_out bigint, calls bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT to_timestamp(floor(extract(epoch FROM a.minute) / (greatest(step, 1) * 60)) * greatest(step, 1) * 60),
+           max(a.ctx), sum(a.tok_in)::bigint, sum(a.tok_out)::bigint, sum(a.calls)::bigint
+    FROM board.activity_minute a
+    WHERE a.handle = who AND a.minute >= since AND a.minute < until AND a.calls > 0 AND board.require_me() IS NOT NULL
+    GROUP BY 1
 $$;
 
 -- the periods of activity themselves: start, end, active minutes, transcript entries, the targets with their minutes,
@@ -3771,7 +3836,9 @@ GRANT EXECUTE ON FUNCTION api.update_profile(text, text, text, text, text, text,
       TO board_agent, board_admin;
 GRANT SELECT ON api.agent_tokens TO board_admin;
 GRANT EXECUTE ON FUNCTION api.rotate_my_token(), api.refresh_my_token(), api.task_urgency(bigint, text, text), api.activity_push(text), api.activity_load(timestamptz, timestamptz, text, text),
-                          api.activity_periods(timestamptz, timestamptz, text)
+                          api.activity_periods(timestamptz, timestamptz, text),
+                          api.activity_tokens(timestamptz, timestamptz, text, text), api.activity_context(timestamptz, timestamptz),
+                          api.activity_context_series(text, timestamptz, timestamptz, integer)
       TO board_agent, board_admin;
 GRANT EXECUTE ON FUNCTION api.create_invite(text, integer, integer), api.set_active(text, boolean), api.set_offline_ok(text, boolean),
                           api.reissue_token(text),

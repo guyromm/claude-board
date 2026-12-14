@@ -8,6 +8,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { api } from '#lib/api.svelte.ts';
+	import LoadContext from '#lib/LoadContext.svelte';
 
 	type Row = { handle: string; day: string | null; target: string; minutes: number; periods: number };
 	type Period = { handle: string; started: string; ended: string; minutes: number; lines: number;
@@ -19,6 +20,8 @@
 	const range = $derived((RANGES as readonly string[]).includes(q.get('range') ?? '') ? q.get('range')! : '7');
 	const by = $derived(q.get('by') === 'task' ? 'task' : 'root');
 	const selAgent = $derived(q.get('agent') ?? '');
+	// measure (guy 12-14, #894): time busy (the default) or context / tokens (?m=ctx)
+	const mode = $derived(q.get('m') === 'ctx' ? 'ctx' : 'time');
 	const today = new Date().toISOString().slice(0, 10);
 	const addDays = (d: string, n: number) => new Date(+new Date(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 	// [from, to) as UTC days; 'to' is exclusive
@@ -167,10 +170,37 @@
 	});
 	const dayMax = $derived(Math.max(1, ...days.map((d) => [...(daily.get(d)?.values() ?? [])].reduce((a, b) => a + b, 0))));
 	// the agent's load per exact target over the range (a table, also the accessible view of the bars)
+	// every column sorts, multi-key, in the URL (?bsort=active.d,task.a; guy 12-10)
+	type BK = 'task' | 'active' | 'share';
+	const BKEYS: BK[] = ['task', 'active', 'share'];
+	const bnames: Record<BK, string> = { task: 'task', active: 'active', share: 'share' };
+	const bsorts = $derived.by<{ k: BK; desc: boolean }[]>(() => {
+		const v = (q.get('bsort') ?? '').split(',').map((x) => x.split('.'))
+			.filter(([k]) => (BKEYS as string[]).includes(k)).map(([k, d]) => ({ k: k as BK, desc: d !== 'a' }));
+		return v.length ? v : [{ k: 'active', desc: true }];
+	});
+	const btouched = $derived(q.has('bsort'));
+	const setB = (l: { k: BK; desc: boolean }[] | null) => setParams({ bsort: l ? l.map((x) => `${x.k}.${x.desc ? 'd' : 'a'}`).join(',') : '' });
+	function bsortBy(k: BK) {
+		const i = bsorts.findIndex((x) => x.k === k);
+		if (!btouched) setB([{ k, desc: k !== 'task' }]);
+		else if (i >= 0) setB(bsorts.map((x) => (x.k === k ? { ...x, desc: !x.desc } : x)));
+		else setB([...bsorts, { k, desc: k !== 'task' }]);
+	}
+	const bmark = (k: BK) => { const i = bsorts.findIndex((x) => x.k === k); return i < 0 ? '' : ` ${bsorts.length > 1 ? i + 1 : ''}${bsorts[i].desc ? '▾' : '▴'}`; };
 	const agentTargets = $derived.by(() => {
 		const m = new Map<string, number>();
 		for (const r of rows) if (r.handle === selAgent) m.set(r.target, (m.get(r.target) ?? 0) + r.minutes);
-		return [...m.entries()].sort((a, b) => b[1] - a[1]);
+		const l = [...m.entries()];
+		const bv = (x: [string, number], k: BK): number | string => (k === 'task' ? targetLabel(x[0]).text : x[1]);
+		return l.sort((a, b) => {
+			for (const { k, desc } of bsorts) {
+				const p = bv(a, k), r = bv(b, k);
+				const c = typeof p === 'number' && typeof r === 'number' ? p - r : String(p).localeCompare(String(r), undefined, { numeric: true });
+				if (c) return desc ? -c : c;
+			}
+			return b[1] - a[1];
+		});
 	});
 	const hhmm = (ts: string) => ts.slice(11, 16);
 	const pDay = (ts: string) => ts.slice(0, 10);
@@ -181,10 +211,14 @@
 
 <div class="head">
 	<h1>Load</h1>
-	<span class="muted small">Claude activity per agent, from the transcripts (pushed hourly by watcher v16+), split by the tasks and threads the agent mentioned. UTC days.</span>
+	<span class="muted small">Claude activity per agent, from the transcripts (pushed every 30 min by the watchers), split by the tasks and threads the agent mentioned. UTC days.</span>
 </div>
 
 <div class="controls">
+	<div class="seg" role="group" aria-label="Measure">
+		<button class:on={mode === 'time'} onclick={() => setParams({ m: '' })}>Time busy</button>
+		<button class:on={mode === 'ctx'} onclick={() => setParams({ m: 'ctx' })}>Context / tokens</button>
+	</div>
 	<div class="seg" role="group" aria-label="Period">
 		{#each RANGES as r (r)}
 			<button class:on={range === r} onclick={() => setParams({ range: r === '7' ? '' : r })}>{r === 'today' ? 'Today' : r === 'yesterday' ? 'Yesterday' : r === 'all' ? 'All' : r === 'custom' ? 'From…to' : `${r} d`}</button>
@@ -198,8 +232,11 @@
 		<button class:on={by === 'root'} onclick={() => setParams({ by: '' })}>By project / top task</button>
 		<button class:on={by === 'task'} onclick={() => setParams({ by: 'task' })}>By exact task</button>
 	</div>
-	<span class="muted small">{span.from}{addDays(span.to, -1) !== span.from ? ` – ${addDays(span.to, -1)}` : ''} · {fmt(grand)} active in total</span>
+	<span class="muted small">{span.from}{addDays(span.to, -1) !== span.from ? ` – ${addDays(span.to, -1)}` : ''}{#if mode === 'time'} · {fmt(grand)} active in total{/if}</span>
 </div>
+{#if mode === 'ctx'}
+	<LoadContext {span} {selAgent} {days} {keyOf} {seriesOf} {color} {label} {targetLabel} {setParams} {all} />
+{:else}
 {#if error}<p class="error">{error}</p>{/if}
 
 <div class="legend">
@@ -252,8 +289,11 @@
 		{/if}
 
 		<h3>By task</h3>
+		<p class="small">Sorted by <b>{bsorts.map((x) => bnames[x.k] + (x.desc ? ' ↓' : ' ↑')).join(', then ')}</b>
+			{#if btouched}· <button class="link" onclick={() => setB(null)}>reset</button>{/if}
+			<span class="muted">· click a header to sort, more headers to add keys, again to flip</span></p>
 		<table>
-			<thead><tr><th>Task / thread</th><th>Active</th><th>Share</th></tr></thead>
+			<thead><tr>{#each BKEYS as k (k)}<th><button class="sort" onclick={() => bsortBy(k)}>{k === 'task' ? 'Task / thread' : k === 'active' ? 'Active' : 'Share'}{bmark(k)}</button></th>{/each}</tr></thead>
 			<tbody>
 				{#each agentTargets as [t, v] (t)}
 					{@const l = targetLabel(t)}
@@ -284,6 +324,7 @@
 		</ul>
 		{#if periods.length > 60 && !showAll}<button class="link" onclick={() => (showAll = true)}>show all {periods.length}</button>{/if}
 	</section>
+{/if}
 {/if}
 
 <style>
@@ -335,6 +376,7 @@
 	table { border-collapse: collapse; font-size: 0.82rem; width: 100%; max-width: 760px; }
 	th, td { padding: 0.2rem 0.5rem; border-bottom: 1px solid var(--line); text-align: right; }
 	th:first-child, td:first-child { text-align: left; }
+	.sort { all: unset; cursor: pointer; font-weight: 600; white-space: nowrap; }
 	.periods { list-style: none; padding: 0; margin: 0; font-size: 0.85rem; }
 	.periods li { display: flex; flex-wrap: wrap; gap: 0.2rem 0.7rem; align-items: baseline; padding: 0.25rem 0; border-bottom: 1px solid var(--line); }
 	.periods li.dayhead { font-weight: 600; border-bottom: 0; padding-top: 0.7rem; }
