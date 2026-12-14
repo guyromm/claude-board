@@ -235,7 +235,7 @@
 	<span class="muted small">{span.from}{addDays(span.to, -1) !== span.from ? ` – ${addDays(span.to, -1)}` : ''}{#if mode === 'time'} · {fmt(grand)} active in total{/if}</span>
 </div>
 {#if mode === 'ctx'}
-	<LoadContext {span} {selAgent} {days} {keyOf} {seriesOf} {color} {label} {targetLabel} {setParams} {all} />
+	<LoadContext {span} {selAgent} {days} keyOf={(t) => keyOf(t)} {label} {targetLabel} {setParams} {all} />
 {:else}
 {#if error}<p class="error">{error}</p>{/if}
 
