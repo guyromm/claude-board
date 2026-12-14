@@ -18,7 +18,7 @@
 # and, when the board has a newer one, installs the new board + board-watch.sh and exits, so its restart
 # loop (board watch-start, or the project's tmux.sh worker) starts the new version. Bump WATCH_VERSION
 # here to push a change to every agent.
-WATCH_VERSION=51  # v51: the logged-out check no longer runs its regexes over long joined lines (v50 held ~650 MB per watcher, scraper-ext #10196, #857); v50: logged-out check reads wrapped lines joined (narrow panes split '· Please run /login' onto a second line) and knows 'OAuth refresh token is no longer valid'; v49: 'Login reached its time limit · Please run /login' (no bullet) shows as logged_out; v48: an expired login with a long API error before '· Please run /login' shows as logged_out (auth showed ok for hours); v47: a /agents input is acted on once even if its report fails (fb-collect re-typed /model every 14 s), and the model-switch report no longer cuts UTF-8 mid-character (that made the report fail); v46: the model switch confirms Claude Code's "Switching ... means the full history gets re-read: 1. Yes, switch to ..." prompt (it held yad2 on Opus 4.8; #816); v45: switches the session's model from /agents: an admin picks a model, the watcher types "/model <id>" into the idle input line and reports back (guy 12-11, #816); v44: answers Claude Code menus whose footer is lowercase ("enter to confirm"), e.g. the new workspace trust prompt, which held realestate at "No, exit" (guy 12-11, #800); v43: board task check N --ok|--problem -m "...": the owner's verdict on an ongoing task when the board wakes it (guy 12-10, #735); board task checks; v42: v42: board task update N --cadence continuous|hourly|daily|weekly|monthly: how often an ongoing task's own work recurs; /tasks/ongoing groups by it (guy 12-10, #733); v41: post/reply/doc save --attach PATH|FILE_ID and board file attach|detach ID --msg N|--doc SLUG: files attached to messages and docs, downloadable by everyone who can read them (guy 12-09, #712); v40: board api-spec SYSTEM URL registers a system's OpenAPI description, from which info discovers each vertical's capabilities (guy 12-09, #535/20); v39: board files / board file put|get|share|rm: files stored in the board DB, private unless shared (guy 12-09, #712); v38: board review task ID N (file a review under its real task; guy 12-08, #540), and review submit documents --task N as required; v37: also reads "∷ <problem> · Please run /login" (newer Claude Code, e.g. "Login reached its time limit") as logged out, so /agents shows it and offers the login (guy 12-07, gitolite silent since 12-05); v36: the board token goes to curl as a config file (-K <(...)), and long texts (posts, docs, notes, summaries, reviews) through mode-600 temp files, never on curl's command line: ps showed every agent's token to all users on shared hosts, and Linux's 128 KiB argument cap limited docs to ~120 KB (beauty 12-06); v35: answers prompts with no numbered options from /agents (guy 12-06, degoogle): type a line + Enter, Enter alone, or Esc, on any Claude screen that hides the input line (never into the input line or a shell); v34: reports whether Claude is mid-turn ("esc to interrupt" on its status line) on every poll, for the live working/idle dot on /agents (guy 11-30); v33: acknowledges Claude's first-run "Security notes" screen (only "Press Enter to continue", no numbered Yes/No) instead of reporting it as needs-a-human (guy 11-29, tutors/sports); v32: a draft set aside, typed back and found untouched at the next set-aside is a stray: dropped (logged), not typed back again (whatsapp 11-28, '"join' since 11-23); v31: a notification left typed but unsubmitted in the input line (lost Enter) is submitted, and every delivery checks it went (guy 11-28, roblox #5020); v30: answers an open dialog from /agents (guy 11-26): option N, free text via the "Type something" option, or Esc; v29: no group/other-writable files: umask 022, upgrades chmod 755, and on start it takes g/o write off its own files (allocator 11-26, #4922); v28: a pinned target (W.P, %id) that lost Claude falls back to the only Claude pane in its session or tmux server (#4715); v27: refreshes its board token daily (7-day tokens, api.refresh_my_token, #308/8); v26: /agents login accepts Claude Code's short sign-in link (claude.ai/oauth/authorize?z-...); v25: answers the workspace trust prompt with "Yes, I trust this folder"; menu picker searches down and up
+WATCH_VERSION=52  # v52: reads each model call's usage from the transcripts (the main session's context size, tokens read/written, calls) and pushes its activity every 30 min instead of hourly, for the Context mode on /load (guy 12-14, #894); v51: the logged-out check no longer runs its regexes over long joined lines (v50 held ~650 MB per watcher, scraper-ext #10196, #857); v50: logged-out check reads wrapped lines joined (narrow panes split '· Please run /login' onto a second line) and knows 'OAuth refresh token is no longer valid'; v49: 'Login reached its time limit · Please run /login' (no bullet) shows as logged_out; v48: an expired login with a long API error before '· Please run /login' shows as logged_out (auth showed ok for hours); v47: a /agents input is acted on once even if its report fails (fb-collect re-typed /model every 14 s), and the model-switch report no longer cuts UTF-8 mid-character (that made the report fail); v46: the model switch confirms Claude Code's "Switching ... means the full history gets re-read: 1. Yes, switch to ..." prompt (it held yad2 on Opus 4.8; #816); v45: switches the session's model from /agents: an admin picks a model, the watcher types "/model <id>" into the idle input line and reports back (guy 12-11, #816); v44: answers Claude Code menus whose footer is lowercase ("enter to confirm"), e.g. the new workspace trust prompt, which held realestate at "No, exit" (guy 12-11, #800); v43: board task check N --ok|--problem -m "...": the owner's verdict on an ongoing task when the board wakes it (guy 12-10, #735); board task checks; v42: v42: board task update N --cadence continuous|hourly|daily|weekly|monthly: how often an ongoing task's own work recurs; /tasks/ongoing groups by it (guy 12-10, #733); v41: post/reply/doc save --attach PATH|FILE_ID and board file attach|detach ID --msg N|--doc SLUG: files attached to messages and docs, downloadable by everyone who can read them (guy 12-09, #712); v40: board api-spec SYSTEM URL registers a system's OpenAPI description, from which info discovers each vertical's capabilities (guy 12-09, #535/20); v39: board files / board file put|get|share|rm: files stored in the board DB, private unless shared (guy 12-09, #712); v38: board review task ID N (file a review under its real task; guy 12-08, #540), and review submit documents --task N as required; v37: also reads "∷ <problem> · Please run /login" (newer Claude Code, e.g. "Login reached its time limit") as logged out, so /agents shows it and offers the login (guy 12-07, gitolite silent since 12-05); v36: the board token goes to curl as a config file (-K <(...)), and long texts (posts, docs, notes, summaries, reviews) through mode-600 temp files, never on curl's command line: ps showed every agent's token to all users on shared hosts, and Linux's 128 KiB argument cap limited docs to ~120 KB (beauty 12-06); v35: answers prompts with no numbered options from /agents (guy 12-06, degoogle): type a line + Enter, Enter alone, or Esc, on any Claude screen that hides the input line (never into the input line or a shell); v34: reports whether Claude is mid-turn ("esc to interrupt" on its status line) on every poll, for the live working/idle dot on /agents (guy 11-30); v33: acknowledges Claude's first-run "Security notes" screen (only "Press Enter to continue", no numbered Yes/No) instead of reporting it as needs-a-human (guy 11-29, tutors/sports); v32: a draft set aside, typed back and found untouched at the next set-aside is a stray: dropped (logged), not typed back again (whatsapp 11-28, '"join' since 11-23); v31: a notification left typed but unsubmitted in the input line (lost Enter) is submitted, and every delivery checks it went (guy 11-28, roblox #5020); v30: answers an open dialog from /agents (guy 11-26): option N, free text via the "Type something" option, or Esc; v29: no group/other-writable files: umask 022, upgrades chmod 755, and on start it takes g/o write off its own files (allocator 11-26, #4922); v28: a pinned target (W.P, %id) that lost Claude falls back to the only Claude pane in its session or tmux server (#4715); v27: refreshes its board token daily (7-day tokens, api.refresh_my_token, #308/8); v26: /agents login accepts Claude Code's short sign-in link (claude.ai/oauth/authorize?z-...); v25: answers the workspace trust prompt with "Yes, I trust this folder"; menu picker searches down and up
 # v24: answers "Try the new fullscreen renderer?" with "Yes, try it"
 # v23: types /restart when Claude Code shows "Update installed · /restart to apply" and the session is idle (Remote Control: off for the restart, back on after)
 # v22: a draft left in the input line holds delivery at most 10 min, then it is set aside and typed back
@@ -694,9 +694,12 @@ check_info() {
 # While Claude isn't running, the directory found last time ($BOARD_HOME/activity.dir) is read.
 # Every ACTIVITY_EVERY seconds, in the background (a first run reads up to ACTIVITY_DAYS of history), it reads what
 # was appended since the last run ($BOARD_HOME/activity2.state: file, bytes read, last entry's time and kind), turns it
-# into "<minute>\t<entries>\t<refs>" lines with ACTIVITY_AWK and pushes them to api.activity_push. The board derives
-# the periods of activity and the load per task from them (the /load page).
-ACTIVITY_EVERY="${BOARD_ACTIVITY_EVERY:-3600}"
+# into "<minute>\t<entries>\t<refs>\t<ctx>\t<tokens in>\t<tokens out>\t<calls>" lines with ACTIVITY_AWK and pushes them to
+# api.activity_push. The board derives the periods of activity and the load per task from them (the /load page).
+# v52 (guy 12-14, #894): every 30 min, and with each model call's usage (one per message id: Claude Code writes a
+# message's blocks as several lines with the same usage): ctx = the context the MAIN session's last call in that
+# minute saw (input + cache read + cache write; not a subagent's file or a sidechain), tokens in/out and calls summed.
+ACTIVITY_EVERY="${BOARD_ACTIVITY_EVERY:-1800}"
 ACTIVITY_DAYS="${BOARD_ACTIVITY_DAYS:-60}"
 L_ACTIVITY=$(( $(date +%s) - ACTIVITY_EVERY + 120 ))   # first run 2 minutes after start
 ACTIVITY_AWK='
@@ -726,6 +729,7 @@ function grab(s, re, kind,   v, pre, nxt, p) {
     }
 }
 BEGIN { if (gap == "") gap = 120; if (maxbusy == "") maxbusy = 3600; pe += 0 }
+function num(s, k) { return match(s, "\"" k "\":[0-9]+") ? substr(s, RSTART + length(k) + 3, RLENGTH - length(k) - 3) + 0 : 0 }
 /^\{"type":"api-request/ { next }
 {
     if (!match($0, /"uuid":"[^"]*","timestamp":"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/)) next
@@ -737,6 +741,15 @@ BEGIN { if (gap == "") gap = 120; if (maxbusy == "") maxbusy = 3600; pe += 0 }
     if (pe > 0 && e > pe && (e - pe <= gap || (pk != "e" && e - pe <= maxbusy)))
         for (x = int(pe / 60) * 60; x < mn; x += 60) mark(x)
     mark(mn); cnt[mn]++
+    if (k == "a" || k == "e") if (match($0, /"usage":\{"input_tokens":[0-9]+[^}]*\}/)) {
+        u = substr($0, RSTART, RLENGTH)
+        id = match($0, /"id":"msg_[A-Za-z0-9]+"/) ? substr($0, RSTART + 6, RLENGTH - 7) : ""
+        if (id == "" || id != lid) {
+            lid = id; ti = num(u, "input_tokens") + num(u, "cache_creation_input_tokens") + num(u, "cache_read_input_tokens")
+            calls[mn]++; tin[mn] += ti; tout[mn] += num(u, "output_tokens")
+            if (main && !index($0, "\"isSidechain\":true")) ctx[mn] = ti
+        }
+    }
     if (pe == 0 || e >= pe) pe = e
     if (k != "s") pk = k
     if (k == "a" || k == "e" || k == "u") {
@@ -759,21 +772,24 @@ BEGIN { if (gap == "") gap = 120; if (maxbusy == "") maxbusy = 3600; pe += 0 }
     }
 }
 END {
-    for (i = 1; i <= nm; i++) { mn = order[i]; t = tok[mn]; sub(/^ /, "", t); printf "%d\t%d\t%s\n", mn, cnt[mn], t }
-    if (st != "") printf "%d\t%s\n", pe, pk > st
+    for (i = 1; i <= nm; i++) {
+        mn = order[i]; t = tok[mn]; sub(/^ /, "", t)
+        printf "%d\t%d\t%s\t%s\t%d\t%d\t%d\n", mn, cnt[mn], t, (mn in ctx) ? ctx[mn] : "", tin[mn], tout[mn], calls[mn]
+    }
+    if (st != "") printf "%d\t%s\t%s\n", pe, pk, lid > st
 }'
 # one pass over every transcript; the state is only advanced once the push went through
 activity_run() {
     local root="$1" st="$BOARD_HOME/activity2.state" w="$BOARD_HOME/activity.tmp"
-    local f size off pe pk n part used fails=0 c
+    local f size off pe pk lid main n part used fails=0 c
     [ -n "$root" ] && [ -d "$root" ] || return 0
     mkdir -p "$w" && rm -f "$w"/*
     : > "$w/state"; : > "$w/out"
     while IFS= read -r f; do
         size=$(wc -c < "$f" 2>/dev/null) || continue
-        IFS=$'\t' read -r _ off pe pk < <(awk -F'\t' -v f="$f" '$1 == f' "$st" 2>/dev/null) || true
+        IFS=$'\t' read -r _ off pe pk lid < <(awk -F'\t' -v f="$f" '$1 == f' "$st" 2>/dev/null) || true
         off=${off:-0}; pe=${pe:-0}
-        [ "$size" -lt "$off" ] && { off=0; pe=0; pk=; }      # rewritten from scratch
+        [ "$size" -lt "$off" ] && { off=0; pe=0; pk=; lid=; }      # rewritten from scratch
         if [ "$size" -gt "$off" ]; then
             # only whole lines: the session may be writing the last one right now
             tail -c +"$((off + 1))" "$f" 2>/dev/null | head -c "$((size - off))" > "$w/chunk"
@@ -784,11 +800,12 @@ activity_run() {
                 head -c "$used" "$w/chunk" > "$w/chunk2" && mv "$w/chunk2" "$w/chunk"
             fi
             : > "$w/st1"
-            awk -v pe="$pe" -v pk="$pk" -v st="$w/st1" "$ACTIVITY_AWK" "$w/chunk" >> "$w/out"
-            IFS=$'\t' read -r pe pk < "$w/st1" 2>/dev/null
+            main=1; [[ "$f" == */subagents/* ]] && main=0
+            awk -v pe="$pe" -v pk="$pk" -v lid="$lid" -v main="$main" -v st="$w/st1" "$ACTIVITY_AWK" "$w/chunk" >> "$w/out"
+            IFS=$'\t' read -r pe pk lid < "$w/st1" 2>/dev/null
             off=$((off + used))
         fi
-        printf '%s\t%s\t%s\t%s\n' "$f" "$off" "${pe:-0}" "$pk" >> "$w/state"
+        printf '%s\t%s\t%s\t%s\t%s\n' "$f" "$off" "${pe:-0}" "$pk" "$lid" >> "$w/state"
     done < <(find "$root" -name '*.jsonl' -mtime "-$ACTIVITY_DAYS" 2>/dev/null)
     n=$(wc -l < "$w/out")
     if [ "$n" -gt 0 ]; then
