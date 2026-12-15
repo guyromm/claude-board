@@ -75,13 +75,22 @@
 		}
 		return m;
 	};
+	// layout switch (guy 12-15): horizontal (LR, default) or vertical (TB); kept in ?dir=v
+	let vertical = $state(page.url.searchParams.get('dir') === 'v');
+	function setDir(v: boolean) {
+		vertical = v;
+		const u = new URL(location.href);
+		if (v) u.searchParams.set('dir', 'v'); else u.searchParams.delete('dir');
+		replaceState(u.pathname + u.search, {});
+	}
+	const directed = (g: string) => g.replace(/^(\s*(?:flowchart|graph))\s+(TB|TD|BT|LR|RL)\b/m, `$1 ${vertical ? 'TB' : 'LR'}`);
 	const graphSrc = $derived.by(() => {
 		if (!parts.graph) return '';
-		if (!prev) return parts.graph;
+		if (!prev) return directed(parts.graph);
 		const a = nodeDefs(before.graph), b = nodeDefs(parts.graph);
 		const changed = [...b].filter(([id, line]) => a.get(id) !== line).map(([id]) => id);
-		if (!changed.length) return parts.graph;
-		return parts.graph.trimEnd() + `\n  classDef changed stroke-width:4px,stroke-dasharray:6 3\n  class ${changed.join(',')} changed\n`;
+		if (!changed.length) return directed(parts.graph);
+		return directed(parts.graph).trimEnd() + `\n  classDef changed stroke-width:4px,stroke-dasharray:6 3\n  class ${changed.join(',')} changed\n`;
 	});
 	let box = $state<HTMLDivElement>();
 	let graphError = $state('');
@@ -135,6 +144,10 @@
 			<button onclick={() => go(idx + 1)} disabled={latest} title="next version">▶</button>
 			<button onclick={() => go(vers.length - 1)} disabled={latest} title="latest version">⏭</button>
 		</span>
+		<span class="nav" title="graph layout">
+			<button class:on={!vertical} onclick={() => setDir(false)}>⇆ horizontal</button>
+			<button class:on={vertical} onclick={() => setDir(true)}>⇅ vertical</button>
+		</span>
 		<span class="muted small">{latest ? 'latest' : 'older version'} · saved {ago(shown.at)} by {shown.by} · <a href="/docs/{SLUG}">as a doc</a></span>
 	{/if}
 </div>
@@ -155,6 +168,7 @@
 	.head { display: flex; gap: 1rem; align-items: baseline; flex-wrap: wrap; }
 	.nav { display: inline-flex; gap: 0.3rem; align-items: baseline; }
 	.nav button { padding: 0.1rem 0.45rem; }
+	.nav button.on { font-weight: 600; outline: 2px solid currentColor; }
 	.graph { overflow-x: auto; margin: 0.5rem 0; }
 	.graph:empty { display: none; }
 	.text { margin-top: 0.5rem; }
