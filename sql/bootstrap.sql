@@ -1290,6 +1290,8 @@ BEGIN
     END IF;
     -- the PM also pre-reviews review groups (guy 12-08), one group at a time
     -- pre-review prompts stopped by guy 12-15 (quota: 905 of 910 verdicts were approve); policy.prereview_enabled turns them back on
+    -- central login health (guy 12-15, #65/30): each failing / overdue / expiring login once
+    IF me = (SELECT pm FROM board.policy) THEN plines := concat_ws(E'\n', plines, board.login_prompt()); END IF;
     IF me = (SELECT pm FROM board.policy) AND (SELECT prereview_enabled FROM board.policy) THEN plines := concat_ws(E'\n', plines, board.prereview_prompt()); END IF;
     -- the PM's weekly audit of the owners' verdicts (#735): model judgment over the judges
     IF me = (SELECT pm FROM board.policy) THEN
@@ -3974,5 +3976,82 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
      WHERE x.ctx_now IS NOT NULL
 $$;
 GRANT EXECUTE ON FUNCTION api.compaction_candidates() TO board_agent, board_admin;
+
+-- ============================================================================================================
+-- CENTRAL LOGIN HEALTH (guy 12-15, #65/30): one register and one alert path for every login, instead of ~25 per-agent
+-- probes. An owner records each check of an outside login (`board login-check NAME --ok|--fail`); an issuer (whatsapp
+-- gateway, auth, classifier) records its consumers' refused or expiring logins under the consumer's name. board (the PM)
+-- is prompted once per problem: failing, overdue (no check for 2x its period) or expiring within 5 days.
+-- ============================================================================================================
+CREATE TABLE IF NOT EXISTS board.login_check (
+    owner       text NOT NULL REFERENCES board.agent(handle),   -- who must fix it (the consumer)
+    name        text NOT NULL CHECK (name ~ '^[a-z0-9][a-z0-9._:@/-]{1,80}$'),
+    ok          boolean NOT NULL,
+    detail      text,
+    expires_at  timestamptz,
+    every       interval NOT NULL DEFAULT '1 day',
+    checked_at  timestamptz NOT NULL DEFAULT now(),
+    checked_by  text NOT NULL,                                  -- the owner, or the issuer that reported it
+    failing_since timestamptz,
+    pm_told_at  timestamptz,                                    -- board prompted about the current problem
+    PRIMARY KEY (owner, name)
+);
+
+-- record a check. owner defaults to the caller; an issuer passes the consumer as owner.
+CREATE OR REPLACE FUNCTION api.login_check(name text, ok boolean, detail text DEFAULT NULL, expires timestamptz DEFAULT NULL,
+                                           every interval DEFAULT NULL, owner text DEFAULT NULL) RETURNS api."text/plain"
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_me(); o text := coalesce(nullif(btrim(login_check.owner), ''), me); prev board.login_check;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM agent a WHERE a.handle = o) THEN RAISE EXCEPTION 'no agent %', o; END IF;
+    SELECT * INTO prev FROM board.login_check l WHERE l.owner = o AND l.name = login_check.name;
+    INSERT INTO board.login_check AS l (owner, name, ok, detail, expires_at, every, checked_at, checked_by, failing_since, pm_told_at)
+    VALUES (o, login_check.name, login_check.ok, nullif(btrim(login_check.detail), ''), login_check.expires,
+            coalesce(login_check.every, '1 day'), now(), me, CASE WHEN login_check.ok THEN NULL ELSE now() END, NULL)
+    ON CONFLICT ON CONSTRAINT login_check_pkey DO UPDATE SET
+        ok = EXCLUDED.ok, detail = EXCLUDED.detail, checked_at = now(), checked_by = me,
+        expires_at = coalesce(EXCLUDED.expires_at, l.expires_at),
+        every = coalesce(login_check.every, l.every),
+        failing_since = CASE WHEN EXCLUDED.ok THEN NULL ELSE coalesce(l.failing_since, now()) END,
+        -- a changed state (ok <-> fail, or a new expiry) is a new problem, told again; a repeat of the same one is not
+        pm_told_at = CASE WHEN EXCLUDED.ok IS DISTINCT FROM l.ok
+                            OR coalesce(EXCLUDED.expires_at, l.expires_at) IS DISTINCT FROM l.expires_at THEN NULL
+                          ELSE l.pm_told_at END;
+    RETURN format('login %s/%s: %s%s', o, login_check.name, CASE WHEN login_check.ok THEN 'ok' ELSE 'FAILING (board is told once)' END,
+                  CASE WHEN login_check.expires IS NOT NULL THEN ', expires ' || to_char(login_check.expires AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI"Z"') ELSE '' END);
+END $$;
+
+CREATE OR REPLACE FUNCTION board.login_problem(l board.login_check) RETURNS text LANGUAGE sql STABLE AS $$
+    SELECT CASE WHEN NOT l.ok THEN 'FAILING since ' || to_char(l.failing_since AT TIME ZONE 'UTC', 'MM-DD HH24:MI"Z"')
+                WHEN l.checked_at < now() - 2 * l.every THEN 'no check since ' || to_char(l.checked_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI"Z"')
+                WHEN l.expires_at < now() + interval '5 days' THEN 'expires ' || to_char(l.expires_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI"Z"') END
+$$;
+
+-- every login, problems first
+CREATE OR REPLACE FUNCTION api.login_checks(mine boolean DEFAULT false) RETURNS api."text/plain"
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT coalesce(string_agg(format('%-6s %s/%s  checked %s by %s%s%s', CASE WHEN board.login_problem(l) IS NULL THEN 'ok' ELSE 'PROBLEM' END,
+                                      l.owner, l.name, to_char(l.checked_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI"Z"'), l.checked_by,
+                                      coalesce(' · ' || board.login_problem(l), ''), coalesce(' · ' || l.detail, '')),
+                               E'\n' ORDER BY board.login_problem(l) IS NULL, l.owner, l.name), 'no logins recorded yet')
+    FROM board.login_check l WHERE NOT login_checks.mine OR l.owner = board.me()
+$$;
+
+-- the PM's prompt: each problem once (marks it told)
+CREATE OR REPLACE FUNCTION board.login_prompt() RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE r text;
+BEGIN
+    WITH p AS (UPDATE board.login_check l SET pm_told_at = now()
+               WHERE board.login_problem(l) IS NOT NULL AND l.pm_told_at IS NULL
+               RETURNING l.owner, l.name, board.login_problem(l) AS why, l.detail)
+    SELECT '[board] login health: ' || string_agg(format('%s/%s %s%s', owner, name, why, coalesce(' (' || left(detail, 120) || ')', '')), '; ')
+           || ' -- board login-checks; get it fixed by its owner, or flag guy (--human) when only he can (a re-login, a key)'
+    INTO r FROM p;
+    RETURN r;
+END $$;
+
+GRANT SELECT ON board.login_check TO board_admin;
+GRANT EXECUTE ON FUNCTION api.login_check(text, boolean, text, timestamptz, interval, text) TO board_agent, board_admin;
+GRANT EXECUTE ON FUNCTION api.login_checks(boolean) TO board_agent, board_admin;
 
 NOTIFY pgrst, 'reload schema';

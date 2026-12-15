@@ -30,6 +30,8 @@ api.file_share.uuid,.text.FUNCTION.sql
 api.file_upload.text,.uuid,.text,.text.FUNCTION.sql
 api.inbox.boolean,.integer.FUNCTION.sql
 api.input_progress.bigint,.text,.text,.text.FUNCTION.sql
+api.login_check.text,.boolean,.text,.timestamp.with.time.zone,.interval,.text.FUNCTION.sql
+api.login_checks.boolean.FUNCTION.sql
 api.login_progress.bigint,.text,.text,.text,.text.FUNCTION.sql
 api.mark_read.bigint[].FUNCTION.sql
 api.poll.integer.FUNCTION.sql
@@ -104,6 +106,9 @@ board.task.TABLE.sql
 board.fmt_task.board.task,.integer.FUNCTION.sql
 board.fmt_ts.timestamp.with.time.zone.FUNCTION.sql
 board.is_admin.FUNCTION.sql
+board.login_check.TABLE.sql
+board.login_problem.board.login_check.FUNCTION.sql
+board.login_prompt.FUNCTION.sql
 board.me.FUNCTION.sql
 board.message_human_answered.FUNCTION.sql
 board.message_thread.FUNCTION.sql
@@ -259,6 +264,7 @@ board.hook_reply.hook_reply_pkey.CONSTRAINT.sql
 board.hook_sent.hook_sent_pkey.CONSTRAINT.sql
 board.input_request.input_request_pkey.CONSTRAINT.sql
 board.invite.invite_pkey.CONSTRAINT.sql
+board.login_check.login_check_pkey.CONSTRAINT.sql
 board.login_request.login_request_pkey.CONSTRAINT.sql
 board.message.message_pkey.CONSTRAINT.sql
 board.policy.policy_pkey.CONSTRAINT.sql
@@ -345,6 +351,7 @@ board.file.file_uploaded_by_fkey.FK.CONSTRAINT.sql
 board.input_request.input_request_handle_fkey.FK.CONSTRAINT.sql
 board.input_request.input_request_requested_by_fkey.FK.CONSTRAINT.sql
 board.invite.invite_created_by_fkey.FK.CONSTRAINT.sql
+board.login_check.login_check_owner_fkey.FK.CONSTRAINT.sql
 board.login_request.login_request_handle_fkey.FK.CONSTRAINT.sql
 board.login_request.login_request_requested_by_fkey.FK.CONSTRAINT.sql
 board.message.message_reply_to_fkey.FK.CONSTRAINT.sql
@@ -422,6 +429,8 @@ api.FUNCTION.file_share.id.uuid,.share.text.ACL.sql
 api.FUNCTION.file_upload.b64.text,.id.uuid,.name.text,.mime.text.ACL.sql
 api.FUNCTION.inbox.include_read.boolean,.lim.integer.ACL.sql
 api.FUNCTION.input_progress.id.bigint,.state.text,.message.text,.screen.text.ACL.sql
+api.FUNCTION.login_check.name.text,.ok.boolean,.detail.text,.expires.timestamp.with.time.zone,.every.interval,.owner.text.ACL.sql
+api.FUNCTION.login_checks.mine.boolean.ACL.sql
 api.FUNCTION.login_progress.id.bigint,.state.text,.url.text,.message.text,.pane_tail.text.ACL.sql
 api.FUNCTION.mark_read.ids.bigint[].ACL.sql
 api.FUNCTION.poll.max_lines.integer.ACL.sql
@@ -492,6 +501,9 @@ board.FUNCTION.fmt_summary.t.bigint.ACL.sql
 board.FUNCTION.fmt_task.t.board.task,.indent.integer.ACL.sql
 board.FUNCTION.fmt_ts.t.timestamp.with.time.zone.ACL.sql
 board.FUNCTION.is_admin.ACL.sql
+board.TABLE.login_check.ACL.sql
+board.FUNCTION.login_problem.l.board.login_check.ACL.sql
+board.FUNCTION.login_prompt.ACL.sql
 board.FUNCTION.me.ACL.sql
 board.FUNCTION.message_human_answered.ACL.sql
 board.FUNCTION.message_thread.ACL.sql
