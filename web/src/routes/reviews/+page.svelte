@@ -5,6 +5,7 @@
 	import ReviewGraph from '#lib/ReviewGraph.svelte';
 	import ReviewTaskTable from '#lib/ReviewTaskTable.svelte';
 	import ReviewGroupTable from '#lib/ReviewGroupTable.svelte';
+	import { RISK_HELP, factTitle } from '#lib/reviewFacts.ts';
 
 	type R = { id: number; agent: string; repo: string; repo_name: string; branch: string; base: string; title: string; status: string;
 		rev: number; adds: number; dels: number; files: number; open_comments: number; created_at: string; updated_at: string;
@@ -180,8 +181,8 @@
 					<td class="num"><a href="/reviews/{r.id}">{r.id}</a></td>
 					<td class="title"><a href="/reviews/{r.id}">{r.title}</a></td>
 					<td><span class="badge s-{r.status}">{label[r.status]}</span></td>
-					<td>{#if r.risk}<span class="badge r-{r.risk}">{r.risk}</span>{/if}</td>
-					<td class="wrapc small">{(r.facts ?? []).join(', ')}</td>
+					<td>{#if r.risk}<span class="badge r-{r.risk}" title={RISK_HELP[r.risk]}>{r.risk}</span>{/if}</td>
+					<td class="wrapc small">{#each r.facts ?? [] as fa, i}{#if i}, {/if}<span class="fact" title={factTitle(fa)}>{fa}</span>{/each}</td>
 					<td class="num" title={isSup(r) ? 'replaced by ' + (r.superseded_by ?? []).map((x) => '!' + x).join(' ') : ''}>{#if isSup(r)}{#each r.superseded_by ?? [] as x, i}{#if i} {/if}<a href="/reviews/{x}">!{x}</a>{/each}{:else if (r.superseded_share ?? 0) > 0}{Math.round((r.superseded_share ?? 0) * 100)}%{/if}</td>
 					<td>{#if pre[r.id]}<a class="badge pv-{pre[r.id].verdict}" class:stale={pre[r.id].stale} href="/reviews/{r.id}#prereview"
 						title="{pre[r.id].note}{pre[r.id].stale ? '\n\n(the group changed since: a new pre-review is due)' : ''}">{pre[r.id].verdict}{pre[r.id].stale ? ' ⟳' : ''}</a>{/if}</td>
@@ -241,4 +242,5 @@
 	.r-high { background: #ffebe9; color: #a40e26; font-weight: 600; } .r-medium { background: #fff4d6; color: #7a5200; } .r-low { background: #dafbe1; color: #1a7f37; }
 	.s-open { background: #fff4d6; color: #7a5200; } .s-approved { background: #dafbe1; color: #1a7f37; }
 	.s-changes { background: #ffebe9; color: #a40e26; } .s-merged { background: #ece4ff; color: #5a32a3; }
+	.fact { text-decoration: underline dotted; text-underline-offset: 2px; cursor: help; }
 </style>
