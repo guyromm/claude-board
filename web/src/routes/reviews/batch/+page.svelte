@@ -53,12 +53,11 @@
 	});
 	// the batch is fixed once loaded: a review stays on screen after it is decided (its badge changes), so nothing jumps
 	// repo '*' = every repo (guy 11-26: most repos have one open review at a time, so per-repo batches stay empty);
-	// ordered by repo, then id, with the repo shown on each review
+	// the repo is shown on each review
 	const ALL = '*';
-	// picked ids (?ids=) keep the order they were given in (guy 12-08: /reviews By task walks task by task)
-	const batch = $derived(repo === ALL ? [...small].sort(ids.length ? (a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)
-		: (a, b) => a.repo_name.localeCompare(b.repo_name) || a.id - b.id)
-		: small.filter((r) => r.repo_name === repo));
+	// always chronological, oldest first (guy 12-15: "reviews in succession ... should be chronological"; review ids are given
+	// in submission order, so a shared-code review comes before the apps rebuilt from it). Replaces 12-08's given-order rule.
+	const batch = $derived((repo === ALL ? [...small] : small.filter((r) => r.repo_name === repo)).sort((a, b) => a.id - b.id));
 	const repoLabel = $derived(repo === ALL ? 'all repos' : repo);
 	let decided = $state<Record<number, string>>({});
 	const views: Record<number, View> = {};
