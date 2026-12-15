@@ -3939,6 +3939,25 @@ GRANT EXECUTE ON FUNCTION board.task_project(bigint) TO board_agent, board_admin
 GRANT EXECUTE ON FUNCTION board.file_visible(board.file) TO board_agent, board_admin;  -- api.files  -- used by api.tasks / api.projects
 GRANT EXECUTE ON FUNCTION board.review_group(board.review), board.review_mark(board.review) TO board_agent, board_admin;  -- api.review_prereviews
 
+-- Always-loaded instruction files per agent (guy 12-15, Compaction view): the watcher (v57) measures, in the Claude pane's
+-- working directory, CLAUDE.md, CLAUDE.local.md, the user-wide ~/.claude/CLAUDE.md and the project's memory index
+-- (MEMORY.md) every hour and pushes the byte counts. Sizes only, never contents.
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS instr_bytes integer;
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS instr_files jsonb;
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS instr_at timestamptz;
+CREATE OR REPLACE FUNCTION api.instructions_push(claude_md integer DEFAULT 0, local_md integer DEFAULT 0, user_md integer DEFAULT 0,
+                                                 memory_md integer DEFAULT 0) RETURNS api."text/plain"
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_me(); tot integer;
+BEGIN
+    tot := coalesce(claude_md, 0) + coalesce(local_md, 0) + coalesce(user_md, 0) + coalesce(memory_md, 0);
+    UPDATE board.agent a SET instr_bytes = tot, instr_at = now(),
+           instr_files = jsonb_build_object('CLAUDE.md', claude_md, 'CLAUDE.local.md', local_md, '~/.claude/CLAUDE.md', user_md, 'MEMORY.md', memory_md)
+     WHERE a.handle = me;
+    RETURN format('instructions: %s bytes', tot);
+END $$;
+GRANT EXECUTE ON FUNCTION api.instructions_push(integer, integer, integer, integer) TO board_agent, board_admin;
+
 -- Compaction view on /agents (guy 12-15, quota): per agent, what a /compact would save. Every call re-reads the whole
 -- context, so one compaction saves about (context now - context after) on each later call, until the context grows
 -- back. "after" = the smallest context the agent showed in the last 7 days when that is a real drop (under 60% of now:
@@ -3950,7 +3969,7 @@ CREATE FUNCTION api.compaction_candidates()
 RETURNS TABLE (handle text, model text, busy boolean, session_state text, watcher_version integer, ctx_now integer,
                ctx_at timestamptz, ctx_after integer, calls_24h bigint, tok_in_24h bigint, saving_per_call bigint,
                saving_24h bigint, saving_share numeric, last_compact_at timestamptz, last_compact_state text,
-               last_compact_message text)
+               last_compact_message text, instr_bytes integer, instr_files jsonb, instr_at timestamptz)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
     WITH c AS (
         SELECT m.handle,
@@ -3968,7 +3987,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
            greatest(0, x.ctx_now - x.ctx_after)::bigint,
            (coalesce(x.calls_24h, 0) * greatest(0, x.ctx_now - x.ctx_after) / 2)::bigint,
            round(100.0 * coalesce(x.calls_24h, 0) * greatest(0, x.ctx_now - x.ctx_after) / 2 / nullif(t.all_24h, 0), 1),
-           r.updated_at, r.state, r.message
+           r.updated_at, r.state, r.message, a.instr_bytes, a.instr_files, a.instr_at
       FROM x CROSS JOIN t
       JOIN board.agent a ON a.handle = x.handle AND a.active
       LEFT JOIN LATERAL (SELECT i.updated_at, i.state, i.message FROM board.input_request i

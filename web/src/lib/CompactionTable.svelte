@@ -12,14 +12,19 @@
 	type Row = { handle: string; model: string | null; busy: boolean | null; session_state: string | null; watcher_version: number | null;
 		ctx_now: number; ctx_at: string; ctx_after: number; calls_24h: number; tok_in_24h: number; saving_per_call: number;
 		saving_24h: number; saving_share: number | null; last_compact_at: string | null; last_compact_state: string | null;
-		last_compact_message: string | null };
+		last_compact_message: string | null; instr_bytes: number | null; instr_files: Record<string, number> | null; instr_at: string | null };
 	let rows = $state<Row[]>([]);
 	let error = $state('');
 	let sending = $state<Record<string, boolean>>({});
 	const load = () => api<Row[]>('/rpc/compaction_candidates').then((r) => (rows = r.data)).catch((e) => (error = e.message));
 	$effect(() => { load(); return every(30_000, load); });
 
-	type K = 'handle' | 'model' | 'state' | 'ctx' | 'after' | 'per_call' | 'calls' | 'tok' | 'saving' | 'share' | 'last';
+	type K = 'handle' | 'model' | 'state' | 'instr' | 'instr24' | 'ctx' | 'after' | 'per_call' | 'calls' | 'tok' | 'saving' | 'share' | 'last';
+	// always-loaded instruction files (guy 12-15): bytes from the watcher (v57), ~4 bytes per token; re-read on every call
+	const instrTok = (r: Row) => r.instr_bytes == null ? null : Math.round(r.instr_bytes / 4);
+	const instr24 = (r: Row) => r.instr_bytes == null ? null : Math.round(r.instr_bytes / 4) * r.calls_24h;
+	const instrTitle = (r: Row) => r.instr_files ? Object.entries(r.instr_files).filter(([, b]) => b > 0).map(([f, b]) => `${f}: ${(b / 1024).toFixed(1)} KB`).join('\n')
+		+ (r.instr_at ? `\nmeasured ${ago(r.instr_at)}` : '') : 'not reported yet (watcher v57)';
 	type S = { k: K; desc: boolean };
 	const DEFAULT: S[] = [{ k: 'saving', desc: true }];
 	const parse = (v: string | null): S[] | null => {
@@ -27,7 +32,7 @@
 		const out = v.split(',').map((x) => x.split('.')).filter(([k]) => k in names).map(([k, d]) => ({ k: k as K, desc: d !== 'a' }));
 		return out.length ? out : null;
 	};
-	const names: Record<K, string> = { handle: 'agent', model: 'model', state: 'state', ctx: 'context now', after: 'after (est.)',
+	const names: Record<K, string> = { handle: 'agent', model: 'model', state: 'state', instr: 'CLAUDE.md etc.', instr24: 'instructions read 24 h', ctx: 'context now', after: 'after (est.)',
 		per_call: 'saving / call', calls: 'calls 24 h', tok: 'tokens read 24 h', saving: 'projected saving 24 h', share: '% of all', last: 'last compact' };
 	let sorts = $state<S[]>(parse(page.url.searchParams.get('csort')) ?? DEFAULT);
 	let touched = $state(!!page.url.searchParams.get('csort'));
@@ -38,6 +43,7 @@
 	});
 	const stateOf = (r: Row) => r.session_state && r.session_state !== 'ok' ? r.session_state : r.busy ? 'working' : r.busy === false ? 'idle' : '?';
 	const val = (r: Row, k: K): number | string => k === 'handle' ? r.handle : k === 'model' ? r.model ?? '' : k === 'state' ? stateOf(r)
+		: k === 'instr' ? r.instr_bytes ?? -1 : k === 'instr24' ? instr24(r) ?? -1
 		: k === 'ctx' ? r.ctx_now : k === 'after' ? r.ctx_after : k === 'per_call' ? r.saving_per_call : k === 'calls' ? r.calls_24h
 		: k === 'tok' ? r.tok_in_24h : k === 'saving' ? r.saving_24h : k === 'share' ? r.saving_share ?? 0 : r.last_compact_at ?? '';
 	const natural = (k: K) => !(k === 'handle' || k === 'model' || k === 'state');
@@ -67,7 +73,8 @@
 		catch (e) { alert((e as Error).message); }
 		finally { sending[r.handle] = false; }
 	}
-	const cols: [K, string, boolean][] = [['handle', 'Agent', false], ['model', 'Model', false], ['state', 'State', false], ['ctx', 'Context now', true],
+	const cols: [K, string, boolean][] = [['handle', 'Agent', false], ['model', 'Model', false], ['state', 'State', false],
+		['instr', 'CLAUDE.md etc.', true], ['instr24', 'Instructions read 24 h', true], ['ctx', 'Context now', true],
 		['after', 'After (est.)', true], ['per_call', 'Saving / call', true], ['calls', 'Calls 24 h', true], ['tok', 'Tokens read 24 h', true],
 		['saving', 'Projected saving 24 h', true], ['share', '% of all agents', true], ['last', 'Last compact', false]];
 </script>
@@ -78,7 +85,9 @@
 <p class="muted small">Every call re-reads the whole context. <b>Saving / call</b> = context now − the expected context after compacting (the agent's
 	own low point in the last 7 days when it dropped that far before, else 80k, the typical size right after a compaction).
 	<b>Projected saving 24 h</b> = last 24 h's calls × saving per call × ½ (the context grows back over the day). <b>Compact</b> types
-	<code>/compact</code> into the session once it is idle (watcher v54+). Click headers to sort; more headers add sort keys; click again to flip.</p>
+	<code>/compact</code> into the session once it is idle (watcher v54+). <b>CLAUDE.md etc.</b> = the always-loaded files (CLAUDE.md,
+	CLAUDE.local.md, ~/.claude/CLAUDE.md, the memory index; hover for each) in KB and ≈ tokens; <b>Instructions read 24 h</b> = those tokens ×
+	calls 24 h (watcher v57+, hourly). Click headers to sort; more headers add sort keys; click again to flip.</p>
 <div class="wrap panel">
 <table>
 	<thead><tr>{#each cols as [k, label, num]}<th class:num><button class="sort" onclick={() => sortBy(k)}>{label}{mark(k)}</button></th>{/each}<th></th></tr></thead>
@@ -88,6 +97,8 @@
 			<td class="mono"><a href="/agents#agent-{r.handle}">{r.handle}</a></td>
 			<td class="small">{r.model ? modelName(r.model) : ''}</td>
 			<td class="small">{stateOf(r)}</td>
+			<td class="num" title={instrTitle(r)}>{r.instr_bytes == null ? '–' : `${(r.instr_bytes / 1024).toFixed(1)} KB`}<span class="muted small">{instrTok(r) == null ? '' : ` ${fmt(instrTok(r)!)}`}</span></td>
+			<td class="num">{instr24(r) == null ? '–' : fmt(instr24(r)!)}</td>
 			<td class="num" title="as of {ago(r.ctx_at)}">{fmt(r.ctx_now)}</td>
 			<td class="num muted">{fmt(r.ctx_after)}</td>
 			<td class="num">{fmt(r.saving_per_call)}</td>
