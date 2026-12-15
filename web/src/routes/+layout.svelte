@@ -79,6 +79,7 @@
 		{ href: '/banter', label: 'Banter', key: 'b' },
 		{ href: '/load', label: 'Load', key: 'l' },
 		{ href: '/usage', label: 'Usage', key: 'u' },
+		{ href: '/summary', label: 'Summary', key: 's' }, // live summary of guy's chat with board (guy 12-15)
 		{ href: '/compose', label: 'Compose' }
 	];
 	const adminNav = [
