@@ -23,8 +23,9 @@
 	// review triage (guy 12-15, #1011): facts and risk from the rule-based classifier; superseded by later live reviews
 	const RISK = ['high', 'medium', 'low'];
 	const riskOf = (r: Row) => (r.risk ? RISK.indexOf(r.risk) : 3);
-	const supOf = (r: Row) => ((r.superseded_by?.length ?? 0) > 0 ? 0 : (r.superseded_share ?? 0) >= 0.5 ? 1 : 2);
-	const SUP = ['superseded (≥90% replaced later)', 'mostly rewritten later (50-90%)', 'current'];
+	// current first (guy 12-15: "order /reviews by current first, then by volume of changed lines")
+	const supOf = (r: Row) => ((r.superseded_by?.length ?? 0) > 0 ? 2 : (r.superseded_share ?? 0) >= 0.5 ? 1 : 0);
+	const SUP = ['current', 'mostly rewritten later (50-90%)', 'superseded (≥90% replaced later)'];
 	// the main kind: the first fact in this order (the riskiest first)
 	const KINDS = ['destructive', 'secrets', 'permissions', 'agent-client', 'migration', 'schema', 'config', 'api', 'worker', 'extension', 'code',
 		'frontend', 'deps', 'tests', 'instructions', 'docs', 'generated'];
@@ -89,7 +90,8 @@
 	type K = string; // 'f:<field>' | 'open' | 'all' | 'adds' | 'dels' | 'files' | 'updated' | 'lines'
 	type S = { k: K; desc: boolean };
 	// default (guy 12-10): pre-approved groups first, then the most lines
-	const DEFAULT: S[] = [{ k: 'appr', desc: true }, { k: 'lines', desc: true }];
+	// default (guy 12-15): current reviews first, then the most changed lines (was: pre-approved first; pre-reviews stopped 12-15)
+	const DEFAULT: S[] = [{ k: 'f:sup', desc: false }, { k: 'lines', desc: true }];
 	let sorts = $state<S[]>(gsort?.length ? gsort : DEFAULT);
 	// the default is only a starting order: the first header click REPLACES it (as ReviewTaskTable does); later clicks add
 	// keys. Appending to the default made a click look dead, since 'lines' already orders nearly every row (guy 12-13).
@@ -144,7 +146,7 @@
 	<span>Sorted by <b>{sorts.length ? sorts.map((x) => colName(x.k) + (x.desc ? ' ↓' : ' ↑')).join(', then ') : 'the group fields'}</b></span>
 	<button class="linkish" onclick={() => (sorts = [{ k: 'open', desc: true }])}>most open first</button>
 	<button class="linkish" onclick={() => { sorts = [{ k: 'lines', desc: true }]; touched = true; }}>most lines first</button>
-	<button class="linkish" onclick={() => { sorts = DEFAULT; touched = false; }}>pre-approved first, most lines</button>
+	<button class="linkish" onclick={() => { sorts = DEFAULT; touched = false; }}>current first, most lines (default)</button>
 	<button class="linkish" onclick={() => (sorts = [])}>by the group fields</button>
 	<span class="muted">· {sorted.length} group{sorted.length === 1 ? '' : 's'}, {totalOpen} open review{totalOpen === 1 ? '' : 's'}</span>
 </div>
