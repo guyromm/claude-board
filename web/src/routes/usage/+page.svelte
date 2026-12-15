@@ -105,6 +105,81 @@
 		return b.at.localeCompare(a.at);
 	}));
 	let showAll = $state(false);
+
+	// ---- per-agent stacked bars (guy 12-15): each day's rise of the weekly %, split by each agent's estimated share.
+	// The quota is reported per subscription only, so the split is an estimate from the watchers' token counts
+	// (api.usage_agents): tokens read are mostly cache reads (weight 0.1), tokens written weigh 5, as in API prices.
+	type UA = { handle: string; day: string; tok_in: number; tok_out: number; calls: number };
+	let ua = $state<UA[]>([]);
+	$effect(() => {
+		if (!sel) return;
+		api<UA[]>(`/rpc/usage_agents?account=${sel.account_uuid}&since=${new Date(t0).toISOString()}`)
+			.then((r) => (ua = r.data.map((x) => ({ ...x, tok_in: Number(x.tok_in), tok_out: Number(x.tok_out), calls: Number(x.calls) }))))
+			.catch(() => (ua = []));
+	});
+	const cost = (x: { tok_in: number; tok_out: number }) => x.tok_in * 0.1 + x.tok_out * 5;
+	// the weekly % at time t: the last sample at or before t in this week (0 at the week's start)
+	const pctAt = (t: number) => { let v = 0; for (const p of weekPts) { if (+new Date(p.at) <= t) v = p.weekly_pct!; else break; } return v; };
+	const SERIES = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948'];
+	const OTHER = '#9a9a92', NONE = '#d4d4ce';
+	const days = $derived.by(() => {
+		const out: { day: string; t: number; rise: number; parts: { h: string; v: number }[]; known: boolean }[] = [];
+		for (let t = t0; t < Math.min(t1, Date.now()); t += 864e5) {
+			const day = new Date(t).toISOString().slice(0, 10);
+			const rise = Math.max(0, pctAt(Math.min(t + 864e5, Date.now())) - pctAt(t));
+			// day buckets from the API are UTC dates; the week's days start at the reset time, so take the UTC date the day mostly covers
+			const mid = new Date(t + 432e5).toISOString().slice(0, 10);
+			const rs = ua.filter((x) => x.day === mid);
+			const tot = rs.reduce((a, x) => a + cost(x), 0);
+			out.push({ day, t, rise, known: tot > 0, parts: tot > 0 ? rs.map((x) => ({ h: x.handle, v: (rise * cost(x)) / tot })) : [] });
+		}
+		return out;
+	});
+	// agents ranked by their estimated share of the week; the top 8 get a colour, the rest are "other" (one grey)
+	const byAgent = $derived.by(() => {
+		const m = new Map<string, { h: string; v: number; tok_in: number; tok_out: number; calls: number }>();
+		for (const d of days) for (const p of d.parts) { const a = m.get(p.h) ?? { h: p.h, v: 0, tok_in: 0, tok_out: 0, calls: 0 }; a.v += p.v; m.set(p.h, a); }
+		for (const x of ua) { const a = m.get(x.handle); if (a) { a.tok_in += x.tok_in; a.tok_out += x.tok_out; a.calls += x.calls; } }
+		return [...m.values()].sort((a, b) => b.v - a.v);
+	});
+	const colorOf = $derived(Object.fromEntries(byAgent.map((a, i) => [a.h, i < 8 ? SERIES[i] : OTHER])));
+	const stack = (d: { parts: { h: string; v: number }[] }) => {
+		const top = byAgent.slice(0, 8).map((a) => a.h);
+		const segs = top.map((h) => ({ h, v: d.parts.find((p) => p.h === h)?.v ?? 0 })).filter((x) => x.v > 0);
+		const o = d.parts.filter((p) => !top.includes(p.h)).reduce((a, p) => a + p.v, 0);
+		return o > 0 ? [...segs, { h: 'other', v: o }] : segs;
+	};
+	const BW = 760, BH = 220, BL = 40, BB = 20;
+	const maxRise = $derived(Math.max(5, ...days.map((d) => d.rise)));
+	const yMax = $derived(Math.ceil(maxRise / 5) * 5);
+	const by = (v: number) => 8 + (1 - v / yMax) * (BH - BB - 8);
+	const slot = $derived((BW - BL - 8) / 7);
+	let btip = $state<{ day: string; rise: number; segs: { h: string; v: number }[]; known: boolean } | null>(null);
+	// per-agent table: every column sorts, multi-key, in the URL (?asort=share.d,agent.a)
+	type AK = 'agent' | 'share' | 'pct' | 'read' | 'written' | 'calls';
+	const AKEYS: AK[] = ['agent', 'share', 'pct', 'read', 'written', 'calls'];
+	const anames: Record<AK, string> = { agent: 'agent', share: 'share of the week', pct: 'quota % (est.)', read: 'tokens read', written: 'tokens written', calls: 'model calls' };
+	const asorts = $derived.by<{ k: AK; desc: boolean }[]>(() => {
+		const v = (q.get('asort') ?? '').split(',').map((x) => x.split('.')).filter(([k]) => (AKEYS as string[]).includes(k)).map(([k, d]) => ({ k: k as AK, desc: d !== 'a' }));
+		return v.length ? v : [{ k: 'share', desc: true }];
+	});
+	const atouched = $derived(q.has('asort'));
+	const setA = (l: { k: AK; desc: boolean }[] | null) => setParams({ asort: l ? l.map((x) => `${x.k}.${x.desc ? 'd' : 'a'}`).join(',') : '' });
+	function asortBy(k: AK) {
+		const i = asorts.findIndex((x) => x.k === k);
+		if (!atouched) setA([{ k, desc: k !== 'agent' }]);
+		else if (i >= 0) setA(asorts.map((x) => (x.k === k ? { ...x, desc: !x.desc } : x)));
+		else setA([...asorts, { k, desc: k !== 'agent' }]);
+	}
+	const amark = (k: AK) => { const i = asorts.findIndex((x) => x.k === k); return i < 0 ? '' : ` ${asorts.length > 1 ? i + 1 : ''}${asorts[i].desc ? '▾' : '▴'}`; };
+	const weekRise = $derived(days.reduce((a, d) => a + (d.known ? d.rise : 0), 0));
+	const aval = (a: (typeof byAgent)[number], k: AK): number | string => k === 'agent' ? a.h : k === 'share' || k === 'pct' ? a.v : k === 'read' ? a.tok_in : k === 'written' ? a.tok_out : a.calls;
+	const arows = $derived([...byAgent].sort((a, b) => {
+		for (const { k, desc } of asorts) { const x = aval(a, k), y = aval(b, k);
+			const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y)); if (c) return desc ? -c : c; }
+		return 0;
+	}));
+	const big = (n: number) => n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(0) + 'k' : String(n);
 </script>
 
 <div class="head">
@@ -165,6 +240,55 @@
 		</svg>
 		<div class="small legend"><span class="sw even"></span>even pace (100% at the reset) <span class="sw cur lv-{sel.level ?? 'none'}"></span>used
 			{#if tip}<span class="tipx">{when(tip.at)} · {pct(tip.weekly_pct, 1)} weekly · {pct(tip.session_pct, 1)} 5-hour · by {tip.handle}</span>{/if}</div>
+	</div>
+
+	<h2>Per agent <span class="muted small">each day's rise of the weekly quota, split by each agent's estimated share</span></h2>
+	<div class="panel chart">
+		<svg viewBox="0 0 {BW} {BH}" role="img" aria-label="daily quota used, stacked by agent" onpointerleave={() => (btip = null)}>
+			{#each [0, 0.25, 0.5, 0.75, 1] as f (f)}
+				<line x1={BL} x2={BW - 8} y1={by(yMax * f)} y2={by(yMax * f)} class="grid" />
+				<text x={BL - 5} y={by(yMax * f) + 3} class="ax" text-anchor="end">{(yMax * f).toFixed(yMax < 20 ? 1 : 0)}%</text>
+			{/each}
+			{#each days as d, i (d.day)}
+				{@const x = BL + i * slot + slot * 0.18}
+				{@const w = slot * 0.64}
+				{@const segs = d.known ? stack(d) : [{ h: 'not attributed', v: d.rise }]}
+				<g role="presentation" onpointerenter={() => (btip = { day: d.day, rise: d.rise, segs, known: d.known })}>
+					<rect x={BL + i * slot} y="0" width={slot} height={BH - BB} fill="transparent" />
+					{#each segs as sg, j (sg.h)}
+						{@const below = segs.slice(0, j).reduce((a, z) => a + z.v, 0)}
+						{@const y0 = by(below)}
+						{@const y1 = by(below + sg.v)}
+						<rect {x} y={y1 + (j ? 0 : 0)} width={w} height={Math.max(0, y0 - y1 - (j < segs.length - 1 ? 0 : 0) - 2 * (y0 - y1 > 3 ? 1 : 0)) }
+							rx={j === segs.length - 1 ? 3 : 0} fill={d.known ? (sg.h === 'other' ? OTHER : colorOf[sg.h] ?? OTHER) : NONE} />
+					{/each}
+					<text x={x + w / 2} y={BH - 4} class="ax" text-anchor="middle">{d.day.slice(5)}</text>
+				</g>
+			{/each}
+		</svg>
+		<div class="small legend">
+			{#each byAgent.slice(0, 8) as a (a.h)}<span><span class="blk" style="background:{colorOf[a.h]}"></span>{a.h}</span>{/each}
+			{#if byAgent.length > 8}<span><span class="blk" style="background:{OTHER}"></span>other ({byAgent.length - 8})</span>{/if}
+			{#if days.some((d) => !d.known && d.rise > 0)}<span><span class="blk" style="background:{NONE}"></span>not attributed (no per-agent counts that day)</span>{/if}
+		</div>
+		{#if btip}<div class="small tipbox"><b>{btip.day}</b> · {btip.rise.toFixed(1)}% of the weekly quota{#if btip.known}:
+			{#each [...btip.segs].reverse() as sg, i (sg.h)}{#if i}, {/if}{sg.h} {sg.v.toFixed(1)}%{/each}{/if}</div>{/if}
+		<p class="small muted">The quota is reported per subscription, not per agent: each day's rise is split by the agents' token counts,
+			weighting tokens read 0.1 (mostly cache reads) and tokens written 5, as the API prices them. An estimate; the per-agent counts start 12-14.</p>
+	</div>
+	<p class="small">Sorted by <b>{asorts.map((x) => anames[x.k] + (x.desc ? ' ↓' : ' ↑')).join(', then ')}</b>
+		{#if atouched}· <button class="link" onclick={() => setA(null)}>reset</button>{/if}</p>
+	<div class="tw">
+		<table>
+			<thead><tr>{#each AKEYS as k (k)}<th class:l={k === 'agent'}><button class="sort" onclick={() => asortBy(k)}>{anames[k]}{amark(k)}</button></th>{/each}</tr></thead>
+			<tbody>
+				{#each arows as a (a.h)}
+					<tr><td class="l"><span class="blk" style="background:{colorOf[a.h]}"></span><a href="/agents#agent-{a.h}">{a.h}</a></td>
+						<td>{weekRise ? ((a.v / weekRise) * 100).toFixed(1) : '–'}%</td><td>{a.v.toFixed(2)}%</td>
+						<td>{big(a.tok_in)}</td><td>{big(a.tok_out)}</td><td>{a.calls.toLocaleString('en')}</td></tr>
+				{/each}
+			</tbody>
+		</table>
 	</div>
 
 	<h2>Samples <span class="muted small">{pts.length}</span></h2>
@@ -228,4 +352,6 @@
 	.l { text-align: left; }
 	.sort { all: unset; cursor: pointer; font-weight: 600; white-space: nowrap; }
 	button.link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font-size: inherit; }
+	.blk { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 0.3rem; vertical-align: -1px; }
+	.tipbox { font-family: var(--mono); padding: 0.2rem 0.3rem; }
 </style>

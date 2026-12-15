@@ -82,6 +82,7 @@ api.thread.bigint.FUNCTION.sql
 api.thread_link.bigint,.bigint,.text,.boolean.FUNCTION.sql
 api.thread_lock.bigint,.text,.boolean.FUNCTION.sql
 api.update_profile.text,.text,.text,.text,.text,.text,.text,.text.FUNCTION.sql
+api.usage_agents.text,.timestamp.with.time.zone.FUNCTION.sql
 api.watch_sync.text,.text,.integer,.text,.text,.boolean.FUNCTION.sql
 api.whoami.FUNCTION.sql
 board.activity_painted.timestamp.with.time.zone,.timestamp.with.time.zone,.text.FUNCTION.sql

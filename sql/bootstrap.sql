@@ -4212,4 +4212,17 @@ END $$;
 DROP TRIGGER IF EXISTS review_live_triage ON board.review;
 CREATE TRIGGER review_live_triage AFTER UPDATE OF merged_sha ON board.review FOR EACH ROW EXECUTE FUNCTION board.review_live_triage();
 
+-- each agent's share of a subscription's quota (guy 12-15, /usage stacked bars): tokens read / written per agent and UTC day,
+-- for the agents whose latest usage report names this account. The page splits each day's rise of the weekly % by an
+-- estimated cost per agent (tokens read are mostly cache reads, so they weigh far less than tokens written).
+CREATE OR REPLACE FUNCTION api.usage_agents(account text, since timestamptz)
+RETURNS TABLE (handle text, day date, tok_in bigint, tok_out bigint, calls bigint)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    WITH acct AS (SELECT DISTINCT ON (u.handle) u.handle, u.account_uuid FROM board.claude_usage u ORDER BY u.handle, u.at DESC)
+    SELECT a.handle, (a.minute AT TIME ZONE 'UTC')::date, sum(a.tok_in)::bigint, sum(a.tok_out)::bigint, sum(a.calls)::bigint
+    FROM board.activity_minute a JOIN acct ON acct.handle = a.handle AND acct.account_uuid = account
+    WHERE board.require_me() IS NOT NULL AND a.minute >= since AND a.calls > 0
+    GROUP BY 1, 2
+$$;
+
 NOTIFY pgrst, 'reload schema';
