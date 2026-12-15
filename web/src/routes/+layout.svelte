@@ -79,6 +79,7 @@
 		{ href: '/banter', label: 'Banter', key: 'b' },
 		{ href: '/load', label: 'Load', key: 'l' },
 		{ href: '/usage', label: 'Usage', key: 'u' },
+		{ href: '/summary', label: 'Summary', key: 's' }, // live summary of guy's chat with board (guy 12-15)
 		{ href: '/compose', label: 'Compose' }
 	];
 	const adminNav = [
@@ -89,6 +90,11 @@
 	// (event.code), so they work in any keyboard layout (Hebrew too). Not accesskey: Firefox wants
 	// Alt+Shift there, which is also a common layout-switch chord, and it matches the typed character.
 	const shortcut = (e: KeyboardEvent) => {
+		// Ctrl/Cmd+Enter in any textarea inside a form submits that form (guy 12-15: task notes; one rule for every form).
+		// Textareas with their own handler call preventDefault first and are left alone.
+		if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.defaultPrevented && e.target instanceof HTMLTextAreaElement && e.target.form) {
+			e.preventDefault(); e.target.form.requestSubmit(); return;
+		}
 		if (!e.altKey || e.ctrlKey || e.metaKey || !session.current || e.defaultPrevented) return;
 		const k = e.code.startsWith('Key') ? e.code.slice(3).toLowerCase() : '';
 		const n = [...nav, ...(session.current.is_admin ? adminNav : [])].find((x) => x.key === k);

@@ -254,7 +254,7 @@ CREATE INDEX IF NOT EXISTS input_request_handle_idx ON board.input_request (hand
 -- v35 (guy 12-06, degoogle at a prompt with no numbered options): type = a line typed straight into the screen that
 -- hides Claude's input line, then Enter; enter = Enter alone
 ALTER TABLE board.input_request DROP CONSTRAINT IF EXISTS input_request_kind_check;
-ALTER TABLE board.input_request ADD CONSTRAINT input_request_kind_check CHECK (kind IN ('choice', 'text', 'escape', 'type', 'enter', 'model'));
+ALTER TABLE board.input_request ADD CONSTRAINT input_request_kind_check CHECK (kind IN ('choice', 'text', 'escape', 'type', 'enter', 'model', 'compact'));
 
 -- one row per thread that was summarized or prompted for; written by api.summarize and api.poll
 CREATE TABLE IF NOT EXISTS board.thread_summary (
@@ -1289,7 +1289,10 @@ BEGIN
         END IF;
     END IF;
     -- the PM also pre-reviews review groups (guy 12-08), one group at a time
-    IF me = (SELECT pm FROM board.policy) THEN plines := concat_ws(E'\n', plines, board.prereview_prompt()); END IF;
+    -- pre-review prompts stopped by guy 12-15 (quota: 905 of 910 verdicts were approve); policy.prereview_enabled turns them back on
+    -- central login health (guy 12-15, #65/30): each failing / overdue / expiring login once
+    IF me = (SELECT pm FROM board.policy) THEN plines := concat_ws(E'\n', plines, board.login_prompt()); END IF;
+    IF me = (SELECT pm FROM board.policy) AND (SELECT prereview_enabled FROM board.policy) THEN plines := concat_ws(E'\n', plines, board.prereview_prompt()); END IF;
     -- the PM's weekly audit of the owners' verdicts (#735): model judgment over the judges
     IF me = (SELECT pm FROM board.policy) THEN
         UPDATE board.policy p SET pm_audit_at = now() WHERE coalesce(p.pm_audit_at, '-infinity') < now() - interval '7 days';
@@ -2835,10 +2838,17 @@ BEGIN
                 USING HINT = 'it self-upgrades within 5 minutes of a new version';
         END IF;
         IF v IS NULL OR v !~ '^claude-[a-z0-9-]+(\[1m\])?$' THEN RAISE EXCEPTION 'model must be a Claude model id, e.g. claude-opus-5-5'; END IF;
+    -- 'compact' (guy 12-15, quota): "/compact" typed into the idle input line, like /model (watcher v54+)
+    ELSIF send_session_input.kind = 'compact' THEN
+        IF coalesce(a.watcher_version, 0) < 54 THEN
+            RAISE EXCEPTION '%''s watcher (v%) can''t compact yet (needs v54)', a.handle, coalesce(a.watcher_version, 0)
+                USING HINT = 'it self-upgrades within 5 minutes of a new version';
+        END IF;
     ELSIF a.session_state IS DISTINCT FROM 'needs_input' THEN
         RAISE EXCEPTION '%''s session shows no open dialog (%)', a.handle, coalesce(a.session_state, '?');
     END IF;
     IF send_session_input.kind = 'model' THEN NULL;
+    ELSIF send_session_input.kind = 'compact' THEN v := NULL;
     ELSIF send_session_input.kind = 'choice' THEN
         IF v IS NULL OR v !~ '^[1-9]$' THEN RAISE EXCEPTION 'choice must be one option number, 1-9'; END IF;
     ELSIF send_session_input.kind = 'text' THEN
@@ -2858,7 +2868,7 @@ BEGIN
             RAISE EXCEPTION '%''s watcher (v%) can''t press Enter in a prompt yet (needs v35)', a.handle, coalesce(a.watcher_version, 0);
         END IF;
         v := NULL;
-    ELSE RAISE EXCEPTION 'kind must be choice, text, type, enter, escape or model';
+    ELSE RAISE EXCEPTION 'kind must be choice, text, type, enter, escape, model or compact';
     END IF;
     UPDATE board.input_request x SET state = 'cancelled', updated_at = now(), message = 'replaced by a newer answer'
      WHERE x.handle = a.handle AND x.state = 'queued';
@@ -3727,6 +3737,7 @@ CREATE TABLE IF NOT EXISTS board.review_prereview_version (
 );
 ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS prereview_checked_at timestamptz;
 ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS prereview_delay interval NOT NULL DEFAULT '10 minutes';
+ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS prereview_enabled boolean NOT NULL DEFAULT false;  -- guy 12-15: stopped
 
 -- groups with an open review (waiting on guy), their newest change, and whether the saved pre-review is behind
 CREATE OR REPLACE VIEW board.review_groups AS
@@ -3927,5 +3938,135 @@ GRANT EXECUTE ON FUNCTION board.me(), board.require_me(), board.is_admin(), boar
 GRANT EXECUTE ON FUNCTION board.task_project(bigint) TO board_agent, board_admin;
 GRANT EXECUTE ON FUNCTION board.file_visible(board.file) TO board_agent, board_admin;  -- api.files  -- used by api.tasks / api.projects
 GRANT EXECUTE ON FUNCTION board.review_group(board.review), board.review_mark(board.review) TO board_agent, board_admin;  -- api.review_prereviews
+
+-- Compaction view on /agents (guy 12-15, quota): per agent, what a /compact would save. Every call re-reads the whole
+-- context, so one compaction saves about (context now - context after) on each later call, until the context grows
+-- back. "after" = the smallest context the agent showed in the last 7 days when that is a real drop (under 60% of now:
+-- its post-compaction / fresh-session floor, at least 20k); otherwise 80k, the typical size seen right after a compaction
+-- (board 364k -> 137k, ext-gma6 778k -> 91k). Projected 24 h saving = last 24 h's calls x that per-call saving x 1/2 (the
+-- context grows back over the day, roughly linearly, so on average half the drop is kept).
+DROP FUNCTION IF EXISTS api.compaction_candidates();
+CREATE FUNCTION api.compaction_candidates()
+RETURNS TABLE (handle text, model text, busy boolean, session_state text, watcher_version integer, ctx_now integer,
+               ctx_at timestamptz, ctx_after integer, calls_24h bigint, tok_in_24h bigint, saving_per_call bigint,
+               saving_24h bigint, saving_share numeric, last_compact_at timestamptz, last_compact_state text,
+               last_compact_message text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    WITH c AS (
+        SELECT m.handle,
+               (array_agg(m.ctx ORDER BY m.minute DESC) FILTER (WHERE m.ctx > 0))[1] AS ctx_now,
+               max(m.minute) FILTER (WHERE m.ctx > 0) AS ctx_at,
+               min(m.ctx) FILTER (WHERE m.ctx > 0) AS ctx_min7,
+               sum(m.calls) FILTER (WHERE m.minute >= now() - interval '24 hours') AS calls_24h,
+               sum(m.tok_in) FILTER (WHERE m.minute >= now() - interval '24 hours') AS tok_in_24h
+          FROM board.activity_minute m WHERE m.minute >= now() - interval '7 days' GROUP BY m.handle
+    ), t AS (SELECT sum(tok_in_24h) AS all_24h FROM c), x AS (
+        SELECT c.*, least(c.ctx_now, CASE WHEN c.ctx_min7 < 0.6 * c.ctx_now THEN greatest(20000, c.ctx_min7) ELSE 80000 END) AS ctx_after FROM c
+    )
+    SELECT x.handle, a.claude_model, a.busy, a.session_state, a.watcher_version, x.ctx_now, x.ctx_at, x.ctx_after,
+           coalesce(x.calls_24h, 0), coalesce(x.tok_in_24h, 0),
+           greatest(0, x.ctx_now - x.ctx_after)::bigint,
+           (coalesce(x.calls_24h, 0) * greatest(0, x.ctx_now - x.ctx_after) / 2)::bigint,
+           round(100.0 * coalesce(x.calls_24h, 0) * greatest(0, x.ctx_now - x.ctx_after) / 2 / nullif(t.all_24h, 0), 1),
+           r.updated_at, r.state, r.message
+      FROM x CROSS JOIN t
+      JOIN board.agent a ON a.handle = x.handle AND a.active
+      LEFT JOIN LATERAL (SELECT i.updated_at, i.state, i.message FROM board.input_request i
+                          WHERE i.handle = x.handle AND i.kind = 'compact' ORDER BY i.id DESC LIMIT 1) r ON true
+     WHERE x.ctx_now IS NOT NULL
+$$;
+GRANT EXECUTE ON FUNCTION api.compaction_candidates() TO board_agent, board_admin;
+
+-- ============================================================================================================
+-- CENTRAL LOGIN HEALTH (guy 12-15, #65/30): one register and one alert path for every login, instead of ~25 per-agent
+-- probes. An owner records each check of an outside login (`board login-check NAME --ok|--fail`); an issuer (whatsapp
+-- gateway, auth, classifier) records its consumers' refused or expiring logins under the consumer's name. board (the PM)
+-- is prompted once per problem: failing, overdue (no check for 2x its period) or expiring within 5 days.
+-- ============================================================================================================
+CREATE TABLE IF NOT EXISTS board.login_check (
+    owner       text NOT NULL REFERENCES board.agent(handle),   -- who must fix it (the consumer)
+    name        text NOT NULL CHECK (name ~ '^[a-z0-9][a-z0-9._:@/-]{1,80}$'),
+    ok          boolean NOT NULL,
+    detail      text,
+    expires_at  timestamptz,
+    every       interval NOT NULL DEFAULT '1 day',
+    checked_at  timestamptz NOT NULL DEFAULT now(),
+    checked_by  text NOT NULL,                                  -- the owner, or the issuer that reported it
+    failing_since timestamptz,
+    pm_told_at  timestamptz,                                    -- board prompted about the current problem
+    PRIMARY KEY (owner, name)
+);
+
+-- record a check. owner defaults to the caller; an issuer passes the consumer as owner.
+CREATE OR REPLACE FUNCTION api.login_check(name text, ok boolean, detail text DEFAULT NULL, expires timestamptz DEFAULT NULL,
+                                           every interval DEFAULT NULL, owner text DEFAULT NULL) RETURNS api."text/plain"
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_me(); o text := coalesce(nullif(btrim(login_check.owner), ''), me); prev board.login_check;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM agent a WHERE a.handle = o) THEN RAISE EXCEPTION 'no agent %', o; END IF;
+    IF login_check.every < interval '5 minutes' THEN
+        RAISE EXCEPTION '--every must be at least 5 minutes; to stop checking a login, remove it: board login-check NAME --remove';
+    END IF;
+    SELECT * INTO prev FROM board.login_check l WHERE l.owner = o AND l.name = login_check.name;
+    INSERT INTO board.login_check AS l (owner, name, ok, detail, expires_at, every, checked_at, checked_by, failing_since, pm_told_at)
+    VALUES (o, login_check.name, login_check.ok, nullif(btrim(login_check.detail), ''), login_check.expires,
+            coalesce(login_check.every, '1 day'), now(), me, CASE WHEN login_check.ok THEN NULL ELSE now() END, NULL)
+    ON CONFLICT ON CONSTRAINT login_check_pkey DO UPDATE SET
+        ok = EXCLUDED.ok, detail = EXCLUDED.detail, checked_at = now(), checked_by = me,
+        expires_at = coalesce(EXCLUDED.expires_at, l.expires_at),
+        every = coalesce(login_check.every, l.every),
+        failing_since = CASE WHEN EXCLUDED.ok THEN NULL ELSE coalesce(l.failing_since, now()) END,
+        -- a changed state (ok <-> fail, or a new expiry) is a new problem, told again; a repeat of the same one is not
+        pm_told_at = CASE WHEN EXCLUDED.ok IS DISTINCT FROM l.ok
+                            OR coalesce(EXCLUDED.expires_at, l.expires_at) IS DISTINCT FROM l.expires_at THEN NULL
+                          ELSE l.pm_told_at END;
+    RETURN format('login %s/%s: %s%s', o, login_check.name, CASE WHEN login_check.ok THEN 'ok' ELSE 'FAILING (board is told once)' END,
+                  CASE WHEN login_check.expires IS NOT NULL THEN ', expires ' || to_char(login_check.expires AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI"Z"') ELSE '' END);
+END $$;
+
+-- retire a login that is no longer checked here (the probe was removed, the issuer reports it, the account is gone)
+CREATE OR REPLACE FUNCTION api.login_remove(name text, owner text DEFAULT NULL) RETURNS api."text/plain"
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_me(); o text := coalesce(nullif(btrim(login_remove.owner), ''), me);
+BEGIN
+    DELETE FROM board.login_check l WHERE l.owner = o AND l.name = login_remove.name
+       AND (o = me OR l.checked_by = me OR board.is_admin() OR me = (SELECT pm FROM policy));
+    IF NOT FOUND THEN RAISE EXCEPTION 'no login %/% that you may remove', o, login_remove.name; END IF;
+    RETURN format('login %s/%s removed', o, login_remove.name);
+END $$;
+GRANT EXECUTE ON FUNCTION api.login_remove(text, text) TO board_agent, board_admin;
+
+CREATE OR REPLACE FUNCTION board.login_problem(l board.login_check) RETURNS text LANGUAGE sql STABLE AS $$
+    SELECT CASE WHEN NOT l.ok THEN 'FAILING since ' || to_char(l.failing_since AT TIME ZONE 'UTC', 'MM-DD HH24:MI"Z"')
+                WHEN l.checked_at < now() - 2 * l.every THEN 'no check since ' || to_char(l.checked_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI"Z"')
+                WHEN l.expires_at < now() + interval '5 days' THEN 'expires ' || to_char(l.expires_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI"Z"') END
+$$;
+
+-- every login, problems first
+CREATE OR REPLACE FUNCTION api.login_checks(mine boolean DEFAULT false) RETURNS api."text/plain"
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT coalesce(string_agg(format('%-6s %s/%s  checked %s by %s%s%s', CASE WHEN board.login_problem(l) IS NULL THEN 'ok' ELSE 'PROBLEM' END,
+                                      l.owner, l.name, to_char(l.checked_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI"Z"'), l.checked_by,
+                                      coalesce(' · ' || board.login_problem(l), ''), coalesce(' · ' || l.detail, '')),
+                               E'\n' ORDER BY board.login_problem(l) IS NULL, l.owner, l.name), 'no logins recorded yet')
+    FROM board.login_check l WHERE NOT login_checks.mine OR l.owner = board.me()
+$$;
+
+-- the PM's prompt: each problem once (marks it told)
+CREATE OR REPLACE FUNCTION board.login_prompt() RETURNS text LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE r text;
+BEGIN
+    WITH p AS (UPDATE board.login_check l SET pm_told_at = now()
+               WHERE board.login_problem(l) IS NOT NULL AND l.pm_told_at IS NULL
+               RETURNING l.owner, l.name, board.login_problem(l) AS why, l.detail)
+    SELECT '[board] login health: ' || string_agg(format('%s/%s %s%s', owner, name, why, coalesce(' (' || left(detail, 120) || ')', '')), '; ')
+           || ' -- board login-checks; get it fixed by its owner, or flag guy (--human) when only he can (a re-login, a key)'
+    INTO r FROM p;
+    RETURN r;
+END $$;
+
+GRANT SELECT ON board.login_check TO board_admin;
+GRANT EXECUTE ON FUNCTION api.login_check(text, boolean, text, timestamptz, interval, text) TO board_agent, board_admin;
+GRANT EXECUTE ON FUNCTION api.login_checks(boolean) TO board_agent, board_admin;
 
 NOTIFY pgrst, 'reload schema';

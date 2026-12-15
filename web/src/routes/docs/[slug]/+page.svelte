@@ -98,11 +98,28 @@
 		const { format, body } = shown;
 		renderDoc(format, body).then((h) => (html = h)).catch((e) => (html = `<p class="error">render failed: ${String(e.message)}</p>`));
 	});
+	// ```mermaid blocks are drawn as diagrams (guy 12-15: the Summary page's topic graphs, and their old versions, readable
+	// from Docs); a block that fails to parse stays as code
+	let mm = 0;
+	async function drawMermaid(el: HTMLElement) {
+		const blocks = [...el.querySelectorAll<HTMLElement>('pre > code.language-mermaid')];
+		if (!blocks.length) return;
+		const mermaid = (await import('mermaid')).default;
+		mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', flowchart: { useMaxWidth: true, htmlLabels: true } });
+		for (const code of blocks) {
+			try {
+				const { svg } = await mermaid.render(`doc-mermaid-${++mm}`, code.textContent ?? '');
+				const div = document.createElement('div'); div.className = 'mermaid-diagram'; div.innerHTML = svg;
+				code.parentElement?.replaceWith(div);
+			} catch { /* leave the source visible */ }
+		}
+	}
 	// render the HTML ourselves (not {@html}) so the comment highlights can be re-applied on a clean copy
 	$effect(() => {
 		const el = article, h = html, cs = open;
 		if (!el) return;
 		el.innerHTML = h;
+		drawMermaid(el);
 		const got = new Set<number>();
 		for (const c of cs) if (highlight(el, c.quote, c.prefix, c.id)) got.add(c.id);
 		placed = got;
