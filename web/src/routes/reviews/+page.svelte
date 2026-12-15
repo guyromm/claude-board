@@ -34,7 +34,7 @@
 	let byTask = $state(v0 === 'tasks');
 	// grouped view (guy 12-10, #747): group by fields the reader picks (?by=...), the DEFAULT since 12-10; default fields pre-review + task (guy 12-12, #836)
 	let grouped = $state(v0 === 'group' || (!v0 && !sp.has('ids') && !sp.has('sort')));
-	const BY0 = ['sup', 'risk', 'kind']; // guy 12-15 (#1011): superseded first, then risk; pre-reviews stopped 12-15
+	const BY0 = ['task', 'risk', 'sup', 'kind']; // guy 12-15 (#1011): task, risk, superseded, main kind; pre-reviews stopped 12-15
 	let by = $state<string[]>(sp.get('by') ? sp.get('by')!.split(',').filter(Boolean) : BY0);
 	// its column sort (?gsort=lines.d,f:repo.a): every column sorts, multi-key (guy 12-10)
 	let gsort = $state<{ k: string; desc: boolean }[]>((sp.get('gsort') ?? '').split(',').filter(Boolean)

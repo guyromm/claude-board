@@ -47,6 +47,18 @@
 		{ key: 'kind', label: 'main kind', get: kindOf, show: (v) => KINDS[Number(v)] ?? '(none)' },
 		...FACTS.map((fa): F => ({ key: 'x:' + fa, label: fa, get: (r) => (r.facts?.includes(fa) ? 0 : 1), show: (v) => (Number(v) === 0 ? fa : 'no ' + fa) })),
 	];
+	// "Other facts" (guy 12-15): every fact present in the group's reviews, minus the facts already grouped by (x:fact) and
+	// the group's main kind when kind is a group field; FACTS order
+	const groupedFacts = $derived(new Set(by.filter((k) => k.startsWith('x:')).map((k) => k.slice(2))));
+	const kindIdx = $derived(by.indexOf('kind'));
+	const otherFacts = (rs: Row[], vals?: (string | number)[]) => {
+		const have = new Set(rs.flatMap((r) => r.facts ?? []));
+		const kind = vals && kindIdx >= 0 ? KINDS[Number(vals[kindIdx])] : undefined;
+		return FACTS.filter((f) => have.has(f) && !groupedFacts.has(f) && f !== kind);
+	};
+	// when not grouped by task / repo, the group's distinct tasks / repos as a column (guy 12-15)
+	const aggTasks = (rs: Row[]) => [...new Set(rs.map((r) => primary(r)).filter((p): p is string => !!p))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+	const aggRepos = (rs: Row[]) => [...new Set(rs.map((r) => r.repo_name))].sort();
 	const fields = $derived(by.map((k) => FIELDS.find((f) => f.key === k)).filter((f): f is F => !!f));
 	// grouping by task shows the task's title in its own column right after the id (guy 12-12, #836)
 	let titles = $state<Record<string, string>>({});
@@ -99,7 +111,7 @@
 	$effect(() => { gsort = sorts; });
 	const gval = (g: G, k: K): string | number => k === 'tt' ? taskTitle(g) : k.startsWith('f:') ? g.vals[fields.findIndex((f) => f.key === k.slice(2))] ?? ''
 		: k === 'open' ? g.open.length : k === 'all' ? g.rs.length : k === 'adds' ? g.adds : k === 'dels' ? g.dels : k === 'files' ? g.files
-		: k === 'updated' ? g.updated : k === 'appr' ? (g.open.length ? g.appr / g.open.length : -1) : g.adds + g.dels;
+		: k === 'updated' ? g.updated : k === 'facts' ? otherFacts(g.rs, g.vals).join(' ') : k === 'tasks' ? aggTasks(g.rs).join(' ') : k === 'repos' ? aggRepos(g.rs).join(' ') : k === 'appr' ? (g.open.length ? g.appr / g.open.length : -1) : g.adds + g.dels;
 	const cmp = (x: string | number, y: string | number) => typeof x === 'number' && typeof y === 'number' ? x - y
 		: String(x).localeCompare(String(y), undefined, { numeric: true });
 	const sorted = $derived([...groups].sort((a, b) => {
@@ -116,7 +128,7 @@
 	}
 	const mark = (k: K) => { const i = sorts.findIndex((x) => x.k === k); return i < 0 ? '' : ` ${sorts.length > 1 ? i + 1 : ''}${sorts[i].desc ? '▾' : '▴'}`; };
 	const colName = (k: K) => k.startsWith('f:') ? FIELDS.find((f) => f.key === k.slice(2))?.label ?? k
-		: ({ tt: 'task title', appr: 'pre-approved share', open: 'open', all: 'reviews', adds: '+ lines', dels: '− lines', files: 'files', updated: 'updated', lines: 'lines' } as Record<string, string>)[k] ?? k;
+		: ({ tt: 'task title', facts: 'other facts', tasks: 'tasks', repos: 'repos', appr: 'pre-approved share', open: 'open', all: 'reviews', adds: '+ lines', dels: '− lines', files: 'files', updated: 'updated', lines: 'lines' } as Record<string, string>)[k] ?? k;
 	let openKeys = $state<Record<string, boolean>>({});
 	const walk = (rs: Row[]) => `/reviews/batch?repo=*&ids=${rs.map((r) => r.id).join(',')}`;
 	const totalOpen = $derived(rows.filter((r) => r.status === 'open').length);
@@ -129,7 +141,8 @@
 		<button class="chip" class:on={i >= 0} onclick={() => toggle(f.key)}>{#if i >= 0}<b>{i + 1}</b> {/if}{f.label}</button>
 	{/each}
 	<span class="muted">· presets:</span>
-	<button class="linkish" onclick={() => preset(['sup', 'risk', 'kind'])} title="skip the superseded, read high risk closely, skim low">superseded + risk + kind (default)</button>
+	<button class="linkish" onclick={() => preset(['task', 'risk', 'sup', 'kind'])} title="per task: read high risk closely, skim low, skip the superseded">task + risk + superseded + kind (default)</button>
+	<button class="linkish" onclick={() => preset(['sup', 'risk', 'kind'])}>superseded + risk + kind</button>
 	<button class="linkish" onclick={() => preset(['pre', 'task'])}>pre-review + task</button>
 	<button class="linkish" onclick={() => preset(['repo', 'pre'])}>repo + pre-review</button>
 	<button class="linkish" onclick={() => preset(['pre', 'size', 'repo'])}>pre-review + size + repo</button>
@@ -157,6 +170,9 @@
 	<thead><tr>
 		{#each fields as f}<th><button class="sort" onclick={() => sortBy('f:' + f.key)}>{f.label}{mark('f:' + f.key)}</button></th>
 			{#if f.key === 'task'}<th><button class="sort" onclick={() => sortBy('tt')}>task title{mark('tt')}</button></th>{/if}{/each}
+		{#if !by.includes('task')}<th><button class="sort" onclick={() => sortBy('tasks')} title="the tasks of the group's reviews">Tasks{mark('tasks')}</button></th>{/if}
+		{#if !by.includes('repo')}<th><button class="sort" onclick={() => sortBy('repos')} title="the repos of the group's reviews">Repos{mark('repos')}</button></th>{/if}
+		<th><button class="sort" onclick={() => sortBy('facts')} title="every fact in the group's reviews, except the ones grouped by">Other facts{mark('facts')}</button></th>
 		<th><button class="sort" onclick={() => sortBy('appr')} title="share of the group's open reviews board's pre-review approves">Pre-approved{mark('appr')}</button></th>
 		<th><button class="sort" onclick={() => sortBy('open')}>Review in succession{mark('open')}</button></th>
 		<th class="num"><button class="sort" onclick={() => sortBy('open')} title="open reviews in the group">Open{mark('open')}</button></th>
@@ -178,6 +194,9 @@
 						{:else if href}<a href={href}>{f.show(v)}</a>{:else}<span class:mono={f.key === 'repo'}>{f.show(v)}</span>{/if}</td>
 					{#if f.key === 'task'}<td class="ttl">{#if href}<a href={href}>{titles[String(v)] ?? ''}</a>{/if}</td>{/if}
 				{/each}
+				{#if !by.includes('task')}<td class="facts small">{#each aggTasks(g.rs) as t, i}{#if i}, {/if}<a href="/tasks/{t}" title={titles[t] ?? ''}>#{t}</a>{/each}</td>{/if}
+				{#if !by.includes('repo')}<td class="facts small mono">{aggRepos(g.rs).join(', ')}</td>{/if}
+				<td class="facts small">{otherFacts(g.rs, g.vals).join(', ')}</td>
 				<td class="num">{g.open.length ? `${g.appr} / ${g.open.length}` : ''}</td>
 				<td class="nowrap">{#if g.open.length}<a class="walk" href={walk(g.open)}>▶ Review {g.open.length} open</a>{/if}
 					{#if g.stale}<span class="small muted" title="board's pre-review is out of date for these">⟳ {g.stale}</span>{/if}</td>
@@ -196,6 +215,9 @@
 							<span class="badge s-{r.status}">{r.status}</span>
 							{#if pre[r.id]}<a class="badge pv-{pre[r.id].verdict}" class:stale={pre[r.id].stale} href="/reviews/{r.id}#prereview" title={pre[r.id].note}>{pre[r.id].verdict}{pre[r.id].stale ? ' ⟳' : ''}</a>{/if}
 							<span class="muted small">{r.repo_name} · {r.agent}{#if primary(r)} · <a href="/tasks/{primary(r)}">#{primary(r)}</a>{/if}</span></td>
+						{#if !by.includes('task')}<td class="small">{#if primary(r)}<a href="/tasks/{primary(r)}">#{primary(r)}</a>{/if}</td>{/if}
+						{#if !by.includes('repo')}<td class="small mono">{r.repo_name}</td>{/if}
+						<td class="facts small">{otherFacts([r], g.vals).join(', ')}</td>
 						<td></td><td></td><td></td><td></td>
 						<td class="num plus">+{r.adds}</td>
 						<td class="num minus">−{r.dels}</td>
@@ -239,4 +261,5 @@
 	.pv-reject { background: #ffebe9; color: #a40e26; } .pv-wait, .pv-none { background: #eaeef2; color: #57606a; }
 	.s-open { background: #fff4d6; color: #7a5200; } .s-approved { background: #dafbe1; color: #1a7f37; }
 	.s-changes { background: #ffebe9; color: #a40e26; } .s-merged { background: #ece4ff; color: #5a32a3; }
+	.facts { white-space: normal; min-width: 8rem; }
 </style>
