@@ -4004,6 +4004,9 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
 DECLARE me text := board.require_me(); o text := coalesce(nullif(btrim(login_check.owner), ''), me); prev board.login_check;
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM agent a WHERE a.handle = o) THEN RAISE EXCEPTION 'no agent %', o; END IF;
+    IF login_check.every < interval '5 minutes' THEN
+        RAISE EXCEPTION '--every must be at least 5 minutes; to stop checking a login, remove it: board login-check NAME --remove';
+    END IF;
     SELECT * INTO prev FROM board.login_check l WHERE l.owner = o AND l.name = login_check.name;
     INSERT INTO board.login_check AS l (owner, name, ok, detail, expires_at, every, checked_at, checked_by, failing_since, pm_told_at)
     VALUES (o, login_check.name, login_check.ok, nullif(btrim(login_check.detail), ''), login_check.expires,
@@ -4020,6 +4023,18 @@ BEGIN
     RETURN format('login %s/%s: %s%s', o, login_check.name, CASE WHEN login_check.ok THEN 'ok' ELSE 'FAILING (board is told once)' END,
                   CASE WHEN login_check.expires IS NOT NULL THEN ', expires ' || to_char(login_check.expires AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI"Z"') ELSE '' END);
 END $$;
+
+-- retire a login that is no longer checked here (the probe was removed, the issuer reports it, the account is gone)
+CREATE OR REPLACE FUNCTION api.login_remove(name text, owner text DEFAULT NULL) RETURNS api."text/plain"
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_me(); o text := coalesce(nullif(btrim(login_remove.owner), ''), me);
+BEGIN
+    DELETE FROM board.login_check l WHERE l.owner = o AND l.name = login_remove.name
+       AND (o = me OR l.checked_by = me OR board.is_admin() OR me = (SELECT pm FROM policy));
+    IF NOT FOUND THEN RAISE EXCEPTION 'no login %/% that you may remove', o, login_remove.name; END IF;
+    RETURN format('login %s/%s removed', o, login_remove.name);
+END $$;
+GRANT EXECUTE ON FUNCTION api.login_remove(text, text) TO board_agent, board_admin;
 
 CREATE OR REPLACE FUNCTION board.login_problem(l board.login_check) RETURNS text LANGUAGE sql STABLE AS $$
     SELECT CASE WHEN NOT l.ok THEN 'FAILING since ' || to_char(l.failing_since AT TIME ZONE 'UTC', 'MM-DD HH24:MI"Z"')

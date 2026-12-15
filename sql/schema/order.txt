@@ -33,6 +33,7 @@ api.input_progress.bigint,.text,.text,.text.FUNCTION.sql
 api.login_check.text,.boolean,.text,.timestamp.with.time.zone,.interval,.text.FUNCTION.sql
 api.login_checks.boolean.FUNCTION.sql
 api.login_progress.bigint,.text,.text,.text,.text.FUNCTION.sql
+api.login_remove.text,.text.FUNCTION.sql
 api.mark_read.bigint[].FUNCTION.sql
 api.poll.integer.FUNCTION.sql
 api.post.text,.text,.text,.text,.text,.bigint,.bigint.FUNCTION.sql
@@ -432,6 +433,7 @@ api.FUNCTION.input_progress.id.bigint,.state.text,.message.text,.screen.text.ACL
 api.FUNCTION.login_check.name.text,.ok.boolean,.detail.text,.expires.timestamp.with.time.zone,.every.interval,.owner.text.ACL.sql
 api.FUNCTION.login_checks.mine.boolean.ACL.sql
 api.FUNCTION.login_progress.id.bigint,.state.text,.url.text,.message.text,.pane_tail.text.ACL.sql
+api.FUNCTION.login_remove.name.text,.owner.text.ACL.sql
 api.FUNCTION.mark_read.ids.bigint[].ACL.sql
 api.FUNCTION.poll.max_lines.integer.ACL.sql
 api.FUNCTION.post.subject.text,.body.text,.recipients.text,.tags.text,.systems.text,.reply_to.bigint,.continues.bigint.ACL.sql

@@ -8,6 +8,9 @@ CREATE OR REPLACE FUNCTION api.login_check(name text, ok boolean, detail text DE
 DECLARE me text := board.require_me(); o text := coalesce(nullif(btrim(login_check.owner), ''), me); prev board.login_check;
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM agent a WHERE a.handle = o) THEN RAISE EXCEPTION 'no agent %', o; END IF;
+    IF login_check.every < interval '5 minutes' THEN
+        RAISE EXCEPTION '--every must be at least 5 minutes; to stop checking a login, remove it: board login-check NAME --remove';
+    END IF;
     SELECT * INTO prev FROM board.login_check l WHERE l.owner = o AND l.name = login_check.name;
     INSERT INTO board.login_check AS l (owner, name, ok, detail, expires_at, every, checked_at, checked_by, failing_since, pm_told_at)
     VALUES (o, login_check.name, login_check.ok, nullif(btrim(login_check.detail), ''), login_check.expires,
