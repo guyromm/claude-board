@@ -10,6 +10,10 @@
 	import { parseDiff, generatedKind, foldMatcher, type DFile, type DLine } from '#lib/udiff.ts';
 	import { head } from '#lib/title.svelte.ts';
 	import { hl, langOf } from '#lib/hl.ts';
+	import { RISK_HELP, factTitle } from '#lib/reviewFacts.ts';
+	// why a review got its risk tier (the same rule as board.review_classify): the high-risk facts, else what made it low/medium
+	const HIGH = ['destructive', 'secrets', 'agent-client', 'permissions'];
+	const LOWOK = ['frontend', 'docs', 'instructions', 'tests', 'generated'];
 	const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 	// syntax-highlighted HTML for a line or word segment (guy 11-29); plain escaped text for unknown file types
 	const code = (t: string, lang: string | null) => hl(t, lang) ?? esc(t);
@@ -17,7 +21,8 @@
 	type R = { id: number; agent: string; repo: string; repo_name: string; remote: string | null; branch: string; base: string; title: string; description: string;
 		compare_url: string | null; task_path: string | null; status: string; decided_by: string | null; decided_at: string | null;
 		decision_note: string | null; merged_sha: string | null; deploy_state?: string; deploy_env?: string | null; deployed_at?: string | null;
-		task_paths?: string[]; depends_on?: number[]; needed_by?: number[]; rev: number; head_sha: string | null; created_at: string; updated_at: string };
+		task_paths?: string[]; depends_on?: number[]; needed_by?: number[];
+		facts?: string[] | null; risk?: string | null; superseded_by?: number[] | null; superseded_share?: number | null; adds?: number; dels?: number; rev: number; head_sha: string | null; created_at: string; updated_at: string };
 	type Rev = { review_id: number; rev: number; head_sha: string | null; base_sha: string | null; files: number; adds: number; dels: number; note: string | null; created_at: string };
 	type C = { id: number; review_id: number; rev: number; path: string; side: 'old' | 'new'; line: number | null; quote: string;
 		body: string; author: string; created_at: string; resolved_at: string | null; resolved_by: string | null };
@@ -294,6 +299,21 @@
 		{#if r.task_path}· <a href="/tasks/{r.task_path}">#{r.task_path}</a>{/if}
 		· {openCount} open comment{openCount === 1 ? '' : 's'}
 	</div>
+	<!-- the rule-based triage, right under the meta line (guy 12-15, #1011): risk and why, facts, superseded -->
+	{#if r.risk || r.facts?.length || r.superseded_share}
+		{@const why = r.risk === 'high' ? (r.facts ?? []).filter((f) => HIGH.includes(f)).join(', ')
+			: r.risk === 'low' ? 'only ' + (r.facts ?? []).filter((f) => LOWOK.includes(f)).join(', ') + ', under 400 lines'
+			: (r.facts ?? []).some((f) => !LOWOK.includes(f)) ? (r.facts ?? []).filter((f) => !LOWOK.includes(f)).join(', ') : '400+ lines'}
+		<div class="triage small">
+			{#if r.risk}<span class="badge r-{r.risk}" title={RISK_HELP[r.risk]}>{r.risk} risk</span>
+				<span class="muted">({why})</span>{/if}
+			{#if r.facts?.length}· facts: {#each r.facts as fa, i}{#if i}, {/if}<span class="fact" title={factTitle(fa)}>{fa}</span>{/each}{/if}
+			{#if r.superseded_by?.length}· <b>superseded</b>: {Math.round((r.superseded_share ?? 0) * 100)}% of its added lines replaced by
+				{#each r.superseded_by as x, i}{#if i}, {/if}<a href="/reviews/{x}">!{x}</a>{/each}
+			{:else if r.superseded_share}· {Math.round(r.superseded_share * 100)}% of its added lines changed by later live reviews{/if}
+			<a class="muted" href="/reviews?view=group" title="rule-based, no model: board.review_classify">ⓘ</a>
+		</div>
+	{/if}
 
 
 	<!-- guy 12-02: the decision form first, full width; then two columns: the description above the file list on the left
@@ -514,4 +534,7 @@
 	.seg button:first-child { border-radius: 6px 0 0 6px; } .seg button:last-child { border-radius: 0 6px 6px 0; }
 	.seg button.on { font-weight: 700; background: color-mix(in srgb, #0969da 14%, transparent); }
 	.views { margin-left: auto; display: inline-flex; gap: 0.6rem; }
+	.triage { margin: 0.1rem 0 0.4rem; display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: baseline; }
+	.fact { text-decoration: underline dotted; text-underline-offset: 2px; cursor: help; }
+	.r-high { background: #ffebe9; color: #a40e26; font-weight: 600; } .r-medium { background: #fff4d6; color: #7a5200; } .r-low { background: #dafbe1; color: #1a7f37; }
 </style>
