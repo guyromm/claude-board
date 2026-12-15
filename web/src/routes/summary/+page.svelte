@@ -75,12 +75,12 @@
 		}
 		return m;
 	};
-	// layout switch (guy 12-15): horizontal (LR, default) or vertical (TB); kept in ?dir=v
-	let vertical = $state(page.url.searchParams.get('dir') === 'v');
+	// layout switch (guy 12-15): vertical (TB, default) or horizontal (LR); horizontal kept in ?dir=h
+	let vertical = $state(page.url.searchParams.get('dir') !== 'h');
 	function setDir(v: boolean) {
 		vertical = v;
 		const u = new URL(location.href);
-		if (v) u.searchParams.set('dir', 'v'); else u.searchParams.delete('dir');
+		if (v) u.searchParams.delete('dir'); else u.searchParams.set('dir', 'h');
 		replaceState(u.pathname + u.search, {});
 	}
 	const directed = (g: string) => g.replace(/^(\s*(?:flowchart|graph))\s+(TB|TD|BT|LR|RL)\b/m, `$1 ${vertical ? 'TB' : 'LR'}`);
