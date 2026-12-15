@@ -6,6 +6,7 @@
 	import { api, ago, fmtTime } from '#lib/api.svelte.ts';
 	import { primary, type GR } from '#lib/reviewGraph.ts';
 	import { FACT_HELP, RISK_HELP, factTitle } from '#lib/reviewFacts.ts';
+	import AggList from '#lib/AggList.svelte';
 
 	type Row = GR & { agent: string; adds: number; dels: number; files: number; open_comments: number; updated_at: string; repo_name: string;
 		facts?: string[] | null; risk?: string | null; superseded_by?: number[] | null; superseded_share?: number | null };
@@ -202,9 +203,9 @@
 						{:else if href}<a href={href}>{f.show(v)}</a>{:else}<span class:mono={f.key === 'repo'} class:fact={vtitle(f.key, v) !== ''} title={vtitle(f.key, v)}>{f.show(v)}</span>{/if}</td>
 					{#if f.key === 'task'}<td class="ttl">{#if href}<a href={href}>{titles[String(v)] ?? ''}</a>{/if}</td>{/if}
 				{/each}
-				{#if !by.includes('task')}<td class="facts small">{#each aggTasks(g.rs) as t, i}{#if i}, {/if}<a href="/tasks/{t}" title={titles[t] ?? ''}>#{t}</a>{/each}</td>{/if}
-				{#if !by.includes('repo')}<td class="facts small mono">{aggRepos(g.rs).join(', ')}</td>{/if}
-				<td class="facts small">{#each otherFacts(g.rs, g.vals) as fa, i}{#if i}, {/if}<span class="fact" title={factTitle(fa)}>{fa}</span>{/each}</td>
+				{#if !by.includes('task')}<td class="facts small"><AggList items={aggTasks(g.rs).map((t) => ({ label: '#' + t, href: `/tasks/${t}`, title: titles[t] ?? '' }))} /></td>{/if}
+				{#if !by.includes('repo')}<td class="facts small mono"><AggList items={aggRepos(g.rs).map((r) => ({ label: r }))} /></td>{/if}
+				<td class="facts small"><AggList cls="fact" items={otherFacts(g.rs, g.vals).map((fa) => ({ label: fa, title: factTitle(fa) }))} /></td>
 				<td class="num">{g.open.length ? `${g.appr} / ${g.open.length}` : ''}</td>
 				<td class="nowrap">{#if g.open.length}<a class="walk" href={walk(g.open)}>▶ Review {g.open.length} open</a>{/if}
 					{#if g.stale}<span class="small muted" title="board's pre-review is out of date for these">⟳ {g.stale}</span>{/if}</td>
