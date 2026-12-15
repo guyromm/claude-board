@@ -6,7 +6,8 @@
 	import { api, ago, fmtTime } from '#lib/api.svelte.ts';
 	import { primary, type GR } from '#lib/reviewGraph.ts';
 
-	type Row = GR & { agent: string; adds: number; dels: number; files: number; open_comments: number; updated_at: string; repo_name: string };
+	type Row = GR & { agent: string; adds: number; dels: number; files: number; open_comments: number; updated_at: string; repo_name: string;
+		facts?: string[] | null; risk?: string | null; superseded_by?: number[] | null; superseded_share?: number | null };
 	type P = { verdict: string; note: string; stale: boolean };
 	type S0 = { k: string; desc: boolean };
 	let { rows, pre, by = $bindable(), gsort = $bindable([]) }: { rows: Row[]; pre: Record<number, P>; by: string[]; gsort?: S0[] } = $props();
@@ -19,6 +20,17 @@
 	const preLabel = (i: number) => (['✓ approve', '✎ changes', '✗ reject', '… wait', '○ not pre-reviewed', '— (decided)'][i] ?? '?');
 	const statusOrder = ['open', 'changes', 'approved', 'merged', 'closed'];
 	const deployOrder = ['pending', 'live', 'not_deployed'];
+	// review triage (guy 12-15, #1011): facts and risk from the rule-based classifier; superseded by later live reviews
+	const RISK = ['high', 'medium', 'low'];
+	const riskOf = (r: Row) => (r.risk ? RISK.indexOf(r.risk) : 3);
+	const supOf = (r: Row) => ((r.superseded_by?.length ?? 0) > 0 ? 0 : (r.superseded_share ?? 0) >= 0.5 ? 1 : 2);
+	const SUP = ['superseded (≥90% replaced later)', 'mostly rewritten later (50-90%)', 'current'];
+	// the main kind: the first fact in this order (the riskiest first)
+	const KINDS = ['destructive', 'secrets', 'permissions', 'agent-client', 'migration', 'schema', 'config', 'api', 'worker', 'extension', 'code',
+		'frontend', 'deps', 'tests', 'instructions', 'docs', 'generated'];
+	const kindOf = (r: Row) => { const i = KINDS.findIndex((k) => r.facts?.includes(k)); return i < 0 ? KINDS.length : i; };
+	const FACTS = ['schema', 'migration', 'config', 'api', 'frontend', 'worker', 'agent-client', 'extension', 'code', 'tests', 'instructions', 'docs',
+		'generated', 'deps', 'destructive', 'secrets', 'permissions'];
 	// each field: its value for a review (string or a number that orders the groups), and how to show it
 	type F = { key: string; label: string; get: (r: Row) => string | number; show: (v: string | number) => string; link?: (v: string | number) => string | null };
 	const FIELDS: F[] = [
@@ -29,6 +41,10 @@
 		{ key: 'agent', label: 'agent', get: (r) => r.agent, show: (v) => String(v) },
 		{ key: 'status', label: 'status', get: (r) => statusOrder.indexOf(r.status), show: (v) => statusOrder[Number(v)] ?? '?' },
 		{ key: 'deploy', label: 'deploy', get: (r) => deployOrder.indexOf(r.deploy_state), show: (v) => deployOrder[Number(v)] ?? '?' },
+		{ key: 'risk', label: 'risk', get: riskOf, show: (v) => RISK[Number(v)] ?? '(not classified)' },
+		{ key: 'sup', label: 'superseded', get: supOf, show: (v) => SUP[Number(v)] },
+		{ key: 'kind', label: 'main kind', get: kindOf, show: (v) => KINDS[Number(v)] ?? '(none)' },
+		...FACTS.map((fa): F => ({ key: 'x:' + fa, label: fa, get: (r) => (r.facts?.includes(fa) ? 0 : 1), show: (v) => (Number(v) === 0 ? fa : 'no ' + fa) })),
 	];
 	const fields = $derived(by.map((k) => FIELDS.find((f) => f.key === k)).filter((f): f is F => !!f));
 	// grouping by task shows the task's title in its own column right after the id (guy 12-12, #836)
@@ -106,15 +122,23 @@
 
 <div class="cfg small">
 	<span>Group by <span class="muted">(click to add or remove; the order you click is the order they nest)</span>:</span>
-	{#each FIELDS as f}
+	{#each FIELDS.filter((f) => !f.key.startsWith('x:')) as f}
 		{@const i = by.indexOf(f.key)}
 		<button class="chip" class:on={i >= 0} onclick={() => toggle(f.key)}>{#if i >= 0}<b>{i + 1}</b> {/if}{f.label}</button>
 	{/each}
 	<span class="muted">· presets:</span>
-	<button class="linkish" onclick={() => preset(['pre', 'task'])}>pre-review + task (default)</button>
+	<button class="linkish" onclick={() => preset(['sup', 'risk', 'kind'])} title="skip the superseded, read high risk closely, skim low">superseded + risk + kind (default)</button>
+	<button class="linkish" onclick={() => preset(['pre', 'task'])}>pre-review + task</button>
 	<button class="linkish" onclick={() => preset(['repo', 'pre'])}>repo + pre-review</button>
 	<button class="linkish" onclick={() => preset(['pre', 'size', 'repo'])}>pre-review + size + repo</button>
 	<button class="linkish" onclick={() => preset(['pre', 'size', 'task'])}>pre-review + size + task</button>
+</div>
+<div class="cfg small">
+	<span>Facts <span class="muted">(rule-based, from each diff; group by any of them)</span>:</span>
+	{#each FIELDS.filter((f) => f.key.startsWith('x:')) as f}
+		{@const i = by.indexOf(f.key)}
+		<button class="chip" class:on={i >= 0} onclick={() => toggle(f.key)}>{#if i >= 0}<b>{i + 1}</b> {/if}{f.label}</button>
+	{/each}
 </div>
 <div class="cfg small">
 	<span>Sorted by <b>{sorts.length ? sorts.map((x) => colName(x.k) + (x.desc ? ' ↓' : ' ↑')).join(', then ') : 'the group fields'}</b></span>

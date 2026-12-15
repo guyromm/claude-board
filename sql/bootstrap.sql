@@ -2401,6 +2401,28 @@ CREATE OR REPLACE FUNCTION board.compare_url(u text, base text, branch text) RET
     END
 $$;
 
+-- REVIEW TRIAGE (guy 12-15, #1011): per review (its latest revision) the facts a deterministic classifier reads from the
+-- diff (no model), a risk tier from them, and whether later reviews of the same repo superseded it. Filled by
+-- board.review_classify() on every submit (trigger on review_rev) and backfilled; /reviews groups and filters on them.
+CREATE TABLE IF NOT EXISTS board.review_fact (
+    review_id     bigint PRIMARY KEY REFERENCES board.review(id) ON DELETE CASCADE,
+    rev           integer NOT NULL,
+    files         text[] NOT NULL DEFAULT '{}',
+    facts         text[] NOT NULL DEFAULT '{}',
+    risk          text NOT NULL CHECK (risk IN ('high', 'medium', 'low')),
+    superseded_by bigint[] NOT NULL DEFAULT '{}',   -- later reviews that replaced >= 90% of its added lines, or re-submitted its branch
+    superseded_share numeric,                       -- share of its added lines replaced or removed later
+    computed_at   timestamptz NOT NULL DEFAULT now()
+);
+-- hashed added (+) and removed (-) lines of each review's latest revision, for the superseded check
+CREATE TABLE IF NOT EXISTS board.review_line (
+    review_id bigint NOT NULL REFERENCES board.review(id) ON DELETE CASCADE,
+    sign      "char" NOT NULL,
+    h         bigint NOT NULL
+);
+CREATE INDEX IF NOT EXISTS review_line_rid ON board.review_line (review_id);
+CREATE INDEX IF NOT EXISTS review_line_h ON board.review_line (h, sign);
+
 DROP VIEW IF EXISTS api.reviews;
 CREATE OR REPLACE VIEW api.reviews AS
 SELECT r.id, r.agent, r.repo, r.branch, r.base, r.title, r.description, r.compare_url, r.task_id, t.path AS task_path,
@@ -2414,9 +2436,11 @@ SELECT r.id, r.agent, r.repo, r.branch, r.base, r.title, r.description, r.compar
        (SELECT coalesce(array_agg(t2.path ORDER BY k.ord), '{}') FROM unnest(r.task_ids) WITH ORDINALITY k(id, ord)
           JOIN board.task t2 ON t2.id = k.id) AS task_paths,
        (SELECT coalesce(array_agg(d.depends_on ORDER BY d.depends_on), '{}') FROM board.review_dep d WHERE d.review_id = r.id) AS depends_on,
-       (SELECT coalesce(array_agg(d.review_id ORDER BY d.review_id), '{}') FROM board.review_dep d WHERE d.depends_on = r.id) AS needed_by
+       (SELECT coalesce(array_agg(d.review_id ORDER BY d.review_id), '{}') FROM board.review_dep d WHERE d.depends_on = r.id) AS needed_by,
+       f.facts, f.risk, f.superseded_by, f.superseded_share
 FROM board.review r
 LEFT JOIN board.task t ON t.id = r.task_id
+LEFT JOIN board.review_fact f ON f.review_id = r.id
 LEFT JOIN LATERAL (SELECT * FROM board.review_rev x WHERE x.review_id = r.id ORDER BY x.rev DESC LIMIT 1) v ON true;
 DROP VIEW IF EXISTS api.review_revs;
 CREATE OR REPLACE VIEW api.review_revs AS
@@ -4087,5 +4111,105 @@ END $$;
 GRANT SELECT ON board.login_check TO board_admin;
 GRANT EXECUTE ON FUNCTION api.login_check(text, boolean, text, timestamptz, interval, text) TO board_agent, board_admin;
 GRANT EXECUTE ON FUNCTION api.login_checks(boolean) TO board_agent, board_admin;
+
+-- REVIEW TRIAGE functions (guy 12-15, #1011; tables next to api.reviews). Rules, not a model: path patterns of the uniform
+-- stack (PostgREST SQL + SvelteKit + tmux workers) plus a few patterns on the added lines. Add a fact = add one line here.
+CREATE OR REPLACE FUNCTION board.review_classify(rid bigint) RETURNS void
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE v board.review_rev; fs text[]; added text; fa text[] := '{}'; rk text; any_f boolean;
+BEGIN
+    SELECT * INTO v FROM board.review_rev x WHERE x.review_id = rid ORDER BY x.rev DESC LIMIT 1;
+    IF NOT FOUND THEN RETURN; END IF;
+    fs := ARRAY(SELECT DISTINCT m[1] FROM regexp_matches(v.diff, 'diff --git a/(\S+)', 'g') m);
+    added := (SELECT string_agg(substr(l, 2), E'\n') FROM regexp_split_to_table(v.diff, E'\n') l WHERE l LIKE '+%' AND l NOT LIKE '+++%');
+    added := coalesce(added, '');
+    any_f := false;
+    -- file facts
+    IF EXISTS (SELECT 1 FROM unnest(fs) f WHERE f ~ '(^|/)sql/(schema|core)/' OR f ~ '(^|/)sql/bootstrap\.sql$' OR f ~ '(^|/)schema/[^/]+\.sql$'
+               OR f ~ '\.(TABLE|INDEX|VIEW|FUNCTION|TRIGGER|TYPE|SEQUENCE)\.sql$') THEN fa := fa || 'schema'::text; END IF;
+    IF EXISTS (SELECT 1 FROM unnest(fs) f WHERE f ~ '(^|/)(sql/)?migrations/' AND f !~ 'schema-history\.json$') THEN fa := fa || 'migration'::text; END IF;
+    IF EXISTS (SELECT 1 FROM unnest(fs) f WHERE f ~ '(^|/)sql/(config|seed)/' OR f ~ '(^|/)config/[^/]+\.(sql|json|ya?ml|toml)$') THEN fa := fa || 'config'::text; END IF;
+    IF EXISTS (SELECT 1 FROM unnest(fs) f WHERE f ~ '(^|/)api\.[^/]*\.FUNCTION\.sql$' OR f ~ '(^|/)app/routers/' OR f ~ '\+(page\.)?server\.(ts|js)$')
+       OR added ~* 'CREATE (OR REPLACE )?FUNCTION api\.' OR added ~ '@(app|router)\.(get|post|put|delete|patch)\(' THEN fa := fa || 'api'::text; END IF;
+    IF EXISTS (SELECT 1 FROM unnest(fs) f WHERE f ~ '\.(svelte|css|html)$' OR f ~ '(^|/)(web|webui|app|dashboard|dashboard-host)/src/' OR f ~ '(^|/)web/site') THEN fa := fa || 'frontend'::text; END IF;
+    IF EXISTS (SELECT 1 FROM unnest(fs) f WHERE f ~ '(^|/)(tmux|backup|bck|notify|setup-root|start|run)\.sh$' OR f ~ '(^|/)(bin|tools|scripts)/'
+               OR f ~ '(^|/)src/worker/' OR f ~ '\.(service|timer)$' OR f ~ 'cron') THEN fa := fa || 'worker'::text; END IF;
+    IF EXISTS (SELECT 1 FROM unnest(fs) f WHERE f ~ '^client/') THEN fa := fa || 'agent-client'::text; END IF;
+    IF EXISTS (SELECT 1 FROM unnest(fs) f WHERE f ~ '(^|/)manifest\.json$' OR f ~ '(^|/)src/(background|offscreen|content|shared)/' OR f ~ '(^|/)content/index\.js$') THEN fa := fa || 'extension'::text; END IF;
+    IF EXISTS (SELECT 1 FROM unnest(fs) f WHERE f ~ '(^|/)(CLAUDE|AGENTS)(\.local)?\.md$') THEN fa := fa || 'instructions'::text; END IF;
+    IF EXISTS (SELECT 1 FROM unnest(fs) f WHERE f ~ '(^|/)tests?/' OR f ~ '(^|/)(test_[^/]*|[^/]*[._-](test|spec)\.[a-z]+)$') THEN fa := fa || 'tests'::text; END IF;
+    IF EXISTS (SELECT 1 FROM unnest(fs) f WHERE f ~ '(package(-lock)?\.json|requirements[^/]*\.txt|go\.(mod|sum)|pyproject\.toml|Cargo\.(toml|lock))$') THEN fa := fa || 'deps'::text; END IF;
+    IF EXISTS (SELECT 1 FROM unnest(fs) f WHERE f ~ '(bundle\.js|\.min\.js|schema-history\.json)$' OR f ~ '(^|/)sql/schema/order\.txt$') THEN fa := fa || 'generated'::text; END IF;
+    IF EXISTS (SELECT 1 FROM unnest(fs) f WHERE f ~ '\.(md|org|txt|rst)$' AND f !~ '(^|/)(CLAUDE|AGENTS)(\.local)?\.md$' AND f !~ '(^|/)sql/' AND f !~ 'requirements') THEN fa := fa || 'docs'::text; END IF;
+    -- other source code (not front end, tests, workers, generated, extension)
+    IF EXISTS (SELECT 1 FROM unnest(fs) f WHERE f ~ '\.(py|js|ts|mjs|go|sh|rs|rb)$' AND f !~ '\.(svelte)$' AND f !~ '(bundle\.js|\.min\.js)$'
+               AND f !~ '(^|/)tests?/' AND f !~ '(^|/)(test_[^/]*|[^/]*[._-](test|spec)\.[a-z]+)$' AND f !~ '(^|/)(bin|tools|scripts)/' AND f !~ '^client/'
+               AND f !~ '(^|/)(web|webui|app|dashboard|dashboard-host)/src/' AND f !~ '(^|/)(tmux|backup|bck|notify|setup-root|start|run)\.sh$'
+               AND f !~ '(^|/)src/(background|offscreen|content|shared|worker)/' AND f !~ '(^|/)content/index\.js$' AND f !~ '(^|/)web/site') THEN fa := fa || 'code'::text; END IF;
+    -- content facts (added lines)
+    -- destructive: dropping tables/columns or truncating anywhere; deleting rows only in migrations, config or seed files;
+    -- recursive rm in shell scripts (per file, from that file's added lines)
+    IF added ~* '\m(DROP\s+(TABLE|COLUMN|SCHEMA|DATABASE)|TRUNCATE\s)'
+       OR EXISTS (SELECT 1 FROM regexp_split_to_table(v.diff, E'\ndiff --git ') sec
+                   WHERE (sec ~ '^(diff --git )?a/\S*(migrations/|sql/(config|seed)/)' AND sec ~* E'\n\\+[^\n]*\\mDELETE\\s+FROM\\M')
+                      OR (sec ~ '^(diff --git )?a/\S*\.sh ' AND sec ~ E'\n\\+[^\n]*\\mrm\\s+-[a-z]*r'))
+       THEN fa := fa || 'destructive'::text; END IF;
+    IF EXISTS (SELECT 1 FROM unnest(fs) f WHERE f ~* '(^|/)\.env|credential|secret')
+       OR added ~* '(password|passwd|secret|api[_-]?key|private[_-]?key|jwt_secret|client_secret)\s*[:=]' THEN fa := fa || 'secrets'::text; END IF;
+    -- permissions: access changes, not the routine GRANT EXECUTE/SELECT that comes with every new function or view
+    -- (pg_dump writes REVOKE ALL / GRANT ALL ON FUNCTION for every function: routine, not counted)
+    IF added ~* 'CREATE POLICY|ALTER POLICY|DROP POLICY|ROW LEVEL SECURITY|\m(GRANT|REVOKE)\s+[A-Z, ]*\s+ON\s+(TABLE|SCHEMA|ALL\s+TABLES|DATABASE|SEQUENCE)\s|\mGRANT\s+[a-z_]+\s+TO\s'
+       THEN fa := fa || 'permissions'::text; END IF;
+    -- risk
+    rk := CASE WHEN fa && ARRAY['destructive', 'secrets', 'agent-client', 'permissions'] THEN 'high'
+               WHEN fa <@ ARRAY['frontend', 'docs', 'instructions', 'tests', 'generated'] AND v.adds + v.dels < 400 THEN 'low'
+               ELSE 'medium' END;
+    INSERT INTO board.review_fact AS x (review_id, rev, files, facts, risk, computed_at)
+    VALUES (rid, v.rev, fs, fa, rk, now())
+    ON CONFLICT (review_id) DO UPDATE SET rev = EXCLUDED.rev, files = EXCLUDED.files, facts = EXCLUDED.facts, risk = EXCLUDED.risk, computed_at = now();
+    -- line hashes for the superseded check (lines of 6+ characters, whitespace trimmed)
+    DELETE FROM board.review_line WHERE review_id = rid;
+    INSERT INTO board.review_line (review_id, sign, h)
+    SELECT DISTINCT rid, left(l, 1)::"char", hashtextextended(btrim(substr(l, 2)), 0)
+      FROM regexp_split_to_table(v.diff, E'\n') l
+     WHERE (l LIKE '+%' AND l NOT LIKE '+++%' OR l LIKE '-%' AND l NOT LIKE '---%') AND length(btrim(substr(l, 2))) >= 6;
+END $$;
+
+-- superseded: an open review whose added lines were >= 90% removed or replaced by LATER live reviews of the same repo
+CREATE OR REPLACE FUNCTION board.review_supersede(only_repo text DEFAULT NULL) RETURNS integer
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE n integer;
+BEGIN
+    WITH a AS (SELECT r.id, r.repo FROM board.review r WHERE r.status = 'open' AND (only_repo IS NULL OR r.repo = only_repo)),
+    plus AS (SELECT a.id, a.repo, l.h FROM a JOIN board.review_line l ON l.review_id = a.id AND l.sign = '+'),
+    tot AS (SELECT id, count(*) AS n FROM plus GROUP BY id),
+    hit AS (SELECT p.id, p.h, b.id AS by_id
+              FROM plus p JOIN board.review_line m ON m.h = p.h AND m.sign = '-' AND m.review_id > p.id
+              JOIN board.review b ON b.id = m.review_id AND b.repo = p.repo AND b.merged_sha IS NOT NULL),
+    agg AS (SELECT t.id, t.n, count(DISTINCT h.h) AS k, array_agg(DISTINCT h.by_id ORDER BY h.by_id) FILTER (WHERE h.by_id IS NOT NULL) AS bys
+              FROM tot t LEFT JOIN hit h ON h.id = t.id GROUP BY t.id, t.n)
+    UPDATE board.review_fact f SET superseded_share = round(agg.k::numeric / agg.n, 2),
+           superseded_by = CASE WHEN agg.n >= 3 AND agg.k >= 0.9 * agg.n THEN coalesce(agg.bys, '{}') ELSE '{}' END
+      FROM agg WHERE f.review_id = agg.id;
+    GET DIAGNOSTICS n = ROW_COUNT;
+    RETURN n;
+END $$;
+
+CREATE OR REPLACE FUNCTION board.review_rev_triage() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = board, public AS $$
+BEGIN
+    PERFORM board.review_classify(NEW.review_id);
+    PERFORM board.review_supersede((SELECT repo FROM board.review WHERE id = NEW.review_id));
+    RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS review_rev_triage ON board.review_rev;
+CREATE TRIGGER review_rev_triage AFTER INSERT ON board.review_rev FOR EACH ROW EXECUTE FUNCTION board.review_rev_triage();
+-- a review going live may supersede older open ones of its repo
+CREATE OR REPLACE FUNCTION board.review_live_triage() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = board, public AS $$
+BEGIN
+    IF NEW.merged_sha IS NOT NULL AND OLD.merged_sha IS NULL THEN PERFORM board.review_supersede(NEW.repo); END IF;
+    RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS review_live_triage ON board.review;
+CREATE TRIGGER review_live_triage AFTER UPDATE OF merged_sha ON board.review FOR EACH ROW EXECUTE FUNCTION board.review_live_triage();
 
 NOTIFY pgrst, 'reload schema';

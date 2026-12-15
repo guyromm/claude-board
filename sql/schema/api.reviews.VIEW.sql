@@ -45,9 +45,14 @@ CREATE OR REPLACE VIEW api.reviews AS
           WHERE (d.review_id = r.id)) AS depends_on,
     ( SELECT COALESCE(array_agg(d.review_id ORDER BY d.review_id), '{}'::bigint[]) AS "coalesce"
            FROM board.review_dep d
-          WHERE (d.depends_on = r.id)) AS needed_by
-   FROM ((board.review r
+          WHERE (d.depends_on = r.id)) AS needed_by,
+    f.facts,
+    f.risk,
+    f.superseded_by,
+    f.superseded_share
+   FROM (((board.review r
      LEFT JOIN board.task t ON ((t.id = r.task_id)))
+     LEFT JOIN board.review_fact f ON ((f.review_id = r.id)))
      LEFT JOIN LATERAL ( SELECT x.review_id,
             x.rev,
             x.head_sha,

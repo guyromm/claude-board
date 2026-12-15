@@ -10,7 +10,8 @@
 		rev: number; adds: number; dels: number; files: number; open_comments: number; created_at: string; updated_at: string;
 		rev_at: string; task_path: string | null; decided_by: string | null;
 		deploy_state: string; deploy_env: string | null; deployed_at: string | null;
-		task_paths: string[]; depends_on: number[]; needed_by: number[] };
+		task_paths: string[]; depends_on: number[]; needed_by: number[];
+		facts: string[] | null; risk: string | null; superseded_by: number[] | null; superseded_share: number | null };
 	let rows = $state<R[]>([]);
 	type P = { review_id: number; grp: string; verdict: string; note: string; saved_at: string; stale: boolean };
 	let pre = $state<Record<number, P>>({});
@@ -21,6 +22,10 @@
 	const sp = page.url.searchParams;
 	let showClosed = $state(sp.get('closed') === '1');
 	let q = $state(sp.get('q') ?? '');
+	// hide reviews later live reviews replaced (guy 12-15, #1011): ?hs=1
+	let hideSup = $state(sp.get('hs') === '1');
+	const isSup = (r: R) => (r.superseded_by?.length ?? 0) > 0;
+	const supN = $derived(rows.filter(isSup).length);
 	// graph view (guy 12-07): the same filtered reviews as a tree, grouped by task, arrows = depends on (?view=graph)
 	let graph = $state(sp.get('view') === 'graph');
 	// per-task view (guy 12-08): one aggregate row per task group, its reviews on click. The DEFAULT since guy 12-08
@@ -29,7 +34,7 @@
 	let byTask = $state(v0 === 'tasks');
 	// grouped view (guy 12-10, #747): group by fields the reader picks (?by=...), the DEFAULT since 12-10; default fields pre-review + task (guy 12-12, #836)
 	let grouped = $state(v0 === 'group' || (!v0 && !sp.has('ids') && !sp.has('sort')));
-	const BY0 = ['pre', 'task'];
+	const BY0 = ['sup', 'risk', 'kind']; // guy 12-15 (#1011): superseded first, then risk; pre-reviews stopped 12-15
 	let by = $state<string[]>(sp.get('by') ? sp.get('by')!.split(',').filter(Boolean) : BY0);
 	// its column sort (?gsort=lines.d,f:repo.a): every column sorts, multi-key (guy 12-10)
 	let gsort = $state<{ k: string; desc: boolean }[]>((sp.get('gsort') ?? '').split(',').filter(Boolean)
@@ -40,7 +45,7 @@
 	function showPicked(p: number[]) { ids = [...p].sort((a, b) => a - b); graph = false; byTask = false; grouped = false; q = ''; }
 	$effect(() => {
 		const f = ids.length ? `&id=in.(${ids.join(',')})` : showClosed ? '' : '&status=in.(open,approved,changes)';
-		api<R[]>(`/reviews?select=id,agent,repo,repo_name,branch,base,title,status,rev,adds,dels,files,open_comments,created_at,updated_at,rev_at,task_path,decided_by,deploy_state,deploy_env,deployed_at,task_paths,depends_on,needed_by${f}`)
+		api<R[]>(`/reviews?select=id,agent,repo,repo_name,branch,base,title,status,rev,adds,dels,files,open_comments,created_at,updated_at,rev_at,task_path,decided_by,deploy_state,deploy_env,deployed_at,task_paths,depends_on,needed_by,facts,risk,superseded_by,superseded_share${f}`)
 			.then((r) => (rows = r.data)).catch((e) => (error = e.message));
 		// board's pre-reviews (guy 12-08): its verdict + note per review, for the Pre-review column
 		api<P[]>('/review_prereviews?select=review_id,grp,verdict,note,saved_at,stale')
@@ -48,11 +53,14 @@
 	});
 
 	// sortable columns (click a header; again = reverse). Remembered per browser.
-	type Key = keyof R | 'size' | 'pre';
+	type Key = keyof R | 'size' | 'pre' | 'sup';
 	const cols: { key: Key; label: string; num?: boolean; title?: string }[] = [
 		{ key: 'id', label: '#', num: true },
 		{ key: 'title', label: 'Title' },
 		{ key: 'status', label: 'Status' },
+		{ key: 'risk', label: 'Risk', title: 'rule-based (#1011): high = destructive SQL/rm, secrets, permissions, agent client; low = front end, docs, tests or generated only, < 400 lines' },
+		{ key: 'facts', label: 'Facts', title: 'what the diff touches, read by rules from the paths and added lines' },
+		{ key: 'sup', label: 'Superseded', title: 'share of its added lines replaced or removed by later live reviews of the same repo; ≥90% = superseded' },
 		{ key: 'pre', label: 'Pre-review', title: "board's pre-review verdict (hover for its note); reject and changes sort first" },
 		{ key: 'deploy_state', label: 'Deploy', title: 'deployment state: pending (not live yet) sorts first' },
 		{ key: 'files', label: 'Files', num: true },
@@ -78,6 +86,7 @@
 	$effect(() => {
 		const u = new URLSearchParams();
 		if (sortKey !== 'updated_at') u.set('sort', String(sortKey));
+		if (hideSup) u.set('hs', '1');
 		if (!desc) u.set('dir', 'asc');
 		if (q.trim()) u.set('q', q.trim());
 		if (showClosed) u.set('closed', '1');
@@ -98,11 +107,14 @@
 	const deployOrder: Record<string, number> = { pending: 0, live: 1, not_deployed: 2 };
 	const deployLabel = (r: R) => r.deploy_state === 'live' ? `Live${r.deploy_env && r.deploy_env !== 'prod' ? ` (${r.deploy_env})` : ''}`
 		: r.deploy_state === 'pending' ? 'Pending' : 'Not deployed';
+	const riskOrder: Record<string, number> = { high: 0, medium: 1, low: 2 };
 	const val = (r: R, k: Key): string | number =>
+		k === 'risk' ? riskOrder[r.risk ?? ''] ?? 3 : k === 'facts' ? (r.facts ?? []).join(' ') : k === 'sup' ? r.superseded_share ?? 0 :
 		k === 'size' ? r.adds + r.dels : k === 'pre' ? (pre[r.id] ? preOrder[pre[r.id].verdict] ?? 8 : 9) : k === 'status' ? order[r.status] ?? 9 : k === 'deploy_state' ? deployOrder[r.deploy_state] ?? 9 : k === 'task_paths' ? (r.task_paths[0] ?? '') : k === 'depends_on' || k === 'needed_by' ? r[k].length : (r[k] as string | number) ?? '';
 	const shown = $derived.by(() => {
 		const needle = q.trim().toLowerCase();
-		const f = needle ? rows.filter((r) => [r.title, r.agent, r.repo, r.repo_name, r.branch, ...r.task_paths.map((t) => '#' + t), String(r.id), r.status, r.deploy_state].join(' ').toLowerCase().includes(needle)) : rows;
+		const base = hideSup ? rows.filter((r) => !isSup(r)) : rows;
+		const f = needle ? base.filter((r) => [r.title, r.agent, r.repo, r.repo_name, r.branch, ...r.task_paths.map((t) => '#' + t), String(r.id), r.status, r.deploy_state].join(' ').toLowerCase().includes(needle)) : base;
 		return [...f].sort((a, b) => {
 			const x = val(a, sortKey), y = val(b, sortKey);
 			const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
@@ -132,6 +144,7 @@
 <div class="bar">
 	<input type="search" placeholder="filter: title, agent, project, branch, task…" bind:value={q} />
 	<label class="small"><input type="checkbox" bind:checked={showClosed} /> include merged / closed</label>
+	{#if supN}<label class="small" title="reviews whose added lines (≥90%) were replaced or removed by later live reviews of the same repo"><input type="checkbox" bind:checked={hideSup} /> hide {supN} superseded</label>{/if}
 	{#if pendingN}<button class="small linkish" onclick={pendingFirst} title="sort by deployment state, not-live first">{pendingN} not live yet ↑</button>{/if}
 	<span class="muted small">{totals.n} review{totals.n === 1 ? '' : 's'} · {totals.files} files · <span class="plus">+{totals.adds}</span> <span class="minus">−{totals.dels}</span></span>
 </div>
@@ -167,6 +180,9 @@
 					<td class="num"><a href="/reviews/{r.id}">{r.id}</a></td>
 					<td class="title"><a href="/reviews/{r.id}">{r.title}</a></td>
 					<td><span class="badge s-{r.status}">{label[r.status]}</span></td>
+					<td>{#if r.risk}<span class="badge r-{r.risk}">{r.risk}</span>{/if}</td>
+					<td class="wrapc small">{(r.facts ?? []).join(', ')}</td>
+					<td class="num" title={isSup(r) ? 'replaced by ' + (r.superseded_by ?? []).map((x) => '!' + x).join(' ') : ''}>{#if isSup(r)}{#each r.superseded_by ?? [] as x, i}{#if i} {/if}<a href="/reviews/{x}">!{x}</a>{/each}{:else if (r.superseded_share ?? 0) > 0}{Math.round((r.superseded_share ?? 0) * 100)}%{/if}</td>
 					<td>{#if pre[r.id]}<a class="badge pv-{pre[r.id].verdict}" class:stale={pre[r.id].stale} href="/reviews/{r.id}#prereview"
 						title="{pre[r.id].note}{pre[r.id].stale ? '\n\n(the group changed since: a new pre-review is due)' : ''}">{pre[r.id].verdict}{pre[r.id].stale ? ' ⟳' : ''}</a>{/if}</td>
 					<td><span class="badge d-{r.deploy_state}" title={r.deployed_at ? `deployed ${fmtTime(r.deployed_at)}${r.deploy_env ? ` to ${r.deploy_env}` : ''}` : r.deploy_state === 'pending' ? 'not live yet' : 'closed without going live'}>{deployLabel(r)}</span></td>
@@ -222,6 +238,7 @@
 	.pv-reject { background: #ffebe9; color: #a40e26; } .pv-wait { background: #eaeef2; color: #57606a; }
 	a.badge { text-decoration: none; } .stale { opacity: 0.6; }
 	.badge { padding: 0.05rem 0.45rem; border-radius: 999px; font-size: 0.72rem; border: 1px solid var(--line); }
+	.r-high { background: #ffebe9; color: #a40e26; font-weight: 600; } .r-medium { background: #fff4d6; color: #7a5200; } .r-low { background: #dafbe1; color: #1a7f37; }
 	.s-open { background: #fff4d6; color: #7a5200; } .s-approved { background: #dafbe1; color: #1a7f37; }
 	.s-changes { background: #ffebe9; color: #a40e26; } .s-merged { background: #ece4ff; color: #5a32a3; }
 </style>
