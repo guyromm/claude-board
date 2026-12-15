@@ -52,7 +52,9 @@ CREATE OR REPLACE VIEW api.agents AS
            FROM board.activity_minute x
           WHERE (x.handle = a.handle)) AS last_output_at,
     busy,
-    busy_changed_at
+    busy_changed_at,
+    login_expires_at,
+    login_expiry_at
    FROM board.agent a;
 
 

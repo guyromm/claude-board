@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { api, ago, modelName, session, sessionBlocked, watcherSilent, SESSION_PROBLEM, type Agent } from '#lib/api.svelte.ts';
+	import { api, ago, modelName, session, sessionBlocked, watcherSilent, SESSION_PROBLEM, expiresSoon, expiresIn, type Agent } from '#lib/api.svelte.ts';
 	import LoginPanel from '#lib/LoginPanel.svelte';
 	import DialogAnswer from '#lib/DialogAnswer.svelte';
 	import ModelSwitch from '#lib/ModelSwitch.svelte';
@@ -28,6 +28,8 @@
 	const canLogin = (a: Agent) => !!session.current?.is_admin && a.kind === 'agent' && a.active
 		&& a.session_state !== 'needs_input' && a.session_state !== 'no_claude';
 	let expandAll = $state(false);
+	// the yellow Login button opens the login panel before the login expires (guy 12-15, #65/23)
+	let relogin = $state<Record<string, boolean>>({});
 	const isOpen = (a: Agent) => expanded[a.handle] ?? expandAll;
 	const TEASER = 150; // ~2 lines of a card
 	const teaser = (t: string) => {
@@ -135,7 +137,10 @@
 			</footer>
 			<!-- no bottom link row (guy 11-30): the title already links the correspondence, which has the message form on top;
 			     the login panel shows only for a logged-out session -->
-			{#if canLogin(a) && a.session_state === 'logged_out'}<LoginPanel agent={a} onchange={load} />{/if}
+			{#if canLogin(a) && a.session_state !== 'logged_out' && expiresSoon(a)}
+				<button class="relogin" onclick={() => (relogin[a.handle] = !relogin[a.handle])}
+					title="this Claude login's refresh token has a fixed expiry; log it in again before it passes">Login · {expiresIn(a.login_expires_at!)}</button>{/if}
+			{#if canLogin(a) && (a.session_state === 'logged_out' || relogin[a.handle])}<LoginPanel agent={a} onchange={load} />{/if}
 		</article>
 	{/each}
 </div>
@@ -174,4 +179,5 @@
 	.more { align-self: flex-start; font-size: 0.8rem; }
 	.dots { margin-left: 0.2rem; font-weight: 600; text-decoration: none; }
 	footer { display: flex; justify-content: space-between; font-size: 0.78rem; margin-top: auto; padding-top: 0.4rem; }
+	.relogin { background: #ffd43b; color: #3d2c00; border: 1px solid #e0b400; border-radius: 6px; padding: 0.25rem 0.7rem; font-weight: 600; cursor: pointer; margin-top: 0.4rem; }
 </style>

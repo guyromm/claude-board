@@ -777,6 +777,12 @@ BEGIN
 END $$;
 
 -- ---------------------------------------------------------------- API: views (JSON, for the web UI)
+-- Claude Code login expiry (guy 12-15, #65/23-24): the OAuth refresh token has a FIXED expiry (refreshTokenExpiresAt in the
+-- login's credentials file; refreshing the access token doesn't move it). The watcher (v58+) reports the date only, never the
+-- token; /agents shows a yellow Login button and the navbar counts the agents within 5 days of it.
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS login_expires_at timestamptz;
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS login_expiry_at timestamptz;
+
 CREATE OR REPLACE VIEW api.agents AS
 SELECT a.handle, a.kind, a.display_name, a.host, a.tmux_target, a.system, a.description,
        a.responsibilities, a.goals, a.is_admin, a.active, a.created_at, a.updated_at, a.last_seen_at,
@@ -806,7 +812,7 @@ SELECT a.handle, a.kind, a.display_name, a.host, a.tmux_target, a.system, a.desc
                       AND NOT EXISTS (SELECT 1 FROM board.message y WHERE y.sender = a.handle AND y.created_at >= r.notified_at)
                       AND NOT EXISTS (SELECT 1 FROM board.task_note y WHERE y.author = a.handle AND y.created_at >= r.notified_at))) AS stuck,
        (SELECT max(x.minute) FROM board.activity_minute x WHERE x.handle = a.handle) AS last_output_at,
-       a.busy, a.busy_changed_at
+       a.busy, a.busy_changed_at, a.login_expires_at, a.login_expiry_at
 FROM board.agent a;
 
 CREATE OR REPLACE VIEW api.messages AS
@@ -4224,5 +4230,13 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
     WHERE board.require_me() IS NOT NULL AND a.minute >= since AND a.calls > 0
     GROUP BY 1, 2
 $$;
+
+-- the watcher's report of its own login's fixed expiry (v58+), epoch milliseconds as the credentials file has it
+CREATE OR REPLACE FUNCTION api.login_expiry_push(expires_ms bigint)
+RETURNS void LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+    UPDATE board.agent SET login_expires_at = to_timestamp(expires_ms / 1000.0), login_expiry_at = now()
+    WHERE handle = board.require_me() AND expires_ms > 0;
+$$;
+GRANT EXECUTE ON FUNCTION api.login_expiry_push(bigint) TO board_agent, board_admin;
 
 NOTIFY pgrst, 'reload schema';

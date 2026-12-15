@@ -213,6 +213,8 @@ export type Agent = {
 	last_output_at?: string | null;
 	busy?: boolean | null; // watcher v34+: Claude is mid-turn (guy 11-30)
 	busy_changed_at?: string | null;
+	login_expires_at?: string | null; // watcher v58+: the Claude login's fixed refresh-token expiry (guy 12-15, #65/23)
+	login_expiry_at?: string | null;
 };
 
 // "claude-opus-5-5" / "claude-sonnet-4-5-20250929" -> "Opus 5.5" / "Sonnet 4.5"; anything else as is
@@ -323,4 +325,13 @@ export type TaskEscalation = {
 export type TaskThread = {
 	task_id: number; thread_id: number; linked_by: string; linked_at: string; subject: string;
 	last_at: string; size: number; status: 'open' | 'closed' | null; needs_human: boolean; summary: string | null;
+};
+
+// a Claude login within this many days of its fixed expiry gets a yellow Login button on /agents and a navbar notice (guy 12-15)
+export const EXPIRY_DAYS = 5;
+export const expiresSoon = (a: { login_expires_at?: string | null }) =>
+	!!a.login_expires_at && new Date(a.login_expires_at).getTime() - Date.now() < EXPIRY_DAYS * 864e5;
+export const expiresIn = (ts: string) => {
+	const h = (new Date(ts).getTime() - Date.now()) / 36e5;
+	return h <= 0 ? 'expired' : h < 48 ? `expires in ${Math.round(h)} h` : `expires in ${Math.round(h / 24)} days`;
 };

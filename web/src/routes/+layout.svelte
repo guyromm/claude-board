@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import { goto, afterNavigate } from '$app/navigation';
 	import { head, sectionTitle } from '#lib/title.svelte.ts';
-	import { API, api, ago, session, signOut, syncAuth, sessionBlocked, watcherSilent, SESSION_PROBLEM } from '#lib/api.svelte.ts';
+	import { API, api, ago, session, signOut, syncAuth, sessionBlocked, watcherSilent, SESSION_PROBLEM, expiresSoon, expiresIn } from '#lib/api.svelte.ts';
 	import { every, REFRESH_MS } from '#lib/poll.ts';
 	import { installHoverInfo } from '#lib/hoverinfo.ts';
 	import { push, pushSupported, pushRefresh, pushEnable, pushDisable } from '#lib/push.svelte.ts';
@@ -32,15 +32,18 @@
 	// ... and agents whose watcher has gone silent (no poll for 10 minutes)
 	// ... and agents that look STUCK: a notification typed into the session an hour+ ago got no reaction at all
 	type Watched = { handle: string; session_state: string | null; last_seen_at: string | null; active: boolean; kind: string; offline_ok: boolean;
-		stuck: boolean; last_output_at: string | null };
+		stuck: boolean; last_output_at: string | null; login_expires_at: string | null };
 	let blocked = $state<{ handle: string; problem: string }[]>([]);
+	// Claude logins near their fixed expiry (guy 12-15, #65/23): a yellow notice under the bar and in the Agents count
+	let expiring = $state<{ handle: string; at: string }[]>([]);
 	// guy 12-10: on a phone the bar hides once the page is scrolled down (it comes back at the top)
 	let scrollY = $state(0);
 	// hover tooltips on every task / review link: title + description (guy 12-10, #744)
 	$effect(() => installHoverInfo());
 	$effect(() => {
 		if (!session.current) return;
-		const check = () => (countsCheck(), api<Watched[]>('/agents?select=handle,session_state,last_seen_at,active,kind,offline_ok,stuck,last_output_at&active=is.true&kind=eq.agent')
+		const check = () => (countsCheck(), api<Watched[]>('/agents?select=handle,session_state,last_seen_at,active,kind,offline_ok,stuck,last_output_at,login_expires_at&active=is.true&kind=eq.agent')
+			.then((r) => (expiring = r.data.filter((a) => expiresSoon(a) && a.session_state !== 'logged_out').map((a) => ({ handle: a.handle, at: a.login_expires_at! })), r))
 			.then((r) => (blocked = r.data.flatMap((a) =>
 				watcherSilent(a) ? [{ handle: a.handle, problem: `board watcher silent for ${ago(a.last_seen_at).replace(/ ago$/, '')}` }]
 				: sessionBlocked(a) ? [{ handle: a.handle, problem: SESSION_PROBLEM[a.session_state!] }]
@@ -62,8 +65,8 @@
 	let counts = $state<{ t: number; r: number }>({ t: 0, r: 0 });
 	type Usage = { weekly_pct: number | null; projected_pct: number | null; level: string | null; subscription: string | null };
 	let usage = $state<Usage | null>(null);
-	const badge = (key?: string) => (key === 't' ? counts.t : key === 'r' ? counts.r : key === 'p' ? blocked.length : 0);
-	const badgeTitle: Record<string, string> = { t: 'tasks that need you', r: 'open reviews', p: 'agents that need attention' };
+	const badge = (key?: string) => (key === 't' ? counts.t : key === 'r' ? counts.r : key === 'p' ? blocked.length + expiring.length : 0);
+	const badgeTitle: Record<string, string> = { t: 'tasks that need you', r: 'open reviews', p: 'agents that need attention (incl. Claude logins about to expire)' };
 
 	// browser notifications (push worker): the bell shows whether this browser gets them
 	$effect(() => { if (session.current) pushRefresh().catch(() => {}); });
@@ -137,6 +140,11 @@
 			</div>
 		{/if}
 	</div>
+	{#if session.current && expiring.length}
+		<div class="expiry-alert" class:scrolled={scrollY > 80}>Claude login about to expire:
+			{#each expiring as x, i}{i ? ' · ' : ''}<a href="/agents#agent-{x.handle}"><b>{x.handle}</b> {expiresIn(x.at)}</a>{/each}
+			— log it in again with its yellow <b>Login</b> button on <a href="/agents">Agents</a>.</div>
+	{/if}
 	<!-- inside the sticky header, on EVERY page incl. /agents (guy 11-28: roblox stuck 42 h, the bar vanished on /agents) -->
 	{#if session.current && blocked.length}
 		<div class="sessions-alert" class:scrolled={scrollY > 80}>
@@ -249,6 +257,9 @@
 	}
 	.sessions-alert a { color: #fff; }
 	@media (max-width: 700px) { .sessions-alert.scrolled { display: none; } }
+	.expiry-alert { display: block; background: #fff3bf; color: #5c3c00; text-align: center; padding: 0.35rem 1rem; font-size: 0.88rem; border-top: 1px solid #f0d060; }
+	.expiry-alert a { color: #5c3c00; }
+	@media (max-width: 700px) { .expiry-alert.scrolled { display: none; } }
 	nav { display: flex; gap: 0.85rem; flex: 1; flex-wrap: wrap; }
 	nav a { color: var(--muted); padding: 0.2rem 0; border-bottom: 2px solid transparent; }
 	nav a.on { color: var(--ink); border-bottom-color: var(--accent); text-decoration: none; }
