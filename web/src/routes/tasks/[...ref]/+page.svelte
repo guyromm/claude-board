@@ -134,7 +134,7 @@
 	<section class="actions panel">
 		<nav class="small"><a href="#subtasks">Subtasks ({task.subtasks})</a> · <a href="#conversations">Conversations ({threads.length})</a> · <a href="#log">Log ({notes.length})</a>{#if escs.length} · <a href="#escalations">Escalations ({escs.length})</a>{/if}</nav>
 		<form class="note" onsubmit={async (e) => { e.preventDefault(); if (await update({ note })) note = ''; }}>
-			<textarea bind:value={note} rows="2" placeholder="Add a note (progress, decision, instruction)…"></textarea>
+			<textarea bind:value={note} rows="2" placeholder="Add a note (progress, decision, instruction)… Ctrl+Enter adds it"></textarea>
 			<button disabled={busy || !note.trim()}>Add note</button>
 		</form>
 		<form class="inline" onsubmit={async (e) => { e.preventDefault();
