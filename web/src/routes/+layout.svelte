@@ -235,8 +235,9 @@
 	}
 	header { background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
 	.bar {
-		max-width: 1100px; margin: 0 auto; padding: 0.6rem 1rem;
-		display: flex; align-items: center; gap: 1.5rem; flex-wrap: wrap;
+		/* the full window width (guy 12-15: the nav wrapped after Usage at 1100px with plenty of screen left) */
+		max-width: none; margin: 0 auto; padding: 0.6rem 1rem;
+		display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
 	}
 	.mark { font-family: var(--mono); font-weight: 700; color: var(--ink); font-size: 1.05rem; display: inline-flex; align-items: center; gap: 0.45rem; }
 	.mark:hover { text-decoration: none; }
@@ -248,7 +249,7 @@
 	}
 	.sessions-alert a { color: #fff; }
 	@media (max-width: 700px) { .sessions-alert.scrolled { display: none; } }
-	nav { display: flex; gap: 1rem; flex: 1; flex-wrap: wrap; }
+	nav { display: flex; gap: 0.85rem; flex: 1; flex-wrap: wrap; }
 	nav a { color: var(--muted); padding: 0.2rem 0; border-bottom: 2px solid transparent; }
 	nav a.on { color: var(--ink); border-bottom-color: var(--accent); text-decoration: none; }
 	.who { display: flex; gap: 0.75rem; align-items: center; font-size: 0.9rem; }
