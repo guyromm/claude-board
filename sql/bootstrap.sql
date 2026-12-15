@@ -1289,7 +1289,8 @@ BEGIN
         END IF;
     END IF;
     -- the PM also pre-reviews review groups (guy 12-08), one group at a time
-    IF me = (SELECT pm FROM board.policy) THEN plines := concat_ws(E'\n', plines, board.prereview_prompt()); END IF;
+    -- pre-review prompts stopped by guy 12-15 (quota: 905 of 910 verdicts were approve); policy.prereview_enabled turns them back on
+    IF me = (SELECT pm FROM board.policy) AND (SELECT prereview_enabled FROM board.policy) THEN plines := concat_ws(E'\n', plines, board.prereview_prompt()); END IF;
     -- the PM's weekly audit of the owners' verdicts (#735): model judgment over the judges
     IF me = (SELECT pm FROM board.policy) THEN
         UPDATE board.policy p SET pm_audit_at = now() WHERE coalesce(p.pm_audit_at, '-infinity') < now() - interval '7 days';
@@ -3734,6 +3735,7 @@ CREATE TABLE IF NOT EXISTS board.review_prereview_version (
 );
 ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS prereview_checked_at timestamptz;
 ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS prereview_delay interval NOT NULL DEFAULT '10 minutes';
+ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS prereview_enabled boolean NOT NULL DEFAULT false;  -- guy 12-15: stopped
 
 -- groups with an open review (waiting on guy), their newest change, and whether the saved pre-review is behind
 CREATE OR REPLACE VIEW board.review_groups AS

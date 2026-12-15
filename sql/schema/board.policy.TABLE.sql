@@ -19,6 +19,7 @@ CREATE TABLE board.policy (
     prereview_delay interval DEFAULT '00:10:00'::interval NOT NULL,
     pm_audit_at timestamp with time zone,
     review_fold text[] DEFAULT '{}'::text[] NOT NULL,
+    prereview_enabled boolean DEFAULT false NOT NULL,
     CONSTRAINT policy_singleton_check CHECK (singleton)
 );
 
