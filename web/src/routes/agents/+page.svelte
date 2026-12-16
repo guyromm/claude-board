@@ -53,13 +53,17 @@
 		for (const r of rows) if (keep(r) && !(r.handle in m)) m[r.handle] = r;   // rows come newest first
 		return m;
 	};
+	let summaries = $state<Record<string, string>>({});
 	async function load() {
 		const admin = !!session.current?.is_admin;
-		const [ag, inp, lg] = await Promise.all([
+		const [ag, inp, lg, sm] = await Promise.all([
 			api<Agent[]>('/agents?order=kind.desc,handle'),
 			admin ? api<InputReq[]>('/input_requests?order=id.desc&limit=400').catch(() => null) : null,
-			admin ? api<LoginReq[]>('/login_requests?order=id.desc&limit=200').catch(() => null) : null
-		]).catch((e) => { error = e.message; return [null, null, null] as const; });
+			admin ? api<LoginReq[]>('/login_requests?order=id.desc&limit=200').catch(() => null) : null,
+			// each agent's own chat summary doc (guy 12-16, #65/37), linked from its card
+			api<{ slug: string; updated_at: string }[]>('/docs?slug=like.chat-summary-*&select=slug,updated_at').catch(() => null)
+		]).catch((e) => { error = e.message; return [null, null, null, null] as const; });
+		if (sm) summaries = Object.fromEntries(sm.data.map((d) => [d.slug.slice('chat-summary-'.length), d.updated_at]));
 		if (ag) agents = ag.data;
 		if (inp) { inputs = latest(inp.data); models = latest(inp.data, (r) => r.kind === 'model'); }
 		if (lg) logins = latest(lg.data);
@@ -127,6 +131,7 @@
 				{#if a.busy != null && online(a) && !loggedOut(a)}
 					<span class="work" class:busy={a.busy} title={a.busy ? `working since ${ago(a.busy_changed_at ?? null)}` : `idle since ${ago(a.busy_changed_at ?? null)}`}>{a.busy ? 'working' : 'idle'}<span class="since"> · {ago(a.busy_changed_at ?? null).replace(/ ago$/, '')}</span></span>
 				{/if}
+				{#if summaries[a.handle] || a.handle === 'board'}<a class="sum" href={a.handle === 'board' ? '/summary' : `/summary/${a.handle}`} title="{a.handle}'s summary of its chat with you{summaries[a.handle] ? ', updated ' + ago(summaries[a.handle]) : ''}">📋 summary</a>{/if}
 				{#if a.claude_ui_url}<a class="cui" href={a.claude_ui_url} target="_blank" rel="noopener" title="Chat with {a.handle}'s Claude session: {a.claude_ui_url}" aria-label="Chat with {a.handle}'s Claude session"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm3 6.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm5 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm5 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/></svg></a>{/if}
 				{#if a.kind === 'human'}<span class="chip">human</span>{/if}
 				{#if a.is_admin}<span class="chip sys">admin</span>{/if}
@@ -213,6 +218,7 @@
 	.chip.offmodel { background: #c62828; color: #fff; border-color: #c62828; font-weight: 600; }
 	.cui { display: inline-flex; color: var(--accent); opacity: 0.8; }
 	.cui:hover { opacity: 1; }
+	.sum { font-size: 0.78rem; white-space: nowrap; }
 	p { margin: 0; font-size: 0.88rem; white-space: pre-wrap; }
 	.more { align-self: flex-start; font-size: 0.8rem; }
 	.dots { margin-left: 0.2rem; font-weight: 600; text-decoration: none; }

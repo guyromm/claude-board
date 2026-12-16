@@ -1,5 +1,9 @@
 <script lang="ts">
 	// SUMMARY PAGE (guy 12-15, #872/1): a live summary of guy's long chat with board, shown next to the claude-ui dock.
+	// PER AGENT (guy 12-16, #65/37): every agent keeps its own doc chat-summary-<handle>; /summary is board's own,
+	// /summary/<handle> that agent's. Window (?w=days, default 7; 0 = the version before): marks what changed since the
+	// version that was current that long ago and lists the lines dropped from the summary since then.
+	// Board's pre-12-16 daily docs chat-summary-<YYYY-MM-DD> stay readable as past sessions (?s=<slug>).
 	// Backend: one board doc per session, chat-summary-<YYYY-MM-DD>[-N] (versioned on every save; Markdown with one
 	// ```mermaid topic graph). The newest session is live; older ones open read-only with ?s=<slug>. While guy writes from
 	// this page, board updates the live doc after every decision or new fact; the page re-reads it every 10 s.
@@ -9,17 +13,33 @@
 	import Md from '#lib/Md.svelte';
 	import { every } from '#lib/poll.ts';
 	import { page } from '$app/state';
-	import { replaceState } from '$app/navigation';
+	import { replaceState, goto } from '$app/navigation';
 	import { marked } from 'marked';
 
 	type Sess = { slug: string; title: string; created_at: string; updated_at: string };
 	type Ver = { version: number; body: string; at: string; by: string };
-	let sessions = $state<Sess[]>([]);
-	const loadSessions = () => api<Sess[]>('/docs?slug=like.chat-summary-*&select=slug,title,created_at,updated_at&order=created_at.desc')
-		.then((r) => (sessions = r.data)).catch(() => {});
+	const DATED = /^chat-summary-\d{4}-\d{2}-\d{2}/;
+	const agent = $derived(page.params.agent || 'board');
+	let all = $state<Sess[]>([]);
+	const loadSessions = () => api<Sess[]>('/docs?slug=like.chat-summary-*&select=slug,title,created_at,updated_at&order=updated_at.desc')
+		.then((r) => (all = r.data)).catch(() => {});
+	// board's past daily sessions (before the per-agent docs)
+	const sessions = $derived(agent === 'board' ? all.filter((x) => DATED.test(x.slug)) : []);
+	// every agent with a summary, for the picker
+	const agents = $derived([...new Set(all.filter((x) => !DATED.test(x.slug)).map((x) => x.slug.slice('chat-summary-'.length)))].sort());
 	let pickedSlug = $state(page.url.searchParams.get('s'));
-	const SLUG = $derived(pickedSlug ?? sessions[0]?.slug ?? '');
-	const live = $derived(!!sessions[0] && SLUG === sessions[0].slug);
+	const SLUG = $derived(pickedSlug ?? `chat-summary-${agent}`);
+	const live = $derived(!pickedSlug);
+	let shownAgent = page.params.agent || 'board';
+	$effect(() => { const a = agent; if (a === shownAgent) return; shownAgent = a; pickedSlug = page.url.searchParams.get('s'); pick = null; vers = []; loadedFor = ''; error = ''; });
+	// the back window in days (0 = against the version before)
+	let win = $state(page.url.searchParams.has('w') ? Number(page.url.searchParams.get('w')) : 7);
+	function setWin(d: number) {
+		win = d;
+		const u = new URL(location.href);
+		if (d === 7) u.searchParams.delete('w'); else u.searchParams.set('w', String(d));
+		replaceState(u.pathname + u.search, {});
+	}
 
 	// every version of the session: the current doc plus doc_versions (older ones), oldest first
 	let vers = $state<Ver[]>([]);
@@ -32,7 +52,7 @@
 		try {
 			const head = await api<{ version: number }[]>(`/docs?slug=eq.${SLUG}&select=version`);
 			const v = head.data[0]?.version;
-			if (v == null) { error = 'no summary yet'; return; }
+			if (v == null) { error = `no summary yet: ${agent} has not saved doc ${SLUG}`; vers = []; return; }
 			if (loadedFor === SLUG && v === curVersion) return;
 			const [cur, old] = await Promise.all([
 				api<{ version: number; body: string; updated_at: string; updated_by: string }[]>(`/docs?slug=eq.${SLUG}&select=version,body,updated_at,updated_by`),
@@ -49,7 +69,21 @@
 
 	const idx = $derived(pick == null ? vers.length - 1 : Math.max(0, vers.findIndex((x) => x.version === pick)));
 	const shown = $derived(vers[idx]);
-	const prev = $derived(idx > 0 ? vers[idx - 1] : null);
+	// the baseline: the version current `win` days before the one shown (0 = the version before it)
+	const prev = $derived.by(() => {
+		if (idx <= 0 || !shown) return null;
+		if (!win) return vers[idx - 1];
+		const t = new Date(shown.at).getTime() - win * 86400_000;
+		let b: Ver | null = null;
+		for (let i = 0; i < idx; i++) if (new Date(vers[i].at).getTime() <= t) b = vers[i];
+		return b ?? { version: 0, body: '', at: '', by: '' };
+	});
+	// list lines in the baseline that the shown version no longer has: items that left the summary in the window
+	const dropped = $derived.by(() => {
+		if (!prev?.body || !shown) return [] as string[];
+		const now = new Set(split(shown.body).text.split('\n').map((l) => l.trim()));
+		return split(prev.body).text.split('\n').map((l) => l.trim()).filter((l) => /^[-*]\s/.test(l) && !now.has(l));
+	});
 	const latest = $derived(idx === vers.length - 1);
 	function go(i: number) {
 		const v = vers[i]; if (!v) return;
@@ -135,7 +169,14 @@
 </script>
 
 <div class="head">
-	<h1>Summary</h1>{#if !live && sessions.length}<span class="chip">past session</span> <a href="/summary" onclick={() => { pickedSlug = null; pick = null; }}>back to the live one</a>{/if}
+	<h1>Summary: {agent}</h1>
+	<select value={agent} onchange={(e) => goto(`/summary${e.currentTarget.value === 'board' ? '' : '/' + e.currentTarget.value}`)} title="whose summary">
+		{#each agents.includes(agent) ? agents : [agent, ...agents] as a (a)}<option value={a}>{a}</option>{/each}
+	</select>
+	{#if !live}<span class="chip">past session</span> <a href="/summary" onclick={() => { pickedSlug = null; pick = null; }}>back to the live one</a>{/if}
+	<span class="nav" title="back window: what changed since the version current this long ago is marked, and what left the summary is listed below">
+		window {#each [[0, 'last save'], [1, '1 day'], [3, '3 days'], [7, 'week'], [30, '30 days']] as [d, l] (d)}<button class:on={win === d} onclick={() => setWin(d as number)}>{l}</button>{/each}
+	</span>
 	{#if shown}
 		<span class="nav">
 			<button onclick={() => go(0)} disabled={idx === 0} title="first version">⏮</button>
@@ -151,16 +192,20 @@
 		<span class="muted small">{latest ? 'latest' : 'older version'} · saved {ago(shown.at)} by {shown.by} · <a href="/docs/{SLUG}">as a doc</a></span>
 	{/if}
 </div>
-<p class="muted small">A live summary of the conversation with board: topics, what's decided, and what still needs you. board updates it
-	after each decision or new fact while you write from this page. What changed in the version shown is marked: a dashed border in the
-	graph, yellow in the text.</p>
+<p class="muted small">{agent}'s live summary of its conversation with you: topics, what's decided, and what still needs you. {agent} updates it
+	after each decision or new fact in its chat. What changed {win ? `in the last ${win === 1 ? 'day' : win + ' days'}` : 'since the save before'} is marked: a dashed border in the
+	graph, yellow in the text; what left the summary in that window is listed at the bottom.</p>
 {#if error}<p class="muted">{error}</p>{/if}
 <div class="graph panel" bind:this={box}></div>
 {#if graphError}<p class="error small">graph: {graphError}</p>{/if}
 {#if shown}<div class="text panel" bind:this={textBox}><Md text={parts.text} /></div>{/if}
-{#if sessions.length > 1}
-	<h2>Past sessions</h2>
-	<ul>{#each sessions.slice(1) as x (x.slug)}<li><a href="/summary?s={x.slug}" onclick={() => { pickedSlug = x.slug; pick = null; }}>{x.title || x.slug}</a>
+{#if dropped.length}
+	<h2>Left the summary {win ? `in the last ${win === 1 ? 'day' : win + ' days'}` : 'since the save before'} <span class="muted small">({dropped.length})</span></h2>
+	<div class="text panel dropped"><Md text={dropped.join('\n')} /></div>
+{/if}
+{#if sessions.length}
+	<h2>Past sessions <span class="muted small">(board's daily docs before 12-16)</span></h2>
+	<ul>{#each sessions as x (x.slug)}<li><a href="/summary?s={x.slug}" onclick={() => { pickedSlug = x.slug; pick = null; }}>{x.title || x.slug}</a>
 		<span class="muted small">started {ago(x.created_at)}, last update {ago(x.updated_at)} · <a href="/docs/{x.slug}">doc</a></span></li>{/each}</ul>
 {/if}
 
@@ -172,5 +217,6 @@
 	.graph { overflow-x: auto; margin: 0.5rem 0; }
 	.graph:empty { display: none; }
 	.text { margin-top: 0.5rem; }
+	.dropped { opacity: 0.75; text-decoration: line-through; text-decoration-color: #999; }
 	.text :global(.changed) { background: #fff3a8; outline: 2px dashed #b80; outline-offset: 1px; }
 </style>
