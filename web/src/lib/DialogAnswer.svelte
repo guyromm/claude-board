@@ -5,7 +5,8 @@
 	import { api, ago, type Agent } from '#lib/api.svelte.ts';
 
 	type Req = { id: number; kind: string; value: string | null; state: string; message: string | null; screen: string | null; updated_at: string };
-	let { agent, onchange }: { agent: Agent; onchange?: () => void } = $props();
+	// display only: /agents fetches every agent's latest request in one batch and hands it in (guy 12-16, no per-card polling)
+	let { agent, last = null, onsent }: { agent: Agent; last?: Req | null; onsent?: () => void } = $props();
 
 	const lines = $derived((agent.session_detail ?? '').split(' / ').map((l) => l.trim()));
 	const options = $derived(lines.flatMap((l) => {
@@ -16,28 +17,12 @@
 	const choices = $derived(options.filter((o) => o !== freeOpt && !/^Chat about this/i.test(o.label)));
 
 	let text = $state(''), busy = $state(false), err = $state('');
-	let last = $state<Req | null>(null);
-	async function poll() {
-		try {
-			const r = await api<Req[]>(`/input_requests?handle=eq.${encodeURIComponent(agent.handle)}&order=id.desc&limit=1`);
-			// reload the agents list only when a request CHANGES to done: firing on every poll that finds an old 'done'
-			// made each reload re-poll every card, which reloaded again: an endless loop in admins' tabs (guy's Firefox, 12-16)
-			const prev = last;
-			last = r.data[0] ?? null;
-			if (prev && last && prev.id === last.id && prev.state !== 'done' && last.state === 'done') onchange?.();
-		} catch { /* not admin or offline: the panel just shows no status */ }
-	}
-	$effect(() => {
-		void agent.handle; poll();
-		const t = setInterval(() => { if (last?.state === 'queued') poll(); }, 3000);
-		return () => clearInterval(t);
-	});
 	// v35 (guy 12-06, degoogle): a prompt with no numbered options (a text field, /stats, "press Enter") gets a line
 	// typed straight into it + Enter, or Enter alone; older watchers only answer numbered dialogs
 	const v35 = $derived((agent.watcher_version ?? 0) >= 35);
 	async function send(kind: 'choice' | 'text' | 'type' | 'enter' | 'escape', value?: string) {
 		busy = true; err = '';
-		try { await api('/rpc/send_session_input', { body: { handle: agent.handle, kind, value: value ?? null } }); if (kind === 'text' || kind === 'type') text = ''; await poll(); }
+		try { await api('/rpc/send_session_input', { body: { handle: agent.handle, kind, value: value ?? null } }); if (kind === 'text' || kind === 'type') text = ''; onsent?.(); }
 		catch (e) { err = (e as Error).message; } finally { busy = false; }
 	}
 	const fresh = $derived(!!last && Date.now() - new Date(last.updated_at).getTime() < 15 * 60_000);

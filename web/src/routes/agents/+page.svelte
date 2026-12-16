@@ -4,7 +4,6 @@
 	import DialogAnswer from '#lib/DialogAnswer.svelte';
 	import ModelSwitch from '#lib/ModelSwitch.svelte';
 	import Body from '#lib/Body.svelte';
-	import { every } from '#lib/poll.ts';
 	import CompactionTable from '#lib/CompactionTable.svelte';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
@@ -39,10 +38,49 @@
 	};
 	const hasMore = (a: Agent) => (a.description ?? '').length > TEASER || !!a.responsibilities || !!a.goals;
 
-	const load = () => api<Agent[]>('/agents?order=kind.desc,handle').then((r) => (agents = r.data)).catch((e) => (error = e.message));
-	// refreshed and re-ordered once a minute (guy 11-30), so cards don't jump around between reads
-	const AGENTS_REFRESH_MS = 60_000;
-	$effect(() => { load(); return every(AGENTS_REFRESH_MS, load); });
+	// ONE batched refresh for the whole page (guy 12-16: 'why the fuck polling queries not performed batches?'): the agents
+	// list plus, for admins, every agent's latest dialog/model input request and latest login request, in one round.
+	// The cards only display what the page hands them; none of them polls on its own (the per-card pollers made an
+	// endless reload loop in admins' tabs, 12-16). Every 3 s while a request is in flight, else once a minute.
+	type InputReq = { id: number; handle: string; kind: string; value: string | null; state: string; message: string | null; screen?: string | null; updated_at: string };
+	type LoginReq = { id: number; handle: string; requested_by: string; state: string; url: string | null; message: string | null; pane_tail: string | null; created_at: string; updated_at: string; active: boolean };
+	let inputs = $state<Record<string, InputReq>>({});
+	let models = $state<Record<string, InputReq>>({});
+	let logins = $state<Record<string, LoginReq>>({});
+	let inFlight = false;
+	const latest = <T extends { handle: string }>(rows: T[], keep: (r: T) => boolean = () => true) => {
+		const m: Record<string, T> = {};
+		for (const r of rows) if (keep(r) && !(r.handle in m)) m[r.handle] = r;   // rows come newest first
+		return m;
+	};
+	async function load() {
+		const admin = !!session.current?.is_admin;
+		const [ag, inp, lg] = await Promise.all([
+			api<Agent[]>('/agents?order=kind.desc,handle'),
+			admin ? api<InputReq[]>('/input_requests?order=id.desc&limit=400').catch(() => null) : null,
+			admin ? api<LoginReq[]>('/login_requests?order=id.desc&limit=200').catch(() => null) : null
+		]).catch((e) => { error = e.message; return [null, null, null] as const; });
+		if (ag) agents = ag.data;
+		if (inp) { inputs = latest(inp.data); models = latest(inp.data, (r) => r.kind === 'model'); }
+		if (lg) logins = latest(lg.data);
+		inFlight = Object.values(inputs).some((r) => r.state === 'queued' || r.state === 'sent') || Object.values(logins).some((r) => r.active);
+	}
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	function schedule(ms?: number) {
+		clearTimeout(timer);
+		timer = setTimeout(async () => {
+			if (document.visibilityState === 'visible') await load();
+			schedule();
+		}, ms ?? (inFlight ? 3000 : 60_000));
+	}
+	// a card that just sent something asks for a quick refresh
+	const refreshSoon = () => { inFlight = true; schedule(800); };
+	$effect(() => {
+		load().then(() => schedule());
+		const vis = () => { if (document.visibilityState === 'visible') schedule(0); };
+		document.addEventListener('visibilitychange', vis);
+		return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', vis); };
+	});
 	const loggedOut = (a: Agent) => sessionBlocked(a);
 	const silent = (a: Agent) => watcherSilent(a);
 	const needsHuman = (a: Agent) => loggedOut(a) || silent(a);
@@ -108,7 +146,7 @@
 				<div class="loggedout">{SESSION_PROBLEM[a.session_state ?? '']} <span class="muted">· {ago(a.session_changed_at)}</span>
 					{#if a.session_state === 'needs_input'}<div class="muted small">Until it's answered, the agent gets no notifications.{#if !(session.current?.is_admin && (a.watcher_version ?? 0) >= 30)} Answer it in the agent's tmux pane{(a.watcher_version ?? 0) < 30 ? ` (its watcher v${a.watcher_version ?? '?'} can't take answers from here yet; it self-upgrades to v30)` : ''}.{/if}</div>{/if}
 					{#if a.session_detail}<div class="detail mono"><Body inline text={a.session_state === 'needs_input' ? a.session_detail.replaceAll(' / ', '\n') : a.session_detail} /></div>{/if}
-					{#if a.session_state === 'needs_input' && session.current?.is_admin && (a.watcher_version ?? 0) >= 30}<DialogAnswer agent={a} onchange={load} />{/if}</div>
+					{#if a.session_state === 'needs_input' && session.current?.is_admin && (a.watcher_version ?? 0) >= 30}<DialogAnswer agent={a} last={inputs[a.handle] ?? null} onsent={refreshSoon} />{/if}</div>
 			{/if}
 			<div class="sub muted">
 				{#if a.system}<a href="/?system={a.system.toLowerCase()}">{a.system}</a>{/if}
@@ -119,7 +157,7 @@
 				<div class="sub muted model" title="Read by its watcher from the session's transcript, {ago(a.claude_info_at)}">
 					{#if a.claude_model}<span class="chip sys" class:offmodel={!a.claude_model.startsWith('claude-opus-5-5')} title={a.claude_model.startsWith('claude-opus-5-5') ? a.claude_model : `${a.claude_model}: not Opus 5.5 (guy 12-11: every agent runs Opus 5.5)`}>{modelName(a.claude_model)}</span>{/if}
 					{#if a.claude_version}<span class="mono">Claude Code {a.claude_version}</span>{/if}
-					{#if session.current?.is_admin && a.kind === 'agent' && a.active}<ModelSwitch agent={a} onchange={load} />{/if}
+					{#if session.current?.is_admin && a.kind === 'agent' && a.active}<ModelSwitch agent={a} last={models[a.handle] ?? null} onsent={refreshSoon} />{/if}
 				</div>
 			{/if}
 			<!-- collapsed: a teaser whose trailing "…" expands it; expanded: a trailing "less" (guy 11-30: no separate "more" row) -->
@@ -140,7 +178,7 @@
 			{#if canLogin(a) && a.session_state !== 'logged_out' && expiresSoon(a)}
 				<button class="relogin" onclick={() => (relogin[a.handle] = !relogin[a.handle])}
 					title="this Claude login's refresh token has a fixed expiry; log it in again before it passes">Login · {expiresIn(a.login_expires_at!)}</button>{/if}
-			{#if canLogin(a) && (a.session_state === 'logged_out' || relogin[a.handle])}<LoginPanel agent={a} onchange={load} />{/if}
+			{#if canLogin(a) && (a.session_state === 'logged_out' || relogin[a.handle])}<LoginPanel agent={a} req={logins[a.handle] ?? null} onsent={refreshSoon} />{/if}
 		</article>
 	{/each}
 </div>

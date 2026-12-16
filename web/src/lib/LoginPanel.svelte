@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { api, ago, type Agent } from '#lib/api.svelte.ts';
-	import { every } from '#lib/poll.ts';
 
 	// Remote /login for one agent (admins): the agent's watcher types /login into its Claude session,
 	// reads the sign-in URL off the pane and shows it here; the admin authorizes on claude.ai, pastes
@@ -9,33 +8,16 @@
 		id: number; handle: string; requested_by: string; state: string; url: string | null;
 		message: string | null; pane_tail: string | null; created_at: string; updated_at: string; active: boolean;
 	};
-	let { agent, onchange }: { agent: Agent; onchange?: () => void } = $props();
+	// display only: /agents fetches every agent's latest login request in one batch and hands it in (guy 12-16)
+	let { agent, req = null, onsent }: { agent: Agent; req?: LoginRequest | null; onsent?: () => void } = $props();
 
-	let req = $state<LoginRequest | null>(null);
 	let code = $state('');
 	let busy = $state(false);
 	let error = $state('');
 
-	async function load() {
-		const r = await api<LoginRequest[]>(`/login_requests?handle=eq.${agent.handle}&order=id.desc&limit=1`);
-		const prev = req?.state;
-		req = r.data[0] ?? null;
-		if (prev && prev !== req?.state && req && !req.active) onchange?.();
-	}
-	$effect(() => {
-		void agent.handle;
-		load().catch(() => {});
-	});
-	// fast refresh while a login is in flight
-	$effect(() => {
-		if (!req?.active) return;
-		// only while the tab is visible (guy's Firefox, 12-16: hidden tabs kept polling)
-		return every(2000, () => load().catch(() => {}));
-	});
-
 	async function call(fn: string, body: object) {
 		busy = true; error = '';
-		try { await api(`/rpc/${fn}`, { body }); await load(); }
+		try { await api(`/rpc/${fn}`, { body }); onsent?.(); }
 		catch (e) { error = (e as Error).message; }
 		finally { busy = false; }
 	}

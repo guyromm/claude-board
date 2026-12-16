@@ -5,7 +5,8 @@
 	import { api, type Agent } from '#lib/api.svelte.ts';
 
 	type Req = { id: number; kind: string; value: string | null; state: string; message: string | null };
-	let { agent, onchange }: { agent: Agent; onchange?: () => void } = $props();
+	// display only: /agents fetches every agent's latest request in one batch and hands it in (guy 12-16, no per-card polling)
+	let { agent, last = null, onsent }: { agent: Agent; last?: Req | null; onsent?: () => void } = $props();
 
 	const MODELS = [
 		{ id: 'claude-opus-5-5', label: 'Opus 5.5' },
@@ -14,27 +15,11 @@
 		{ id: 'claude-haiku-5-5', label: 'Haiku 5.5' }
 	];
 	let pick = $state('claude-opus-5-5'), busy = $state(false), err = $state('');
-	let last = $state<Req | null>(null);
 	const tooOld = $derived((agent.watcher_version ?? 0) < 45);
 
-	async function poll() {
-		try {
-			const r = await api<Req[]>(`/input_requests?handle=eq.${encodeURIComponent(agent.handle)}&kind=eq.model&order=id.desc&limit=1`);
-			// reload the agents list only when a request CHANGES to done: firing on every poll that finds an old 'done'
-			// made each reload re-poll every card, which reloaded again: an endless loop in admins' tabs (guy's Firefox, 12-16)
-			const prev = last;
-			last = r.data[0] ?? null;
-			if (prev && last && prev.id === last.id && prev.state !== 'done' && last.state === 'done') onchange?.();
-		} catch { /* not admin or offline */ }
-	}
-	$effect(() => {
-		void agent.handle; poll();
-		const t = setInterval(() => { if (last?.state === 'queued' || last?.state === 'sent') poll(); }, 3000);
-		return () => clearInterval(t);
-	});
 	async function send() {
 		busy = true; err = '';
-		try { await api('/rpc/send_session_input', { body: { handle: agent.handle, kind: 'model', value: pick } }); await poll(); }
+		try { await api('/rpc/send_session_input', { body: { handle: agent.handle, kind: 'model', value: pick } }); onsent?.(); }
 		catch (e) { err = e instanceof Error ? e.message : String(e); }
 		busy = false;
 	}
