@@ -998,6 +998,9 @@ END $$;
 -- wake-up in the sender's window turns an hour old (and never before an earlier queued one, so they stay
 -- in order). Humans are exempt as senders and don't count as recipients. Returns the queued
 -- notifications as "handle HH:MMZ" (NULL if none), for api.post to tell the sender.
+-- per-agent wake budget override (NULL = policy default); dataflow coordinates ~18 systems (guy 12-16, #65/35)
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS notify_hourly integer;
+UPDATE board.agent SET notify_hourly = 60 WHERE handle = 'dataflow' AND notify_hourly IS NULL;
 CREATE OR REPLACE FUNCTION board.schedule_notifications(msg bigint) RETURNS text
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
 DECLARE me text; b integer; r record; nth timestamptz; latest timestamptz; t timestamptz; queued text[] := '{}';
@@ -1006,7 +1009,9 @@ BEGIN
     SELECT m.sender INTO me FROM message m WHERE m.id = msg;
     IF (SELECT kind FROM agent WHERE handle = me) <> 'agent' THEN RETURN NULL; END IF;
     privileged := me = (SELECT pm FROM policy) OR (SELECT is_admin FROM agent WHERE handle = me);
-    b := (SELECT CASE WHEN me = p.pm THEN p.pm_notify_hourly ELSE p.notify_hourly END FROM policy p);
+    -- a per-agent override (agent.notify_hourly) for coordinators such as dataflow (guy 12-16, #65/35: option a)
+    b := coalesce((SELECT a.notify_hourly FROM agent a WHERE a.handle = me),
+                  (SELECT CASE WHEN me = p.pm THEN p.pm_notify_hourly ELSE p.notify_hourly END FROM policy p));
     FOR r IN SELECT x.handle FROM recipient x JOIN agent a ON a.handle = x.handle
              WHERE x.message_id = msg AND a.kind = 'agent' ORDER BY x.handle LOOP
         -- my wake-ups that are (or are queued to be) inside the window, without this one and the ones after it
