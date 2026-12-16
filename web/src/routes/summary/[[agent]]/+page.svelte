@@ -220,7 +220,8 @@
 	.head { display: flex; gap: 1rem; align-items: baseline; flex-wrap: wrap; }
 	.nav { display: inline-flex; gap: 0.3rem; align-items: baseline; }
 	.nav button { padding: 0.1rem 0.45rem; }
-	.nav button.on { font-weight: 600; outline: 2px solid currentColor; }
+	.nav button.on { font-weight: 700; background: var(--accent); color: var(--bg, #fff); border-color: var(--accent); outline: none; }
+	.nav button.on:disabled { opacity: 1; }
 	.graph { overflow-x: auto; margin: 0.5rem 0; }
 	.lay.cols { display: grid; grid-template-columns: minmax(16rem, 2fr) 3fr; gap: 1rem; align-items: start; }
 	.lay.cols .gcol { position: sticky; top: 0.5rem; max-height: calc(100dvh - 1rem); overflow: auto; }
