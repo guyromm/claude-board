@@ -1016,10 +1016,12 @@ BEGIN
              WHERE x.message_id = msg AND a.kind = 'agent' ORDER BY x.handle LOOP
         -- my wake-ups that are (or are queued to be) inside the window, without this one and the ones after it
         WITH w AS (
-            SELECT coalesce(x.deliver_at, m.created_at) AS e
+            -- a queued wake-up that already happened (the agent read it early) counts at the time it happened, not its
+            -- planned slot: otherwise one far-future slot pushes every later message behind it (dataflow, 12-16)
+            SELECT coalesce(least(x.deliver_at, x.notified_at), m.created_at) AS e
             FROM message m JOIN recipient x ON x.message_id = m.id JOIN agent a ON a.handle = x.handle AND a.kind = 'agent'
             WHERE m.sender = me AND m.created_at > now() - interval '7 days'
-              AND coalesce(x.deliver_at, m.created_at) > now() - interval '1 hour'
+              AND coalesce(least(x.deliver_at, x.notified_at), m.created_at) > now() - interval '1 hour'
               -- announcements by the PM/admins are exempt from the budget, so they don't use it up either
               AND NOT ('announcement' = ANY (m.tags) AND privileged)
               AND NOT (x.message_id = msg AND x.handle >= r.handle))
