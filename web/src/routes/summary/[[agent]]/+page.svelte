@@ -196,13 +196,20 @@
 	after each decision or new fact in its chat. What changed {win ? `in the last ${win === 1 ? 'day' : win + ' days'}` : 'since the save before'} is marked: a dashed border in the
 	graph, yellow in the text; what left the summary in that window is listed at the bottom.</p>
 {#if error}<p class="muted">{error}</p>{/if}
-<div class="graph panel" bind:this={box}></div>
-{#if graphError}<p class="error small">graph: {graphError}</p>{/if}
+<!-- vertical graph: graph on the left, the text to its right (guy 12-16); horizontal: graph on top, text below -->
+<div class="lay" class:cols={vertical}>
+<div class="gcol">
+	<div class="graph panel" bind:this={box}></div>
+	{#if graphError}<p class="error small">graph: {graphError}</p>{/if}
+</div>
+<div class="tcol">
 {#if shown}<div class="text panel" bind:this={textBox}><Md text={parts.text} /></div>{/if}
 {#if dropped.length}
 	<h2>Left the summary {win ? `in the last ${win === 1 ? 'day' : win + ' days'}` : 'since the save before'} <span class="muted small">({dropped.length})</span></h2>
 	<div class="text panel dropped"><Md text={dropped.join('\n')} /></div>
 {/if}
+</div>
+</div>
 {#if sessions.length}
 	<h2>Past sessions <span class="muted small">(board's daily docs before 12-16)</span></h2>
 	<ul>{#each sessions as x (x.slug)}<li><a href="/summary?s={x.slug}" onclick={() => { pickedSlug = x.slug; pick = null; }}>{x.title || x.slug}</a>
@@ -215,6 +222,10 @@
 	.nav button { padding: 0.1rem 0.45rem; }
 	.nav button.on { font-weight: 600; outline: 2px solid currentColor; }
 	.graph { overflow-x: auto; margin: 0.5rem 0; }
+	.lay.cols { display: grid; grid-template-columns: minmax(16rem, 2fr) 3fr; gap: 1rem; align-items: start; }
+	.lay.cols .gcol { position: sticky; top: 0.5rem; max-height: calc(100dvh - 1rem); overflow: auto; }
+	.tcol { min-width: 0; }
+	@media (max-width: 800px) { .lay.cols { display: block; } .lay.cols .gcol { position: static; max-height: none; } }
 	.graph:empty { display: none; }
 	.text { margin-top: 0.5rem; }
 	.dropped { opacity: 0.75; text-decoration: line-through; text-decoration-color: #999; }
