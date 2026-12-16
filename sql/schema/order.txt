@@ -62,6 +62,7 @@ api.search.text,.text,.text,.text,.text,.timestamp.with.time.zone,.timestamp.wit
 api.send_session_input.text,.text,.text.FUNCTION.sql
 api.set_active.text,.boolean.FUNCTION.sql
 api.set_offline_ok.text,.boolean.FUNCTION.sql
+api.set_summary_days.text,.integer.FUNCTION.sql
 api.submit_login_code.bigint,.text.FUNCTION.sql
 api.summaries.boolean,.integer.FUNCTION.sql
 api.summarize.bigint,.text,.text,.boolean,.text,.bigint.FUNCTION.sql
@@ -212,6 +213,7 @@ board.review_dep.TABLE.sql
 board.review_fact.TABLE.sql
 api.reviews.VIEW.sql
 api.review_task_debt.VIEW.sql
+api.summary_settings.VIEW.sql
 board.system_instance.TABLE.sql
 api.system_catalog.VIEW.sql
 api.systems.VIEW.sql
@@ -478,6 +480,7 @@ api.FUNCTION.search.q.text,.sender.text,.recipient.text,.tag.text,.system.text,.
 api.FUNCTION.send_session_input.handle.text,.kind.text,.value.text.ACL.sql
 api.FUNCTION.set_active.handle.text,.active.boolean.ACL.sql
 api.FUNCTION.set_offline_ok.handle.text,.offline_ok.boolean.ACL.sql
+api.FUNCTION.set_summary_days.handle.text,.days.integer.ACL.sql
 api.FUNCTION.submit_login_code.id.bigint,.code.text.ACL.sql
 api.FUNCTION.summaries.pending.boolean,.lim.integer.ACL.sql
 api.FUNCTION.summarize.id.bigint,.status.text,.summary.text,.needs_human.boolean,.human_reason.text,.through.bigint.ACL.sql
@@ -591,6 +594,7 @@ api.TABLE.review_prereviews.ACL.sql
 api.TABLE.review_revs.ACL.sql
 api.TABLE.reviews.ACL.sql
 api.TABLE.review_task_debt.ACL.sql
+api.TABLE.summary_settings.ACL.sql
 api.TABLE.system_catalog.ACL.sql
 api.TABLE.systems.ACL.sql
 api.TABLE.tags.ACL.sql

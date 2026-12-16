@@ -9,7 +9,7 @@
 	// this page, board updates the live doc after every decision or new fact; the page re-reads it every 10 s.
 	// Versions (guy 12-15): ◀ ▶ step through the doc's saved versions (?v=N); what changed against the version before is
 	// highlighted: changed graph nodes get a thick dashed border, changed lines of the text a yellow mark.
-	import { api, ago } from '#lib/api.svelte.ts';
+	import { api, ago, session } from '#lib/api.svelte.ts';
 	import Md from '#lib/Md.svelte';
 	import { every } from '#lib/poll.ts';
 	import { page } from '$app/state';
@@ -32,12 +32,30 @@
 	const live = $derived(!pickedSlug);
 	let shownAgent = page.params.agent || 'board';
 	$effect(() => { const a = agent; if (a === shownAgent) return; shownAgent = a; pickedSlug = page.url.searchParams.get('s'); pick = null; vers = []; loadedFor = ''; error = ''; });
-	// the back window in days (0 = against the version before)
+	// the back window in days (0 = against the version before); without ?w it is the agent's own summary window
 	let win = $state(page.url.searchParams.has('w') ? Number(page.url.searchParams.get('w')) : 7);
+	// the agent's summary window (board.agent.summary_days, guy 12-16): finished items stay this many days; guy sets it here
+	let summaryDays = $state<number | null>(null);
+	let daysNote = $state('');
+	$effect(() => {
+		const a = agent;
+		api<{ summary_days: number }[]>(`/summary_settings?handle=eq.${encodeURIComponent(a)}&select=summary_days`).then((r) => {
+			summaryDays = r.data[0]?.summary_days ?? null;
+			if (summaryDays != null && !page.url.searchParams.has('w')) win = summaryDays;
+		}).catch(() => {});
+	});
+	async function setDays(d: number) {
+		daysNote = 'saving…';
+		try {
+			const r = await api<{ changed: boolean }>('/rpc/set_summary_days', { body: { handle: agent, days: d } });
+			summaryDays = d; win = d; setWin(d);
+			daysNote = r.data.changed ? `saved; ${agent} was told` : 'unchanged';
+		} catch (e) { daysNote = (e as Error).message; }
+	}
 	function setWin(d: number) {
 		win = d;
 		const u = new URL(location.href);
-		if (d === 7) u.searchParams.delete('w'); else u.searchParams.set('w', String(d));
+		if (d === (summaryDays ?? 7)) u.searchParams.delete('w'); else u.searchParams.set('w', String(d));
 		replaceState(u.pathname + u.search, {});
 	}
 
@@ -170,12 +188,20 @@
 
 <div class="head">
 	<h1>Summary: {agent}</h1>
-	<select value={agent} onchange={(e) => goto(`/summary${e.currentTarget.value === 'board' ? '' : '/' + e.currentTarget.value}${win === 7 ? "" : "?w=" + win}`, { reset: false, replace: true })} title="whose summary">
+	<select value={agent} onchange={(e) => goto(`/summary${e.currentTarget.value === 'board' ? '' : '/' + e.currentTarget.value}${page.url.searchParams.has("w") ? "?w=" + win : ""}`, { reset: false, replace: true })} title="whose summary">
 		{#each agents.includes(agent) ? agents : [agent, ...agents] as a (a)}<option value={a}>{a}</option>{/each}
 	</select>
+	{#if summaryDays != null}
+		<label class="small" title="how long {agent} keeps finished items in its summary before they drop off; also this page's default window. Changing it messages {agent}.">
+			keeps finished items
+			<select value={summaryDays} onchange={(e) => setDays(Number(e.currentTarget.value))} disabled={!session.current?.is_admin}>
+				{#each [1, 2, 3, 5, 7, 14, 30] as d (d)}<option value={d}>{d === 1 ? '1 day' : d + ' days'}</option>{/each}
+			</select>
+		</label>{#if daysNote}<span class="muted small">{daysNote}</span>{/if}
+	{/if}
 	{#if !live}<span class="chip">past session</span> <a href="/summary" onclick={() => { pickedSlug = null; pick = null; }}>back to the live one</a>{/if}
 	<span class="nav" title="back window: what changed since the version current this long ago is marked, and what left the summary is listed below">
-		window {#each [[0, 'last save'], [1, '1 day'], [3, '3 days'], [7, 'week'], [30, '30 days']] as [d, l] (d)}<button class:on={win === d} onclick={() => setWin(d as number)}>{l}</button>{/each}
+		window {#each [[0, 'last save'], [1, '1 day'], [3, '3 days'], [7, 'week'], [14, '2 weeks'], [30, '30 days']] as [d, l] (d)}<button class:on={win === d} onclick={() => setWin(d as number)}>{l}</button>{/each}
 	</span>
 	{#if shown}
 		<span class="nav">
