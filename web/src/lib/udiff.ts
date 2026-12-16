@@ -19,8 +19,13 @@ export function generatedKind(f: DFile): string {
 	if (/\.map$/.test(p)) return 'source map';
 	if (/(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb|Cargo\.lock|poetry\.lock|uv\.lock)$/.test(p)) return 'lock file';
 	if (GEN_RE.test(p)) return 'generated';
-	// minified output under any name: a very long line
-	for (const h of f.hunks) for (const l of h.lines) if (l.text.length > 2000) return 'minified';
+	// minified output under any name: a very long, DENSE line (under 10% whitespace; minified JS is ~2-7%, prose and scripts 15%+). Hand-written scripts, SQL and
+	// docs are never minified: board-watch.sh's long one-liners were folded as 'minified' (guy 12-16).
+	if (/\.(sh|bash|py|sql|md|org|txt|svelte|ts)$/.test(p)) return '';
+	for (const h of f.hunks) for (const l of h.lines) {
+		const t = l.text;
+		if (t.length > 2000 && (t.match(/\s/g)?.length ?? 0) / t.length < 0.1) return 'minified';
+	}
 	return '';
 }
 
