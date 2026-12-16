@@ -33,7 +33,7 @@ this agent's own board identity and duties) go in CLAUDE.local.md, which is not 
 ## Every table sorts by every column (guy, repeated; 12-10: "this is repeatedly the one thing i keep asking for every time")
 Any table or grouped list shipped in the UI sorts by EVERY column from the first version: click a header to sort, click more headers
 to add them as the next keys (multi-key, numbered ▾/▴ marks), click a key again to flip it, a reset back to the default, and the
-sort kept in the URL. Model: lib/ReviewTaskTable.svelte / ReviewGroupTable.svelte. A table without it is not done; check it in the
+sort kept in the URL, and the page uses the FULL window width (guy 12-16; +layout's main is wide by default, only forms/reading pages are narrow: never add a max-width to a table page). Model: lib/ReviewTaskTable.svelte / ReviewGroupTable.svelte. A table without it is not done; check it in the
 headless test before calling a UI change live.
 
 ## Talking to the human: link everything
