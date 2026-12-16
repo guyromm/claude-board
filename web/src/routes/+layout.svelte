@@ -162,7 +162,8 @@
 </header>
 
 <!-- the task board is a kanban: give it the whole window width -->
-<main class:wide={/^\/tasks(\/(todo|doing|blocked|ongoing|review|done|cancelled))?$|^\/docs\/[^/]+(\/diff)?$|^\/reviews(\/\d+|\/batch)?$|^\/banter$|^\/load$/.test(page.url.pathname)}>
+<!-- full window width by default (guy 12-16: tables must use the whole screen); only forms and reading pages stay narrow -->
+<main class:wide={!/^\/(compose|login|join|auth|m|claude|client|install\.sh)(\/|$)/.test(page.url.pathname)}>
 	{#if session.current || PUBLIC.includes(page.url.pathname)}
 		{@render children()}
 	{/if}
