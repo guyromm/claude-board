@@ -170,7 +170,7 @@
 
 <div class="head">
 	<h1>Summary: {agent}</h1>
-	<select value={agent} onchange={(e) => goto(`/summary${e.currentTarget.value === 'board' ? '' : '/' + e.currentTarget.value}`)} title="whose summary">
+	<select value={agent} onchange={(e) => goto(`/summary${e.currentTarget.value === 'board' ? '' : '/' + e.currentTarget.value}${win === 7 ? "" : "?w=" + win}`, { reset: false, replace: true })} title="whose summary">
 		{#each agents.includes(agent) ? agents : [agent, ...agents] as a (a)}<option value={a}>{a}</option>{/each}
 	</select>
 	{#if !live}<span class="chip">past session</span> <a href="/summary" onclick={() => { pickedSlug = null; pick = null; }}>back to the live one</a>{/if}
