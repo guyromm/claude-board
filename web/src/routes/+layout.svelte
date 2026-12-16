@@ -71,6 +71,8 @@
 	const hoursLeft = (ts: string) => (new Date(ts).getTime() - Date.now()) / 36e5;
 	const agentsLevel = $derived(blocked.length || expiring.some((x) => hoursLeft(x.at) <= 0) ? 'red'
 		: expiring.some((x) => hoursLeft(x.at) < 24) ? 'orange' : 'yellow');
+	// the strip under the bar only for logins within a day of expiry or expired (guy 12-16); the 5-day ones show only in the yellow badge
+	const urgentExpiring = $derived(expiring.filter((x) => hoursLeft(x.at) < 24));
 	const badgeTitle: Record<string, string> = { t: 'tasks that need you', r: 'open reviews', p: 'agents that need attention (incl. Claude logins about to expire)' };
 
 	// browser notifications (push worker): the bell shows whether this browser gets them
@@ -145,9 +147,9 @@
 			</div>
 		{/if}
 	</div>
-	{#if session.current && expiring.length}
+	{#if session.current && urgentExpiring.length}
 		<div class="expiry-alert" class:scrolled={scrollY > 80}>Claude login about to expire:
-			{#each expiring as x, i}{i ? ' · ' : ''}<a href="/agents#agent-{x.handle}"><b>{x.handle}</b> {expiresIn(x.at)}</a>{/each}
+			{#each urgentExpiring as x, i}{i ? ' · ' : ''}<a href="/agents#agent-{x.handle}"><b>{x.handle}</b> {expiresIn(x.at)}</a>{/each}
 			— log it in again with its yellow <b>Login</b> button on <a href="/agents">Agents</a>.</div>
 	{/if}
 	<!-- inside the sticky header, on EVERY page incl. /agents (guy 11-28: roblox stuck 42 h, the bar vanished on /agents) -->
