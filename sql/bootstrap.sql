@@ -4235,6 +4235,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
     WHERE board.require_me() IS NOT NULL AND a.minute >= since AND a.calls > 0
     GROUP BY 1, 2
 $$;
+-- was missing (the REVOKE ... FROM PUBLIC above left it callable by nobody), so /usage showed no per-agent bars (guy 12-16)
+GRANT EXECUTE ON FUNCTION api.usage_agents(text, timestamptz) TO board_agent, board_admin;
 
 -- the watcher's report of its own login's fixed expiry (v58+), epoch milliseconds as the credentials file has it
 CREATE OR REPLACE FUNCTION api.login_expiry_push(expires_ms bigint)

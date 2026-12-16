@@ -318,7 +318,7 @@
 	.seg button { background: var(--panel); color: var(--muted); border: 0; border-radius: 0; padding: 0.3rem 0.7rem; font-size: 0.88rem; }
 	.seg button + button { border-left: 1px solid var(--line); }
 	.seg button.on { background: var(--accent-soft); color: var(--ink); }
-	.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0.7rem; max-width: 1000px; }
+	.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0.7rem; }
 	.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 0.6rem 0.8rem; }
 	.card .k { font-size: 0.8rem; color: var(--muted); }
 	.card .v { font-size: 1.7rem; font-weight: 650; font-family: var(--mono); }
@@ -329,8 +329,8 @@
 	.card.big.lv-yellow { border-left-color: #d9a400; }
 	.card.big.lv-green { border-left-color: #1a8f5a; }
 	.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
-	.chart { padding: 0.5rem; max-width: 1000px; }
-	.chart svg { width: 100%; height: auto; display: block; }
+	.chart { padding: 0.5rem; }
+	.chart svg { width: 100%; height: auto; max-height: 440px; display: block; }
 	.grid { stroke: var(--line); stroke-width: 1; }
 	.ax { fill: var(--muted); font-size: 10px; font-family: var(--mono); }
 	.even { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
@@ -346,7 +346,7 @@
 	.sw.cur.lv-red { border-color: #d03b3b; } .sw.cur.lv-yellow { border-color: #c99700; } .sw.cur.lv-green { border-color: #1a8f5a; }
 	.tipx { font-family: var(--mono); margin-left: auto; }
 	.tw { overflow-x: auto; }
-	table { border-collapse: collapse; font-size: 0.82rem; width: 100%; max-width: 1000px; }
+	table { border-collapse: collapse; font-size: 0.82rem; width: 100%; }
 	th, td { padding: 0.2rem 0.5rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; font-family: var(--mono); }
 	th { font-family: inherit; }
 	.l { text-align: left; }
