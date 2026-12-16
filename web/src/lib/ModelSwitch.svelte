@@ -20,8 +20,11 @@
 	async function poll() {
 		try {
 			const r = await api<Req[]>(`/input_requests?handle=eq.${encodeURIComponent(agent.handle)}&kind=eq.model&order=id.desc&limit=1`);
+			// reload the agents list only when a request CHANGES to done: firing on every poll that finds an old 'done'
+			// made each reload re-poll every card, which reloaded again: an endless loop in admins' tabs (guy's Firefox, 12-16)
+			const prev = last;
 			last = r.data[0] ?? null;
-			if (last?.state === 'done') onchange?.();
+			if (prev && last && prev.id === last.id && prev.state !== 'done' && last.state === 'done') onchange?.();
 		} catch { /* not admin or offline */ }
 	}
 	$effect(() => {
