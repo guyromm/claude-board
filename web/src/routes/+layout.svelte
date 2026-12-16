@@ -177,7 +177,7 @@
      /claude is the same chat full page, so the dock steps aside there -->
 {#if session.current}
 	<ClaudeDock pgrst={API} getToken={() => session.current?.token ?? null} refreshToken={async () => { await syncAuth(); return session.current?.token ?? null; }} isAdmin={() => !!session.current?.is_admin}
-		hidden={!session.current.is_admin || page.url.pathname.startsWith('/claude')} renderers={boardRenderers} />
+		hidden={!session.current.is_admin || page.url.pathname.startsWith('/claude')} renderers={boardRenderers} summaryUrl="/summary" />
 {/if}
 
 <style>

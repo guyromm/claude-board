@@ -11,6 +11,7 @@
 	getToken={() => session.current?.token ?? null} refreshToken={async () => { await syncAuth(); return session.current?.token ?? null; }}
 	isAdmin={() => !!session.current?.is_admin}
 	loginUrl="/login?next="
+	summaryUrl="/summary"
 	renderers={boardRenderers}
 	title={null}
 />
