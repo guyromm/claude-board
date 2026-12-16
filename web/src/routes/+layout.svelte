@@ -66,6 +66,11 @@
 	type Usage = { weekly_pct: number | null; projected_pct: number | null; level: string | null; subscription: string | null };
 	let usage = $state<Usage | null>(null);
 	const badge = (key?: string) => (key === 't' ? counts.t : key === 'r' ? counts.r : key === 'p' ? blocked.length + expiring.length : 0);
+	// Agents badge colour (guy 12-16): red = an agent needs attention or a login has expired, orange = a login expires within a day,
+	// yellow = logins expire within 5 days only
+	const hoursLeft = (ts: string) => (new Date(ts).getTime() - Date.now()) / 36e5;
+	const agentsLevel = $derived(blocked.length || expiring.some((x) => hoursLeft(x.at) <= 0) ? 'red'
+		: expiring.some((x) => hoursLeft(x.at) < 24) ? 'orange' : 'yellow');
 	const badgeTitle: Record<string, string> = { t: 'tasks that need you', r: 'open reviews', p: 'agents that need attention (incl. Claude logins about to expire)' };
 
 	// browser notifications (push worker): the bell shows whether this browser gets them
@@ -123,7 +128,7 @@
 		{#if session.current}
 			<nav>
 				{#each [...nav, ...(session.current.is_admin ? adminNav : [])] as n}
-					<a href={n.href} class:on={active(n.href)} title={hint(n)}>{n.label}{#if badge(n.key)}<span class="count" title={badgeTitle[n.key!]}>{badge(n.key)}</span>{/if}{#if n.key === 'u' && usage?.weekly_pct != null}<span class="quota q-{usage.level ?? 'none'}"
+					<a href={n.href} class:on={active(n.href)} title={hint(n)}>{n.label}{#if badge(n.key)}<span class="count {n.key === 'p' ? 'lv-' + agentsLevel : ''}" title={badgeTitle[n.key!]}>{badge(n.key)}</span>{/if}{#if n.key === 'u' && usage?.weekly_pct != null}<span class="quota q-{usage.level ?? 'none'}"
 						title="{Math.round(Number(usage.weekly_pct))}% of the weekly Claude quota used; at this pace the week ends at {Math.round(Number(usage.projected_pct))}% ({usage.level === 'red' ? 'won\'t last the week' : usage.level === 'yellow' ? 'about even' : 'lasts the week'})">{Math.round(Number(usage.weekly_pct))}%</span>{/if}</a>
 				{/each}
 			</nav>
@@ -171,6 +176,9 @@
 <style>
 	nav .count { display: inline-block; min-width: 1.3em; padding: 0 0.35em; margin-left: 0.3em; border-radius: 999px; background: var(--warn, #c60);
 		color: #fff; font-size: 0.72em; font-weight: 600; line-height: 1.4; text-align: center; vertical-align: 0.15em; }
+	nav .count.lv-red { background: #d03030; }
+	nav .count.lv-orange { background: #e8790c; }
+	nav .count.lv-yellow { background: #f2c200; color: #3d2e00; }
 	/* weekly Claude quota next to Usage: red = won't last the week at this pace, yellow = about even, green = lasts */
 	nav .quota { display: inline-block; padding: 0 0.4em; margin-left: 0.3em; border-radius: 999px; font-size: 0.72em; font-weight: 600;
 		line-height: 1.4; vertical-align: 0.15em; color: #fff; background: var(--muted); }
