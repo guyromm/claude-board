@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { api, ago, type Agent } from '#lib/api.svelte.ts';
+	import { every } from '#lib/poll.ts';
 
 	// Remote /login for one agent (admins): the agent's watcher types /login into its Claude session,
 	// reads the sign-in URL off the pane and shows it here; the admin authorizes on claude.ai, pastes
@@ -28,8 +29,8 @@
 	// fast refresh while a login is in flight
 	$effect(() => {
 		if (!req?.active) return;
-		const t = setInterval(() => load().catch(() => {}), 2000);
-		return () => clearInterval(t);
+		// only while the tab is visible (guy's Firefox, 12-16: hidden tabs kept polling)
+		return every(2000, () => load().catch(() => {}));
 	});
 
 	async function call(fn: string, body: object) {
