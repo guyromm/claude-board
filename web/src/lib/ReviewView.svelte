@@ -369,8 +369,12 @@
 			{@const lang = langOf(f.path)}
 			{@const nf = f.status === 'added' && f.dels === 0 /* brand-new file: shown as a plain file, nothing to compare (guy 11-29) */}
 			<section class="file panel" id={anchor(f.path)}>
-				<header>
-					<button class="link" onclick={() => toggle(f.path)}>{collapsed.has(f.path) ? '▸' : '▾'}</button>
+				<!-- the whole row folds/unfolds (guy 12-16: the triangle was too small to hit); links, buttons and a text
+				     selection keep their own behaviour -->
+				<!-- svelte-ignore a11y_click_events_have_key_events -->
+				<header class="foldrow" onclick={(e) => { if ((e.target as HTMLElement).closest('a, button, input, textarea, select') || String(getSelection() ?? '')) return; toggle(f.path); }}
+					title={collapsed.has(f.path) ? 'click to open this file' : 'click to fold this file'}>
+					<button class="link" onclick={() => toggle(f.path)} aria-label={collapsed.has(f.path) ? 'open file' : 'fold file'}>{collapsed.has(f.path) ? '▸' : '▾'}</button>
 					<span class="mono path">{f.status === 'renamed' ? `${f.oldPath} → ${f.newPath}` : f.path}</span>
 					{#if f.status !== 'modified'}<span class="tag">{f.status}</span>{/if}
 					{#if generatedKind(f)}<span class="tag" title="machine-written: folded by default, click ▸ to open">{generatedKind(f)}</span>{:else if setFold(f.path)}<span class="tag" title="folded by default by this board's review_fold setting, click ▸ to open">folded</span>{/if}
@@ -537,4 +541,6 @@
 	.triage { margin: 0.1rem 0 0.4rem; display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: baseline; }
 	.fact { text-decoration: underline dotted; text-underline-offset: 2px; cursor: help; }
 	.r-high { background: #ffebe9; color: #a40e26; font-weight: 600; } .r-medium { background: #fff4d6; color: #7a5200; } .r-low { background: #dafbe1; color: #1a7f37; }
+	.foldrow { cursor: pointer; }
+	.foldrow:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 </style>
