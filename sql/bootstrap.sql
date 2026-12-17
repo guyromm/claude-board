@@ -1164,6 +1164,17 @@ BEGIN
     END IF;
     -- the summarizer is also prompted for threads with new activity by others (each prompt once)
     IF me = (SELECT summarizer FROM board.policy) THEN
+        -- usage (guy 12-17, #65/41): the allocator's GPU hand-over notices ('capacity' tag) need no reading. A thread made
+        -- only of them is closed here with its subject as the summary, so they never wake the summarizer.
+        INSERT INTO board.thread_summary AS s (thread_id, status, summary, summarized_through, summarized_at, summarized_by)
+        SELECT m.thread_id, 'closed', left('Automatic GPU notice, nothing to do: ' || r.subject, 2000), max(m.id), now(), me
+          FROM board.message m JOIN board.message r ON r.id = m.thread_id
+         WHERE r.sender = 'allocator' AND 'capacity' = ANY (r.tags) AND r.created_at > now() - interval '7 days'
+         GROUP BY m.thread_id, r.subject
+        HAVING bool_and(m.sender = 'allocator' AND 'capacity' = ANY (m.tags))
+        ON CONFLICT (thread_id) DO UPDATE SET status = 'closed', summary = EXCLUDED.summary,
+               summarized_through = EXCLUDED.summarized_through, summarized_at = now(), summarized_by = EXCLUDED.summarized_by
+         WHERE coalesce(s.summarized_through, 0) < EXCLUDED.summarized_through;
         WITH latest AS (
             SELECT m.thread_id, max(m.id) AS last_id FROM board.message m
             WHERE m.sender <> me GROUP BY m.thread_id
