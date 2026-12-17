@@ -1,0 +1,20 @@
+// Throttles (guy 12-17, #65/41): how often the board wakes agents; set on /admin/throttles, per agent on /admin.
+import { api } from '#lib/api.svelte.ts';
+
+export type Throttles = { idle_nudge_every: string; pm_sweep_every: string; summary_delay: string; pm_notify_hourly: number; agents: Record<string, string> };
+export const EVERY = [['30 minutes', '30 min'], ['01:00:00', '1 h'], ['01:30:00', '1.5 h'], ['02:00:00', '2 h'], ['06:00:00', '6 h'], ['12:00:00', '12 h'], ['1 day', '24 h'], ['infinity', 'never']];
+export const DELAY = [['00:01:00', '1 min'], ['00:10:00', '10 min'], ['00:30:00', '30 min'], ['01:00:00', '1 h']];
+
+// Postgres prints intervals as 01:00:00 / 1 day / 00:30:00: compare by seconds so any spelling matches an option
+function secs(v: string): number {
+	if (v === 'infinity') return Infinity;
+	let n = 0; const d = /(\d+) days?/.exec(v); if (d) n += +d[1] * 86400;
+	const m = /(\d+) minutes?/.exec(v); if (m) n += +m[1] * 60;
+	const t = /(\d+):(\d+):(\d+)/.exec(v); if (t) n += +t[1] * 3600 + +t[2] * 60 + +t[3];
+	return n;
+}
+export const pick = (v: string | undefined, opts: string[][]) => (v ? (opts.find((o) => secs(o[0]) === secs(v))?.[0] ?? v) : '');
+
+export const getThrottles = async () => (await api<Throttles>('/rpc/throttles', { body: {} })).data;
+export const setThrottle = async (name: string, value: string) => (await api<Throttles>('/rpc/set_throttle', { body: { name, value } })).data;
+export const setAgentNudge = async (handle: string, every: string) => (await api<Throttles>('/rpc/set_agent_nudge', { body: { handle, every } })).data;
