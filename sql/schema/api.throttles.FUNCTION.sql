@@ -12,6 +12,7 @@ BEGIN
         'pm_sweep_every',   (SELECT pm_sweep_every::text FROM board.policy),
         'summary_delay',    (SELECT summary_delay::text FROM board.policy),
         'pm_notify_hourly', (SELECT pm_notify_hourly FROM board.policy),
+        'auto_compact_k',   (SELECT auto_compact_k FROM board.policy),
         'agents', coalesce((SELECT json_object_agg(handle, idle_nudge_every::text) FROM board.agent
                             WHERE idle_nudge_every IS NOT NULL), '{}'::json));
 END $$;

@@ -1,8 +1,9 @@
 // Throttles (guy 12-17, #65/41): how often the board wakes agents; set on /admin/throttles, per agent on /admin.
 import { api } from '#lib/api.svelte.ts';
 
-export type Throttles = { idle_nudge_every: string; pm_sweep_every: string; summary_delay: string; pm_notify_hourly: number; agents: Record<string, string> };
+export type Throttles = { idle_nudge_every: string; pm_sweep_every: string; summary_delay: string; pm_notify_hourly: number; auto_compact_k: number; agents: Record<string, string> };
 export const EVERY = [['30 minutes', '30 min'], ['01:00:00', '1 h'], ['01:30:00', '1.5 h'], ['02:00:00', '2 h'], ['06:00:00', '6 h'], ['12:00:00', '12 h'], ['1 day', '24 h'], ['infinity', 'never']];
+export const COMPACT = [['0', 'off'], ['150', '150k'], ['200', '200k'], ['250', '250k'], ['300', '300k'], ['400', '400k']];
 export const DELAY = [['00:01:00', '1 min'], ['00:10:00', '10 min'], ['00:30:00', '30 min'], ['01:00:00', '1 h']];
 
 // Postgres prints intervals as 01:00:00 / 1 day / 00:30:00: compare by seconds so any spelling matches an option

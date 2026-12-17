@@ -93,6 +93,7 @@ api.whoami.FUNCTION.sql
 board.activity_painted.timestamp.with.time.zone,.timestamp.with.time.zone,.text.FUNCTION.sql
 board.activity_target.text,.timestamp.with.time.zone.FUNCTION.sql
 board.auth_handle.json.FUNCTION.sql
+board.auto_compact.FUNCTION.sql
 board.b64url.bytea.FUNCTION.sql
 board.check_budget.text,.bigint,.boolean.FUNCTION.sql
 board.claude_session_touch.text,.boolean,.integer.FUNCTION.sql
@@ -514,6 +515,7 @@ api.FUNCTION.whoami.ACL.sql
 board.FUNCTION.activity_painted.since.timestamp.with.time.zone,.until.timestamp.with.time.zone,.who.text.ACL.sql
 board.FUNCTION.activity_target.ref.text,.at.timestamp.with.time.zone.ACL.sql
 board.FUNCTION.auth_handle.c.json.ACL.sql
+board.FUNCTION.auto_compact.ACL.sql
 board.FUNCTION.b64url.b.bytea.ACL.sql
 board.FUNCTION.check_budget.me.text,.thread.bigint,.bcast.boolean.ACL.sql
 board.FUNCTION.claude_session_touch.p_url.text,.p_load.boolean,.p_msgs.integer.ACL.sql

@@ -45,6 +45,8 @@ WORKERS[infra-recovery]="bash -c 'cd $DIR; trap : INT; while true; do if ./infra
 # idle-nudge (guy, 2026-11-12, #119/23): every 20 min, nudge agents that look idle (no session output
 # or board activity for THRESH_MIN) but have open, actionable (not needs_human) tasks on them, so guy
 # doesn't have to wake them by hand. Logic + guards in idle-nudge.sh (set THRESH_MIN/COOLDOWN_MIN/DRY_RUN).
+# auto-compact (guy 12-17, #65/41 usage): every 10 min, queue /compact for sessions past policy.auto_compact_k (set on /admin/throttles)
+WORKERS[auto-compact]="bash -c 'cd $DIR; trap : INT; while true; do (set -a; . ./.env; set +a; echo \"\$(date -u +%FT%TZ) \$(psql -X -qAt \"\${DATABASE_URL:-board}\" -c \"select board.auto_compact()\")\") >> logs/auto-compact.log 2>&1; sleep 600; done'"
 WORKERS[idle-nudge]="bash -c 'cd $DIR; trap : INT; while true; do ./idle-nudge.sh >> logs/idle-nudge.log 2>&1 || (source tmux.sh; alert_once idle-nudge \"idle-nudge run FAILED -- see logs/idle-nudge.log\"); sleep 1200; done'"
 # push: browser notifications for humans (Web Push). Sends each new board.attention item once to the
 # browsers that enabled the bell in the UI. Sources .env INSIDE the loop (DBURI + VAPID keys stay off argv).
@@ -59,6 +61,7 @@ WORKER_WINDOWS[db-backup]=ops
 WORKER_WINDOWS[push]=ops
 WORKER_WINDOWS[backup-monitor]=ops
 WORKER_WINDOWS[idle-nudge]=ops
+WORKER_WINDOWS[auto-compact]=ops
 WORKER_WINDOWS[claude]=claude
 # claude-ui (/claude page): registers its voice-relay worker. Sourced BEFORE notify_claude below so
 # board's own notify_claude wins. The relay needs psycopg: a venv outside the repo (python3 -m venv

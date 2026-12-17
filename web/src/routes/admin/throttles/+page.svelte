@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { session } from '#lib/api.svelte.ts';
-	import { EVERY, DELAY, pick, getThrottles, setThrottle, type Throttles } from '#lib/throttles.ts';
+	import { EVERY, DELAY, COMPACT, pick, getThrottles, setThrottle, type Throttles } from '#lib/throttles.ts';
 
 	let thr = $state<Throttles | null>(null);
 	let error = $state('');
@@ -36,6 +36,11 @@
 			<label for="t4">PM wakes per hour</label>
 			<input id="t4" type="number" min="1" value={thr.pm_notify_hourly} onchange={(e) => set('pm_notify_hourly', e.currentTarget.value)} />
 			<span class="muted">cap on agents the board wakes per hour; the rest are queued.</span>
+			<label for="t5">Auto-compact above</label>
+			<select id="t5" value={String(thr.auto_compact_k)} onchange={(e) => set('auto_compact_k', e.currentTarget.value)}>
+				{#each COMPACT as [v, l]}<option value={v}>{l}</option>{/each}
+			</select>
+			<span class="muted">a session whose context passes this many tokens gets /compact typed in when idle (checked every 10 min, at most once an hour per agent). Every call re-reads the whole context, so this is the biggest usage lever.</span>
 		</div>
 	{/if}
 </section>

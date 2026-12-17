@@ -1,0 +1,26 @@
+-- Name: auto_compact(); Type: FUNCTION; Schema: board; Owner: -
+--
+
+CREATE OR REPLACE FUNCTION board.auto_compact() RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'board', 'public'
+    AS $$
+DECLARE k integer := (SELECT auto_compact_k FROM board.policy); r record; out text := '';
+BEGIN
+    IF coalesce(k, 0) <= 0 THEN RETURN 'off'; END IF;
+    FOR r IN
+        SELECT a.handle, x.ctx FROM board.agent a
+        JOIN LATERAL (SELECT m.ctx FROM board.activity_minute m WHERE m.handle = a.handle AND m.ctx IS NOT NULL
+                      AND m.minute > now() - interval '30 minutes' ORDER BY m.minute DESC LIMIT 1) x ON true
+        WHERE a.kind = 'agent' AND a.active AND coalesce(a.watcher_version, 0) >= 54 AND x.ctx > k * 1000
+          AND NOT EXISTS (SELECT 1 FROM board.input_request q WHERE q.handle = a.handle AND q.kind = 'compact'
+                          AND (q.state = 'queued' OR q.created_at > now() - interval '1 hour'))
+    LOOP
+        INSERT INTO board.input_request (handle, requested_by, kind) VALUES (r.handle, 'board', 'compact');
+        out := out || format('%s %sk; ', r.handle, r.ctx / 1000);
+    END LOOP;
+    RETURN coalesce(nullif(out, ''), 'none');
+END $$;
+
+
+--

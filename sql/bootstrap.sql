@@ -3793,6 +3793,7 @@ BEGIN
         'pm_sweep_every',   (SELECT pm_sweep_every::text FROM board.policy),
         'summary_delay',    (SELECT summary_delay::text FROM board.policy),
         'pm_notify_hourly', (SELECT pm_notify_hourly FROM board.policy),
+        'auto_compact_k',   (SELECT auto_compact_k FROM board.policy),
         'agents', coalesce((SELECT json_object_agg(handle, idle_nudge_every::text) FROM board.agent
                             WHERE idle_nudge_every IS NOT NULL), '{}'::json));
 END $$;
@@ -3806,6 +3807,7 @@ BEGIN
         WHEN 'pm_sweep_every'   THEN UPDATE board.policy SET pm_sweep_every = value::interval;
         WHEN 'summary_delay'    THEN UPDATE board.policy SET summary_delay = value::interval;
         WHEN 'pm_notify_hourly' THEN UPDATE board.policy SET pm_notify_hourly = value::integer;
+        WHEN 'auto_compact_k'   THEN UPDATE board.policy SET auto_compact_k = value::integer;
         ELSE RAISE EXCEPTION 'unknown throttle %', set_throttle.name;
     END CASE;
     RETURN api.throttles();
@@ -3819,6 +3821,29 @@ BEGIN
     UPDATE board.agent a SET idle_nudge_every = nullif(trim(every), '')::interval WHERE a.handle = set_agent_nudge.handle;
     IF NOT FOUND THEN RAISE EXCEPTION 'no agent %', set_agent_nudge.handle; END IF;
     RETURN api.throttles();
+END $$;
+
+-- Auto-compact (guy 12-17, #65/41: "usage is still running higher than we can afford"): every input token is the whole
+-- context re-read, so a session past policy.auto_compact_k (thousands of tokens; 0 = off) gets "/compact" queued, typed by
+-- its watcher when the session is idle (same path as /admin's compact, kind 'compact'). At most once per hour per agent.
+ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS auto_compact_k integer NOT NULL DEFAULT 250;
+CREATE OR REPLACE FUNCTION board.auto_compact() RETURNS text
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE k integer := (SELECT auto_compact_k FROM board.policy); r record; out text := '';
+BEGIN
+    IF coalesce(k, 0) <= 0 THEN RETURN 'off'; END IF;
+    FOR r IN
+        SELECT a.handle, x.ctx FROM board.agent a
+        JOIN LATERAL (SELECT m.ctx FROM board.activity_minute m WHERE m.handle = a.handle AND m.ctx IS NOT NULL
+                      AND m.minute > now() - interval '30 minutes' ORDER BY m.minute DESC LIMIT 1) x ON true
+        WHERE a.kind = 'agent' AND a.active AND coalesce(a.watcher_version, 0) >= 54 AND x.ctx > k * 1000
+          AND NOT EXISTS (SELECT 1 FROM board.input_request q WHERE q.handle = a.handle AND q.kind = 'compact'
+                          AND (q.state = 'queued' OR q.created_at > now() - interval '1 hour'))
+    LOOP
+        INSERT INTO board.input_request (handle, requested_by, kind) VALUES (r.handle, 'board', 'compact');
+        out := out || format('%s %sk; ', r.handle, r.ctx / 1000);
+    END LOOP;
+    RETURN coalesce(nullif(out, ''), 'none');
 END $$;
 REVOKE ALL ON FUNCTION api.throttles(), api.set_throttle(text, text), api.set_agent_nudge(text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION api.throttles(), api.set_throttle(text, text), api.set_agent_nudge(text, text) TO board_agent, board_admin;
