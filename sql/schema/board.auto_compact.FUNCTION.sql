@@ -14,7 +14,7 @@ BEGIN
                       AND m.minute > now() - interval '30 minutes' ORDER BY m.minute DESC LIMIT 1) x ON true
         WHERE a.kind = 'agent' AND a.active AND coalesce(a.watcher_version, 0) >= 54 AND x.ctx > k * 1000
           AND NOT EXISTS (SELECT 1 FROM board.input_request q WHERE q.handle = a.handle AND q.kind = 'compact'
-                          AND (q.state = 'queued' OR q.created_at > now() - interval '1 hour'))
+                          AND (q.state = 'queued' OR (q.created_at > now() - interval '1 hour' AND q.state <> 'failed')))  -- a busy session ('a turn is still running') is retried every 10 min
     LOOP
         INSERT INTO board.input_request (handle, requested_by, kind) VALUES (r.handle, 'board', 'compact');
         out := out || format('%s %sk; ', r.handle, r.ctx / 1000);
