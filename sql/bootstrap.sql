@@ -4124,7 +4124,11 @@ BEGIN
                             OR coalesce(EXCLUDED.expires_at, l.expires_at) IS DISTINCT FROM l.expires_at THEN NULL
                           ELSE l.pm_told_at END;
     RETURN format('login %s/%s: %s%s', o, login_check.name, CASE WHEN login_check.ok THEN 'ok' ELSE 'FAILING (board is told once)' END,
-                  CASE WHEN login_check.expires IS NOT NULL THEN ', expires ' || to_char(login_check.expires AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI"Z"') ELSE '' END);
+                  CASE WHEN login_check.expires IS NOT NULL THEN ', expires ' || to_char(login_check.expires AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI"Z"') ELSE '' END)
+           -- retired at the cut-over (12-17 10:00Z, #65/30/1): say so, or callers keep feeding a register nobody watches
+           || CASE WHEN NOT (SELECT login_alerts_enabled FROM board.policy)
+                   THEN E'\nNOTE: board login-check is RETIRED (12-17): this went to the board, which no longer alerts. Report with /usr/local/bin/login-check (same arguments) to resource-manager''s register: https://board.webgma.co.il/docs/login-health'
+                   ELSE '' END;
 END $$;
 
 -- retire a login that is no longer checked here (the probe was removed, the issuer reports it, the account is gone)
