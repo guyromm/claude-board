@@ -20,6 +20,7 @@ CREATE TABLE board.policy (
     pm_audit_at timestamp with time zone,
     review_fold text[] DEFAULT '{}'::text[] NOT NULL,
     prereview_enabled boolean DEFAULT false NOT NULL,
+    login_alerts_enabled boolean DEFAULT true NOT NULL,
     CONSTRAINT policy_singleton_check CHECK (singleton)
 );
 

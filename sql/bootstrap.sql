@@ -1304,7 +1304,8 @@ BEGIN
     -- the PM also pre-reviews review groups (guy 12-08), one group at a time
     -- pre-review prompts stopped by guy 12-15 (quota: 905 of 910 verdicts were approve); policy.prereview_enabled turns them back on
     -- central login health (guy 12-15, #65/30): each failing / overdue / expiring login once
-    IF me = (SELECT pm FROM board.policy) THEN plines := concat_ws(E'\n', plines, board.login_prompt()); END IF;
+    -- resource-manager's login-check register takes the alerts over at the cut-over (12-17 10:00Z, #65/30/1): policy.login_alerts_enabled = false
+    IF me = (SELECT pm FROM board.policy) AND (SELECT login_alerts_enabled FROM board.policy) THEN plines := concat_ws(E'\n', plines, board.login_prompt()); END IF;
     IF me = (SELECT pm FROM board.policy) AND (SELECT prereview_enabled FROM board.policy) THEN plines := concat_ws(E'\n', plines, board.prereview_prompt()); END IF;
     -- the PM's weekly audit of the owners' verdicts (#735): model judgment over the judges
     IF me = (SELECT pm FROM board.policy) THEN
@@ -3775,6 +3776,7 @@ CREATE TABLE IF NOT EXISTS board.review_prereview_version (
 ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS prereview_checked_at timestamptz;
 ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS prereview_delay interval NOT NULL DEFAULT '10 minutes';
 ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS prereview_enabled boolean NOT NULL DEFAULT false;  -- guy 12-15: stopped
+ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS login_alerts_enabled boolean NOT NULL DEFAULT true;  -- false after resource-manager's cut-over (#65/30/1)
 
 -- groups with an open review (waiting on guy), their newest change, and whether the saved pre-review is behind
 CREATE OR REPLACE VIEW board.review_groups AS
