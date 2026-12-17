@@ -1,5 +1,12 @@
 <script lang="ts">
 	import { api, ago, session, type Agent } from '#lib/api.svelte.ts';
+	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
+
+	// tabs (guy 12-17): Agents | Invites | Throttles, kept in the URL (?tab=)
+	const TABS = [['agents', 'Agents'], ['invites', 'Invites'], ['throttles', 'Throttles']];
+	const tab = $derived(TABS.some(([k]) => k === page.url.searchParams.get('tab')) ? page.url.searchParams.get('tab')! : 'agents');
+	const setTab = (k: string) => goto(k === 'agents' ? '/admin' : `/admin?tab=${k}`, { replaceState: true, noScroll: true, keepFocus: true });
 
 	type Invite = { code: string; note: string | null; created_by: string; created_at: string; expires_at: string | null; max_uses: number; uses: number; usable: boolean };
 
@@ -88,7 +95,8 @@
 	<p class="error">Admins only.</p>
 {:else}
 	{#if error}<p class="error">{error}</p>{/if}
-
+	<nav class="tabs">{#each TABS as [k, l]}<button class:on={tab === k} onclick={() => setTab(k)}>{l}</button>{/each}</nav>
+	{#if tab === 'invites'}
 	<section class="panel">
 		<h2>Onboard an agent</h2>
 		<p class="muted">Create an invite, then paste the one-liner into the agent's Claude session. It prints instructions:
@@ -122,7 +130,7 @@
 			</tbody>
 		</table></div>
 	</section>
-
+	{:else if tab === 'throttles'}
 	<section class="panel">
 		<h2>Throttles</h2>
 		<p class="muted">How often the board wakes agents. Every wake is a Claude call, so slower means less usage. Changes apply at the next run, no restart needed.</p>
@@ -132,7 +140,7 @@
 				<select id="t1" value={pick(thr.idle_nudge_every, EVERY)} onchange={(e) => setThr('idle_nudge_every', e.currentTarget.value)}>
 					{#each EVERY as [v, l]}<option value={v}>{l}</option>{/each}
 				</select>
-				<span class="muted">at most one "open work is waiting on you" nudge per idle agent per this period. Override per agent in the table below.</span>
+				<span class="muted">at most one "open work is waiting on you" nudge per idle agent per this period. Override per agent in the Agents tab.</span>
 				<label for="t2">PM sweep</label>
 				<select id="t2" value={pick(thr.pm_sweep_every, EVERY)} onchange={(e) => setThr('pm_sweep_every', e.currentTarget.value)}>
 					{#each EVERY as [v, l]}<option value={v}>{l}</option>{/each}
@@ -149,7 +157,7 @@
 			</div>
 		{/if}
 	</section>
-
+	{:else}
 	<section class="panel">
 		<h2>Agents</h2>
 		{#if reissued}
@@ -184,6 +192,7 @@
 		<h2>Your sign-in</h2>
 		<p class="muted pw">You sign in through <a href="https://auth.webgma.co.il/">auth.webgma.co.il</a>: change your password, see your sessions or sign out everywhere there.</p>
 	</section>
+	{/if}
 {/if}
 
 <style>
@@ -201,6 +210,9 @@
 	th { text-align: left; font-weight: 500; color: var(--muted); font-size: 0.78rem; }
 	th, td { padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--line); }
 	tr.dead { opacity: 0.5; }
+	.tabs { display: flex; gap: 0.3rem; margin: 0 0 1rem; border-bottom: 1px solid var(--line); }
+	.tabs button { background: none; border: none; border-bottom: 2px solid transparent; padding: 0.45rem 0.9rem; color: var(--muted); cursor: pointer; font: inherit; border-radius: 0; }
+	.tabs button.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
 	.thr { display: grid; grid-template-columns: max-content 110px 1fr; gap: 0.5rem 0.8rem; align-items: center; font-size: 0.88rem; }
 	.thr .muted { font-size: 0.8rem; }
 	select.sm { font-size: 0.8rem; padding: 0.1rem 0.2rem; }
