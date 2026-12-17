@@ -21,6 +21,7 @@ CREATE TABLE board.policy (
     review_fold text[] DEFAULT '{}'::text[] NOT NULL,
     prereview_enabled boolean DEFAULT false NOT NULL,
     login_alerts_enabled boolean DEFAULT true NOT NULL,
+    idle_nudge_every interval DEFAULT '01:30:00'::interval NOT NULL,
     CONSTRAINT policy_singleton_check CHECK (singleton)
 );
 

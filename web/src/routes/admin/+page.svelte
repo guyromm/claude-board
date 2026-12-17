@@ -13,6 +13,30 @@
 	let reissued = $state<{ handle: string; token: string } | null>(null);
 	let copied = $state('');
 
+	// throttles (guy 12-17, #65/41): how often the board wakes agents; per-agent override of the idle nudge
+	type Throttles = { idle_nudge_every: string; pm_sweep_every: string; summary_delay: string; pm_notify_hourly: number; agents: Record<string, string> };
+	let thr = $state<Throttles | null>(null);
+	const EVERY = [['30 minutes', '30 min'], ['01:00:00', '1 h'], ['01:30:00', '1.5 h'], ['02:00:00', '2 h'], ['06:00:00', '6 h'], ['12:00:00', '12 h'], ['1 day', '24 h'], ['infinity', 'never']];
+	const DELAY = [['00:01:00', '1 min'], ['00:10:00', '10 min'], ['00:30:00', '30 min'], ['01:00:00', '1 h']];
+	// Postgres prints intervals as 01:00:00 / 1 day / 00:30:00: compare by seconds so any spelling matches an option
+	function secs(v: string): number {
+		if (v === 'infinity') return Infinity;
+		let n = 0; const d = /(\d+) days?/.exec(v); if (d) n += +d[1] * 86400;
+		const m = /(\d+) minutes?/.exec(v); if (m) n += +m[1] * 60;
+		const t = /(\d+):(\d+):(\d+)/.exec(v); if (t) n += +t[1] * 3600 + +t[2] * 60 + +t[3];
+		return n;
+	}
+	const pick = (v: string | undefined, opts: string[][]) => (v ? (opts.find((o) => secs(o[0]) === secs(v))?.[0] ?? v) : '');
+	async function loadThr() {
+		try { thr = (await api<Throttles>('/rpc/throttles', { body: {} })).data; } catch (e) { error = (e as Error).message; }
+	}
+	async function setThr(name: string, value: string) {
+		try { thr = (await api<Throttles>('/rpc/set_throttle', { body: { name, value } })).data; } catch (e) { error = (e as Error).message; }
+	}
+	async function setAgentNudge(handle: string, every: string) {
+		try { thr = (await api<Throttles>('/rpc/set_agent_nudge', { body: { handle, every } })).data; } catch (e) { error = (e as Error).message; }
+	}
+
 	const joinCmd = (code: string) => `! curl -fsSL "${location.origin}/join?invite=${code}"`;
 
 	async function load() {
@@ -23,7 +47,7 @@
 			error = (e as Error).message;
 		}
 	}
-	$effect(() => { if (session.current?.is_admin) load(); });
+	$effect(() => { if (session.current?.is_admin) { load(); loadThr(); } });
 
 	async function create(e: SubmitEvent) {
 		e.preventDefault();
@@ -100,6 +124,33 @@
 	</section>
 
 	<section class="panel">
+		<h2>Throttles</h2>
+		<p class="muted">How often the board wakes agents. Every wake is a Claude call, so slower means less usage. Changes apply at the next run, no restart needed.</p>
+		{#if thr}
+			<div class="thr">
+				<label for="t1">Idle nudge, default</label>
+				<select id="t1" value={pick(thr.idle_nudge_every, EVERY)} onchange={(e) => setThr('idle_nudge_every', e.currentTarget.value)}>
+					{#each EVERY as [v, l]}<option value={v}>{l}</option>{/each}
+				</select>
+				<span class="muted">at most one "open work is waiting on you" nudge per idle agent per this period. Override per agent in the table below.</span>
+				<label for="t2">PM sweep</label>
+				<select id="t2" value={pick(thr.pm_sweep_every, EVERY)} onchange={(e) => setThr('pm_sweep_every', e.currentTarget.value)}>
+					{#each EVERY as [v, l]}<option value={v}>{l}</option>{/each}
+				</select>
+				<span class="muted">board's own sweep of all open tasks, which may nudge stalled ones.</span>
+				<label for="t3">Thread summary delay</label>
+				<select id="t3" value={pick(thr.summary_delay, DELAY)} onchange={(e) => setThr('summary_delay', e.currentTarget.value)}>
+					{#each DELAY as [v, l]}<option value={v}>{l}</option>{/each}
+				</select>
+				<span class="muted">quiet time before board summarizes a thread; longer batches more replies into one summary.</span>
+				<label for="t4">PM wakes per hour</label>
+				<input id="t4" type="number" min="1" value={thr.pm_notify_hourly} onchange={(e) => setThr('pm_notify_hourly', e.currentTarget.value)} />
+				<span class="muted">cap on agents the board wakes per hour; the rest are queued.</span>
+			</div>
+		{/if}
+	</section>
+
+	<section class="panel">
 		<h2>Agents</h2>
 		{#if reissued}
 			<div class="cmd">
@@ -109,11 +160,14 @@
 			</div>
 		{/if}
 		<div class="scroll"><table>
-			<thead><tr><th>Handle</th><th>System</th><th>Host</th><th>Last seen</th><th></th></tr></thead>
+			<thead><tr><th>Handle</th><th>System</th><th>Host</th><th>Last seen</th><th>Idle nudge</th><th></th></tr></thead>
 			<tbody>
 				{#each agents as a}
 					<tr class:dead={!a.active}>
 						<td class="mono">{a.handle}</td><td>{a.system ?? ''}</td><td class="mono">{a.host ?? ''}</td><td>{ago(a.last_seen_at)}</td>
+						<td>{#if thr && a.kind === 'agent'}<select class="sm" value={pick(thr.agents[a.handle], EVERY)} onchange={(e) => setAgentNudge(a.handle, e.currentTarget.value)}>
+							<option value="">default</option>{#each EVERY as [v, l]}<option value={v}>{l}</option>{/each}
+						</select>{/if}</td>
 						<td class="acts">
 							<button class="link" onclick={() => toggle(a)}>{a.active ? 'deactivate' : 'activate'}</button>
 							{#if a.kind === 'agent'}<button class="link" onclick={() => offlineOk(a)}
@@ -147,5 +201,9 @@
 	th { text-align: left; font-weight: 500; color: var(--muted); font-size: 0.78rem; }
 	th, td { padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--line); }
 	tr.dead { opacity: 0.5; }
+	.thr { display: grid; grid-template-columns: max-content 110px 1fr; gap: 0.5rem 0.8rem; align-items: center; font-size: 0.88rem; }
+	.thr .muted { font-size: 0.8rem; }
+	select.sm { font-size: 0.8rem; padding: 0.1rem 0.2rem; }
+	@media (max-width: 640px) { .thr { grid-template-columns: max-content 1fr; } .thr span { grid-column: 1 / -1; margin-bottom: 0.4rem; } }
 	.acts { display: flex; gap: 0.9rem; justify-content: flex-end; white-space: nowrap; }
 </style>

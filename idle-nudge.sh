@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Idle-agent nudge watcher (guy, 2026-11-12, #119/23): nudge agents that look idle but
 # have open, actionable work on them, so guy doesn't have to wake them by hand.
+# How often: board.policy.idle_nudge_every, per agent board.agent.idle_nudge_every (switch both on /admin, guy 12-17);
+# COOLDOWN_MIN is only the fallback.
 #
 # "Idle" = no session output (board.activity_minute) AND no board message sent AND none
 # received, for >= THRESH_MIN. A nudge is suppressed if board nudged the agent within
@@ -47,7 +49,8 @@ where a.session_state='ok'
   and coalesce(sent.t,'epoch')         < now() - make_interval(mins => $THRESH_MIN)
   and coalesce(recv.t,'epoch')         < now() - make_interval(mins => $THRESH_MIN)
   and coalesce(noted.t,'epoch')        < now() - make_interval(mins => $THRESH_MIN)
-  and coalesce(nudged.t,'epoch')       < now() - make_interval(mins => $COOLDOWN_MIN)
+  -- cooldown: the agent's own override, else board.policy.idle_nudge_every (both set on /admin; 'infinity' = never)
+  and coalesce(nudged.t,'epoch')       < now() - coalesce(a.idle_nudge_every, (select idle_nudge_every from board.policy), make_interval(mins => $COOLDOWN_MIN))
   and coalesce(replied.t,'epoch')      < now() - make_interval(hours => $REPLIED_H)
   and exists (select 1 from board.task t
               where t.assignee=a.handle and t.status in ('todo','doing')

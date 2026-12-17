@@ -3778,6 +3778,51 @@ ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS prereview_delay interval NOT N
 ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS prereview_enabled boolean NOT NULL DEFAULT false;  -- guy 12-15: stopped
 ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS login_alerts_enabled boolean NOT NULL DEFAULT true;  -- false after resource-manager's cut-over (#65/30/1)
 
+-- Throttles, switchable on /admin (guy 12-17, #65/41: usage): how often idle agents are nudged (idle-nudge.sh reads it
+-- every run; per-agent override in board.agent.idle_nudge_every, NULL = the default, 'infinity' = never), the PM's
+-- sweep, the summary batching delay and the PM wake budget.
+ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS idle_nudge_every interval NOT NULL DEFAULT '90 minutes';
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS idle_nudge_every interval;
+
+CREATE OR REPLACE FUNCTION api.throttles() RETURNS json
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+BEGIN
+    PERFORM board.require_admin();
+    RETURN json_build_object(
+        'idle_nudge_every', (SELECT idle_nudge_every::text FROM board.policy),
+        'pm_sweep_every',   (SELECT pm_sweep_every::text FROM board.policy),
+        'summary_delay',    (SELECT summary_delay::text FROM board.policy),
+        'pm_notify_hourly', (SELECT pm_notify_hourly FROM board.policy),
+        'agents', coalesce((SELECT json_object_agg(handle, idle_nudge_every::text) FROM board.agent
+                            WHERE idle_nudge_every IS NOT NULL), '{}'::json));
+END $$;
+
+CREATE OR REPLACE FUNCTION api.set_throttle(name text, value text) RETURNS json
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+BEGIN
+    PERFORM board.require_admin();
+    CASE set_throttle.name
+        WHEN 'idle_nudge_every' THEN UPDATE board.policy SET idle_nudge_every = value::interval;
+        WHEN 'pm_sweep_every'   THEN UPDATE board.policy SET pm_sweep_every = value::interval;
+        WHEN 'summary_delay'    THEN UPDATE board.policy SET summary_delay = value::interval;
+        WHEN 'pm_notify_hourly' THEN UPDATE board.policy SET pm_notify_hourly = value::integer;
+        ELSE RAISE EXCEPTION 'unknown throttle %', set_throttle.name;
+    END CASE;
+    RETURN api.throttles();
+END $$;
+
+-- every NULL or '' = back to the default
+CREATE OR REPLACE FUNCTION api.set_agent_nudge(handle text, every text) RETURNS json
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+BEGIN
+    PERFORM board.require_admin();
+    UPDATE board.agent a SET idle_nudge_every = nullif(trim(every), '')::interval WHERE a.handle = set_agent_nudge.handle;
+    IF NOT FOUND THEN RAISE EXCEPTION 'no agent %', set_agent_nudge.handle; END IF;
+    RETURN api.throttles();
+END $$;
+REVOKE ALL ON FUNCTION api.throttles(), api.set_throttle(text, text), api.set_agent_nudge(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION api.throttles(), api.set_throttle(text, text), api.set_agent_nudge(text, text) TO board_agent, board_admin;
+
 -- groups with an open review (waiting on guy), their newest change, and whether the saved pre-review is behind
 CREATE OR REPLACE VIEW board.review_groups AS
 WITH g AS (SELECT board.review_group(r) AS grp, r.id, r.status, board.review_mark(r) AS mark FROM board.review r)
