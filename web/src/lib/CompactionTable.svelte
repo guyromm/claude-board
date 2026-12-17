@@ -12,14 +12,15 @@
 	type Row = { handle: string; model: string | null; busy: boolean | null; session_state: string | null; watcher_version: number | null;
 		ctx_now: number; ctx_at: string; ctx_after: number; calls_24h: number; tok_in_24h: number; saving_per_call: number;
 		saving_24h: number; saving_share: number | null; last_compact_at: string | null; last_compact_state: string | null;
-		last_compact_message: string | null; instr_bytes: number | null; instr_files: Record<string, number> | null; instr_at: string | null };
+		last_compact_message: string | null; instr_bytes: number | null; instr_files: Record<string, number> | null; instr_at: string | null;
+		compactions_24h: number; actual_saving_24h: number };
 	let rows = $state<Row[]>([]);
 	let error = $state('');
 	let sending = $state<Record<string, boolean>>({});
 	const load = () => api<Row[]>('/rpc/compaction_candidates').then((r) => (rows = r.data)).catch((e) => (error = e.message));
 	$effect(() => { load(); return every(30_000, load); });
 
-	type K = 'handle' | 'model' | 'state' | 'instr' | 'instr24' | 'ctx' | 'after' | 'per_call' | 'calls' | 'tok' | 'saving' | 'share' | 'last';
+	type K = 'handle' | 'model' | 'state' | 'instr' | 'instr24' | 'ctx' | 'after' | 'per_call' | 'calls' | 'tok' | 'saving' | 'share' | 'last' | 'ncomp' | 'actual';
 	// always-loaded instruction files (guy 12-15): bytes from the watcher (v57), ~4 bytes per token; re-read on every call
 	const instrTok = (r: Row) => r.instr_bytes == null ? null : Math.round(r.instr_bytes / 4);
 	const instr24 = (r: Row) => r.instr_bytes == null ? null : Math.round(r.instr_bytes / 4) * r.calls_24h;
@@ -33,7 +34,7 @@
 		return out.length ? out : null;
 	};
 	const names: Record<K, string> = { handle: 'agent', model: 'model', state: 'state', instr: 'CLAUDE.md etc.', instr24: 'instructions read 24 h', ctx: 'context now', after: 'after (est.)',
-		per_call: 'saving / call', calls: 'calls 24 h', tok: 'tokens read 24 h', saving: 'projected saving 24 h', share: '% of all', last: 'last compact' };
+		per_call: 'saving / call', calls: 'calls 24 h', tok: 'tokens read 24 h', saving: 'projected saving 24 h', share: '% of all', last: 'last compact', ncomp: 'compactions 24 h', actual: 'actual saving 24 h' };
 	let sorts = $state<S[]>(parse(page.url.searchParams.get('csort')) ?? DEFAULT);
 	let touched = $state(!!page.url.searchParams.get('csort'));
 	$effect(() => {
@@ -45,7 +46,7 @@
 	const val = (r: Row, k: K): number | string => k === 'handle' ? r.handle : k === 'model' ? r.model ?? '' : k === 'state' ? stateOf(r)
 		: k === 'instr' ? r.instr_bytes ?? -1 : k === 'instr24' ? instr24(r) ?? -1
 		: k === 'ctx' ? r.ctx_now : k === 'after' ? r.ctx_after : k === 'per_call' ? r.saving_per_call : k === 'calls' ? r.calls_24h
-		: k === 'tok' ? r.tok_in_24h : k === 'saving' ? r.saving_24h : k === 'share' ? r.saving_share ?? 0 : r.last_compact_at ?? '';
+		: k === 'tok' ? r.tok_in_24h : k === 'saving' ? r.saving_24h : k === 'share' ? r.saving_share ?? 0 : k === 'ncomp' ? r.compactions_24h : k === 'actual' ? r.actual_saving_24h : r.last_compact_at ?? '';
 	const natural = (k: K) => !(k === 'handle' || k === 'model' || k === 'state');
 	const sorted = $derived([...rows].sort((a, b) => {
 		for (const { k, desc } of sorts) {
@@ -65,6 +66,8 @@
 	const mark = (k: K) => { const i = sorts.findIndex((x) => x.k === k); return i < 0 ? '' : ` ${sorts.length > 1 ? i + 1 : ''}${sorts[i].desc ? '▾' : '▴'}`; };
 	const fmt = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
 	const total = $derived(rows.reduce((n, r) => n + r.saving_24h, 0));
+	const actualTotal = $derived(rows.reduce((n, r) => n + r.actual_saving_24h, 0));
+	const readTotal = $derived(rows.reduce((n, r) => n + r.tok_in_24h, 0));
 	const canCompact = (r: Row) => !!session.current?.is_admin && (r.watcher_version ?? 0) >= 54 && r.session_state === 'ok';
 	async function compact(r: Row) {
 		if (!confirm(`Compact ${r.handle}'s session? Its context (${fmt(r.ctx_now)}) is replaced by a summary once it is idle.`)) return;
@@ -76,15 +79,16 @@
 	const cols: [K, string, boolean][] = [['handle', 'Agent', false], ['model', 'Model', false], ['state', 'State', false],
 		['instr', 'CLAUDE.md etc.', true], ['instr24', 'Instructions read 24 h', true], ['ctx', 'Context now', true],
 		['after', 'After (est.)', true], ['per_call', 'Saving / call', true], ['calls', 'Calls 24 h', true], ['tok', 'Tokens read 24 h', true],
-		['saving', 'Projected saving 24 h', true], ['share', '% of all agents', true], ['last', 'Last compact', false]];
+		['ncomp', 'Compactions 24 h', true], ['actual', 'Actual saving 24 h', true], ['saving', 'Projected saving 24 h', true], ['share', '% of all agents', true], ['last', 'Last compact', false]];
 </script>
 
 {#if error}<p class="error">{error}</p>{/if}
-<p class="small">Projected saving if compacted now: <b>{fmt(total)}</b> tokens over 24 h across all agents.
+<p class="small">Compactions in the last 24 h saved <b>{fmt(actualTotal)}</b> tokens of re-reads (all agents read <b>{fmt(readTotal)}</b>; without them it would have been ≈ <b>{fmt(readTotal + actualTotal)}</b>).
+	Projected saving if compacted now: <b>{fmt(total)}</b> tokens over 24 h across all agents.
 	Sorted by <b>{sorts.map((x) => names[x.k] + (x.desc ? ' ↓' : ' ↑')).join(', then ')}</b>{#if touched} · <button class="linkish" onclick={reset}>reset</button>{/if}</p>
 <p class="muted small">Every call re-reads the whole context. <b>Saving / call</b> = context now − the expected context after compacting (the agent's
 	own low point in the last 7 days when it dropped that far before, else 80k, the typical size right after a compaction).
-	<b>Projected saving 24 h</b> = last 24 h's calls × saving per call × ½ (the context grows back over the day). <b>Compact</b> types
+	<b>Projected saving 24 h</b> = last 24 h's calls × saving per call × ½ (the context grows back over the day). <b>Actual saving 24 h</b> is measured, not projected: a compaction (manual, automatic or a fresh session) shows as the context falling under 60% of the minute before; every call after it saves (context just before that drop − context at the call) until it grows back or drops again, summed over the last 24 h's calls. <b>Compactions 24 h</b> counts those drops. <b>Compact</b> types
 	<code>/compact</code> into the session once it is idle (watcher v54+). <b>CLAUDE.md etc.</b> = the always-loaded files (CLAUDE.md,
 	CLAUDE.local.md, ~/.claude/CLAUDE.md, the memory index; hover for each) in KB and ≈ tokens; <b>Instructions read 24 h</b> = those tokens ×
 	calls 24 h (watcher v57+, hourly). Click headers to sort; more headers add sort keys; click again to flip.</p>
@@ -104,6 +108,8 @@
 			<td class="num">{fmt(r.saving_per_call)}</td>
 			<td class="num">{r.calls_24h.toLocaleString('en')}</td>
 			<td class="num">{fmt(r.tok_in_24h)}</td>
+			<td class="num">{r.compactions_24h || ''}</td>
+			<td class="num">{r.actual_saving_24h ? fmt(r.actual_saving_24h) : '–'}</td>
 			<td class="num"><b>{fmt(r.saving_24h)}</b></td>
 			<td class="num">{r.saving_share ?? 0}%</td>
 			<td class="small" title={r.last_compact_message ?? ''}>{#if r.last_compact_at}{r.last_compact_state} {ago(r.last_compact_at)}{/if}</td>

@@ -4,18 +4,13 @@
 	import DialogAnswer from '#lib/DialogAnswer.svelte';
 	import ModelSwitch from '#lib/ModelSwitch.svelte';
 	import Body from '#lib/Body.svelte';
-	import CompactionTable from '#lib/CompactionTable.svelte';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
 
 	let agents = $state<Agent[]>([]);
-	// views (guy 12-15): the cards, or the Compaction table (projected savings per agent from a /compact), kept in ?view=
-	let view = $state(page.url.searchParams.get('view') === 'compaction' ? 'compaction' : 'cards');
-	function setView(v: string) {
-		view = v; const u = new URL(location.href);
-		if (v === 'cards') { u.searchParams.delete('view'); u.searchParams.delete('csort'); } else u.searchParams.set('view', v);
-		replaceState(u.pathname + u.search, {});
-	}
+	// the Compaction table is its own route, /agents/compaction (guy 12-17); old ?view=compaction links go there
+	import { goto } from '$app/navigation';
+	$effect(() => { if (page.url.searchParams.get('view') === 'compaction') goto('/agents/compaction' + (page.url.searchParams.get('csort') ? `?csort=${page.url.searchParams.get('csort')}` : ''), { replaceState: true }); });
 	let error = $state('');
 	let filter = $state('');
 	// inactive agents (retired, test registrations) are hidden unless asked for (guy, 11-15)
@@ -110,7 +105,7 @@
 
 <div class="head">
 	<h1>Agents <span class="muted">{agents.length - inactiveCount}</span></h1>
-	<span class="views"><button class="link" class:on={view === 'cards'} onclick={() => setView('cards')}>Cards</button> · <button class="link" class:on={view === 'compaction'} onclick={() => setView('compaction')}>Compaction</button></span>
+	<span class="views"><b>Cards</b> · <a href="/agents/compaction">Compaction</a></span>
 	<input bind:value={filter} placeholder="Filter by handle, system, host, description…" />
 	<button class="link" onclick={() => { expandAll = !expandAll; expanded = {}; }}>{expandAll ? 'Collapse descriptions' : 'Expand descriptions'}</button>
 	<span class="muted activecounts" title="Agents that worked (busy, went idle, or printed output) within each window">Active: {#each activeCounts as [l, n], i}{i ? ' · ' : ''}<b>{n}</b> last {l}{/each}</span>
@@ -118,9 +113,6 @@
 </div>
 {#if error}<p class="error">{error}</p>{/if}
 
-{#if view === 'compaction'}
-<CompactionTable />
-{:else}
 <div class="cards">
 	{#each shown as a (a.handle)}
 		<article class="panel" id="agent-{a.handle}" class:inactive={!a.active} class:out={needsHuman(a) || (!!a.stuck && !silent(a))}>
@@ -187,7 +179,6 @@
 		</article>
 	{/each}
 </div>
-{/if}
 
 <style>
 	.views .on { font-weight: 700; text-decoration: underline; }
