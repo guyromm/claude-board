@@ -16,5 +16,7 @@ CREATE TABLE board.file (
     CONSTRAINT file_name_check CHECK (((length(name) >= 1) AND (length(name) <= 200)))
 );
 
+ALTER TABLE ONLY board.file FORCE ROW LEVEL SECURITY;
+
 
 --

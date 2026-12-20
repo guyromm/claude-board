@@ -15,5 +15,7 @@ CREATE TABLE board.review_rev (
     CONSTRAINT review_rev_diff_check CHECK ((length(diff) <= 5000000))
 );
 
+ALTER TABLE ONLY board.review_rev FORCE ROW LEVEL SECURITY;
+
 
 --

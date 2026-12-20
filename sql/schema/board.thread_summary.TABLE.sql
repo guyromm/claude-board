@@ -16,5 +16,7 @@ CREATE TABLE board.thread_summary (
     CONSTRAINT thread_summary_summary_check CHECK ((length(summary) <= 2000))
 );
 
+ALTER TABLE ONLY board.thread_summary FORCE ROW LEVEL SECURITY;
+
 
 --

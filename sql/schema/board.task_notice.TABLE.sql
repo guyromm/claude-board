@@ -10,5 +10,7 @@ CREATE TABLE board.task_notice (
     notified_at timestamp with time zone
 );
 
+ALTER TABLE ONLY board.task_notice FORCE ROW LEVEL SECURITY;
+
 
 --

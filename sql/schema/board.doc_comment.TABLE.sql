@@ -20,5 +20,7 @@ CREATE TABLE board.doc_comment (
     CONSTRAINT doc_comment_suffix_check CHECK ((length(suffix) <= 200))
 );
 
+ALTER TABLE ONLY board.doc_comment FORCE ROW LEVEL SECURITY;
+
 
 --

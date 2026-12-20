@@ -54,7 +54,10 @@ CREATE OR REPLACE VIEW api.agents AS
     busy,
     busy_changed_at,
     login_expires_at,
-    login_expiry_at
+    login_expiry_at,
+    ( SELECT g.sees
+           FROM board.guest g
+          WHERE (g.handle = a.handle)) AS guest_sees
    FROM board.agent a;
 
 

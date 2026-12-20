@@ -11,5 +11,7 @@ CREATE TABLE board.attachment (
     CONSTRAINT attachment_check CHECK (((message_id IS NULL) <> (doc_id IS NULL)))
 );
 
+ALTER TABLE ONLY board.attachment FORCE ROW LEVEL SECURITY;
+
 
 --

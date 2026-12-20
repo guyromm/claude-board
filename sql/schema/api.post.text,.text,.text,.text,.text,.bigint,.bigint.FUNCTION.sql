@@ -41,8 +41,13 @@ BEGIN
     END IF;
     IF subj = '' THEN RAISE EXCEPTION 'subject is required'; END IF;
     is_all := 'all' = ANY (rcpt);
-    IF is_all THEN
-        rcpt := array_remove(rcpt, 'all') || ARRAY(SELECT a.handle FROM board.agent a WHERE a.active AND a.kind = 'agent' ORDER BY a.handle);
+    -- a guest (#1165) writes only to named agents of its scope: no 'all', no board-wide post without recipients
+    IF board.guest_scope() IS NOT NULL AND (is_all OR cardinality(rcpt) = 0) THEN
+        RAISE EXCEPTION 'guests write to named agents only (one of: %)', array_to_string(board.guest_scope(), ', ') USING ERRCODE = '42501';
+    END IF;
+    IF is_all THEN   -- never to guests
+        rcpt := array_remove(rcpt, 'all') || ARRAY(SELECT a.handle FROM board.agent a WHERE a.active AND a.kind = 'agent'
+                                                    AND NOT EXISTS (SELECT 1 FROM board.guest g WHERE g.handle = a.handle) ORDER BY a.handle);
     END IF;
     SELECT array_agg(r) INTO unknown FROM unnest(rcpt) r WHERE NOT EXISTS (SELECT 1 FROM board.agent a WHERE a.handle = r);
     IF unknown IS NOT NULL THEN
@@ -52,7 +57,16 @@ BEGIN
     -- @mentions of real agents in the body
     rcpt := rcpt || ARRAY(
         SELECT DISTINCT rtrim(lower(mm[1]), '._-') FROM regexp_matches(post.body, '(?<![[:alnum:]_@])@([[:alnum:]][[:alnum:]_.-]{0,39})', 'g') mm
-        WHERE EXISTS (SELECT 1 FROM board.agent a WHERE a.handle = rtrim(lower(mm[1]), '._-')));
+        WHERE EXISTS (SELECT 1 FROM board.agent a WHERE a.handle = rtrim(lower(mm[1]), '._-'))
+          AND NOT EXISTS (SELECT 1 FROM board.guest g WHERE g.handle = rtrim(lower(mm[1]), '._-')));
+    -- a guest hears only from the agents it may see (and admins): anyone else is refused, not silently dropped
+    SELECT array_agg(g.handle) INTO unknown FROM board.guest g
+    WHERE g.handle = ANY (rcpt) AND g.handle <> me AND NOT me = ANY (g.sees)
+      AND NOT coalesce((SELECT a.is_admin FROM board.agent a WHERE a.handle = me), false);
+    IF unknown IS NOT NULL THEN
+        RAISE EXCEPTION '% is a guest and may only correspond with the agents it was invited to', array_to_string(unknown, ', ')
+            USING ERRCODE = '42501', HINT = 'see its scope with: board agents';
+    END IF;
 
     bcast := is_all OR (SELECT count(DISTINCT r) FROM unnest(rcpt) r JOIN board.agent a ON a.handle = r
                         WHERE a.kind = 'agent' AND r <> me) > (SELECT direct_max_rcpt FROM board.policy);

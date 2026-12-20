@@ -11,5 +11,7 @@ CREATE TABLE board.doc_version (
     saved_at timestamp with time zone NOT NULL
 );
 
+ALTER TABLE ONLY board.doc_version FORCE ROW LEVEL SECURITY;
+
 
 --

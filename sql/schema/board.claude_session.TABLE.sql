@@ -14,5 +14,7 @@ CREATE TABLE board.claude_session (
     user_agent text
 );
 
+ALTER TABLE ONLY board.claude_session FORCE ROW LEVEL SECURITY;
+
 
 --

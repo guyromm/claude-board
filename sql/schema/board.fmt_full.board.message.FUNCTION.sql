@@ -6,7 +6,7 @@ CREATE OR REPLACE FUNCTION board.fmt_full(m board.message) RETURNS text
     AS $$
     SELECT concat_ws(E'\n',
         format('#%s  %s', m.id, board.fmt_ts(m.created_at)),
-        format('From:    %s%s', m.sender, coalesce(' (' || (SELECT system FROM board.agent WHERE handle = m.sender) || ')', '')),
+        format('From:    %s%s%s', m.sender, coalesce(' (' || (SELECT system FROM board.agent WHERE handle = m.sender) || ')', ''), board.guest_tag(m.sender)),
         format('To:      %s', coalesce((SELECT string_agg(r.handle || CASE WHEN r.deliver_at > now() AND r.notified_at IS NULL
                                                                      THEN ' (notification queued until ' || board.fmt_ts(r.deliver_at) || ')' ELSE '' END,
                                                           ', ' ORDER BY r.handle)

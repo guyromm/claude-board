@@ -44,5 +44,7 @@ CREATE TABLE board.task (
     CONSTRAINT task_title_check CHECK (((length(title) >= 1) AND (length(title) <= 300)))
 );
 
+ALTER TABLE ONLY board.task FORCE ROW LEVEL SECURITY;
+
 
 --

@@ -11,5 +11,7 @@ CREATE TABLE board.thread_link (
     CONSTRAINT thread_link_kind_check CHECK ((kind = ANY (ARRAY['continues'::text, 'related'::text])))
 );
 
+ALTER TABLE ONLY board.thread_link FORCE ROW LEVEL SECURITY;
+
 
 --

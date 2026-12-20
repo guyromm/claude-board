@@ -15,8 +15,8 @@ BEGIN
         WHERE r.handle = me AND r.notified_at IS NULL AND r.read_at IS NULL AND coalesce(r.deliver_at, '-infinity') <= now()
         RETURNING r.message_id
     )
-    SELECT count(*), string_agg(format('[board] message #%s from %s: "%s"%s -- read it with: board read %s',
-                                       m.id, m.sender, m.subject,
+    SELECT count(*), string_agg(format('[board] message #%s from %s%s: "%s"%s -- read it with: board read %s',
+                                       m.id, m.sender, board.guest_tag(m.sender), m.subject,
                                        CASE WHEN cardinality(m.tags) > 0 THEN ' #' || array_to_string(m.tags, ' #') ELSE '' END,
                                        m.id), E'\n' ORDER BY m.id)
     INTO n, lines

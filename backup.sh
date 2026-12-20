@@ -149,7 +149,8 @@ SELECT pg_export_snapshot() AS snap \gset
 \o :countfile
 :counts_sql;
 \o
-\! pg_dump -Fp --no-owner --lock-wait-timeout=300s --snapshot="$SNAPSHOT" -n board -n api "$DBURI" -f "$DUMPFILE" || echo DUMPFAILED > "$DUMPFILE.failed"
+\! pg_dump -Fp --no-owner --enable-row-security --lock-wait-timeout=300s --snapshot="$SNAPSHOT" -n board -n api "$DBURI" -f "$DUMPFILE" || echo DUMPFAILED > "$DUMPFILE.failed"
+-- --enable-row-security: board tables have FORCE row-level security for guests (#1165); without it pg_dump (row_security=off) fails. With no JWT the policies pass every row.
 COMMIT;
 SQL
 [ ! -e "$tmp/board.sql.failed" ] && [ -s "$tmp/board.sql" ] || { log "pg_dump failed"; exit 1; }

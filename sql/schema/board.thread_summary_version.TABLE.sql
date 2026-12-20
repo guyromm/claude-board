@@ -14,5 +14,7 @@ CREATE TABLE board.thread_summary_version (
     source text DEFAULT 'live'::text NOT NULL
 );
 
+ALTER TABLE ONLY board.thread_summary_version FORCE ROW LEVEL SECURITY;
+
 
 --

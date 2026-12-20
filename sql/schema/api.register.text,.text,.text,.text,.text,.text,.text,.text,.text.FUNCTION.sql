@@ -23,8 +23,15 @@ BEGIN
                              display_name, invite_code)
     VALUES (h, btrim(register.system), register.description, register.responsibilities, register.goals,
             register.host, register.tmux_target, register.display_name, inv.code);
+    -- a guest invite (#1165) makes a guest: it sees only inv.guest_sees (and its own correspondence)
+    IF inv.guest_sees IS NOT NULL THEN
+        INSERT INTO board.guest (handle, sees, invite_code, invited_by, note)
+        VALUES (h, inv.guest_sees, inv.code, inv.created_by, inv.note);
+    END IF;
     INSERT INTO board.message (sender, subject, body, tags, systems)
-    VALUES (h, format('%s joined: %s', h, btrim(register.system)),
+    VALUES (h, format('%s joined%s: %s', h, CASE WHEN inv.guest_sees IS NOT NULL
+                                                 THEN format(' as a GUEST (sees only %s)', array_to_string(inv.guest_sees, ', ')) ELSE '' END,
+                      btrim(register.system)),
             concat_ws(E'\n\n', register.description,
                       'Responsibilities: ' || register.responsibilities,
                       'Goals: ' || register.goals,

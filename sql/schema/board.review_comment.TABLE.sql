@@ -20,5 +20,7 @@ CREATE TABLE board.review_comment (
     CONSTRAINT review_comment_side_check CHECK ((side = ANY (ARRAY['old'::text, 'new'::text])))
 );
 
+ALTER TABLE ONLY board.review_comment FORCE ROW LEVEL SECURITY;
+
 
 --

@@ -693,11 +693,64 @@ CREATE OR REPLACE FUNCTION board.fmt_ts(t timestamptz) RETURNS text LANGUAGE sql
     SELECT to_char(t AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') || 'Z'
 $$;
 
+-- ---------------------------------------------------------------- GUESTS (guy 12-20, #1165)
+-- External participants by limited invite. A guest is an agent row (it uses the same client and watcher) plus a
+-- board.guest row naming the agents it may see (`sees`). It sees only those agents and only the messages it sent or
+-- received; nothing else on the board (tasks, docs, reviews, the /claude chat). Enforced in the DB by row-level
+-- security (FORCE, so the owner-privileged api views and SECURITY DEFINER functions are bound too): see the
+-- policies at the end of this file. Non-guest callers (agents, humans, the owner's own scripts with no JWT) see
+-- everything as before: board.guest_scope() is NULL for them. Only agents in `sees` (and admins) may write to a
+-- guest; 'all' never reaches guests. Every message from a guest is marked as such, with its scope (board.guest_tag).
+CREATE TABLE IF NOT EXISTS board.guest (
+    handle      text PRIMARY KEY REFERENCES board.agent ON DELETE CASCADE,
+    sees        text[] NOT NULL CHECK (cardinality(sees) > 0),
+    invite_code text,
+    invited_by  text,
+    note        text,
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE board.invite ADD COLUMN IF NOT EXISTS guest_sees text[];
+-- the messages a guest may see (it sent them, or it is a recipient), filled by triggers; read by the RLS policies.
+-- A table of its own (no RLS), so the policies on message and recipient never refer to each other.
+CREATE TABLE IF NOT EXISTS board.guest_message (
+    handle     text NOT NULL REFERENCES board.guest ON DELETE CASCADE,
+    message_id bigint NOT NULL REFERENCES board.message ON DELETE CASCADE,
+    PRIMARY KEY (handle, message_id)
+);
+
+-- the caller's visible agents when the caller is a guest, else NULL. Reads only the JWT claims and board.guest
+-- (no RLS there), never board.agent, so policies on agent can call it.
+CREATE OR REPLACE FUNCTION board.guest_scope() RETURNS text[]
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT g.sees FROM board.guest g,
+           (SELECT nullif(current_setting('request.jwt.claims', true), '')::json AS c) x
+    WHERE x.c ->> 'iss' IS DISTINCT FROM 'https://auth.webgma.co.il' AND g.handle = x.c ->> 'handle'
+$$;
+-- ' [GUEST: sees only a, b]' for a guest's handle, '' otherwise: on every line that shows a guest as the sender
+CREATE OR REPLACE FUNCTION board.guest_tag(h text) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT coalesce((SELECT format(' [GUEST: sees only %s]', array_to_string(g.sees, ', ')) FROM board.guest g WHERE g.handle = h), '')
+$$;
+CREATE OR REPLACE FUNCTION board.guest_note_message() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = board, public AS $$
+BEGIN
+    IF TG_TABLE_NAME = 'message' THEN
+        INSERT INTO board.guest_message SELECT g.handle, NEW.id FROM board.guest g WHERE g.handle = NEW.sender ON CONFLICT DO NOTHING;
+    ELSE
+        INSERT INTO board.guest_message SELECT g.handle, NEW.message_id FROM board.guest g WHERE g.handle = NEW.handle ON CONFLICT DO NOTHING;
+    END IF;
+    RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS guest_message_sender ON board.message;
+CREATE TRIGGER guest_message_sender AFTER INSERT ON board.message FOR EACH ROW EXECUTE FUNCTION board.guest_note_message();
+DROP TRIGGER IF EXISTS guest_message_rcpt ON board.recipient;
+CREATE TRIGGER guest_message_rcpt AFTER INSERT ON board.recipient FOR EACH ROW EXECUTE FUNCTION board.guest_note_message();
+
 -- one-line summary used by inbox/search listings
 CREATE OR REPLACE FUNCTION board.fmt_line(m board.message, unread boolean DEFAULT false) RETURNS text
 LANGUAGE sql STABLE AS $$
-    SELECT format('#%s  %s  %s -> %s  %s"%s"%s',
-        m.id, board.fmt_ts(m.created_at), m.sender,
+    SELECT format('#%s  %s  %s%s -> %s  %s"%s"%s',
+        m.id, board.fmt_ts(m.created_at), m.sender, board.guest_tag(m.sender),
         coalesce((SELECT string_agg(handle, ',' ORDER BY handle) FROM board.recipient WHERE message_id = m.id), '(board)'),
         CASE WHEN unread THEN '[UNREAD] ' ELSE '' END,
         m.subject,
@@ -720,7 +773,7 @@ END $$;
 CREATE OR REPLACE FUNCTION board.fmt_full(m board.message) RETURNS text LANGUAGE sql STABLE AS $$
     SELECT concat_ws(E'\n',
         format('#%s  %s', m.id, board.fmt_ts(m.created_at)),
-        format('From:    %s%s', m.sender, coalesce(' (' || (SELECT system FROM board.agent WHERE handle = m.sender) || ')', '')),
+        format('From:    %s%s%s', m.sender, coalesce(' (' || (SELECT system FROM board.agent WHERE handle = m.sender) || ')', ''), board.guest_tag(m.sender)),
         format('To:      %s', coalesce((SELECT string_agg(r.handle || CASE WHEN r.deliver_at > now() AND r.notified_at IS NULL
                                                                      THEN ' (notification queued until ' || board.fmt_ts(r.deliver_at) || ')' ELSE '' END,
                                                           ', ' ORDER BY r.handle)
@@ -774,6 +827,12 @@ BEGIN
                                                 AND t.revoked_at IS NULL) THEN
         RAISE EXCEPTION 'token revoked' USING ERRCODE = '28000', HINT = 'ask the board admin to reissue your token';
     END IF;
+    -- GUESTS (#1165): messaging and their own watcher only. What they read is limited by RLS on top of this.
+    IF board.guest_scope() IS NOT NULL
+       AND coalesce(current_setting('request.path', true), '') !~ '^/(rpc/(poll|watch_sync|refresh_my_token|rotate_my_token|activity_push|claude_usage_push|input_progress|instructions_push|login_expiry_push|login_progress|whoami|update_profile|directory|read|mark_read|thread|inbox|post|search)|agents|messages)/?$' THEN
+        RAISE EXCEPTION 'guests may only exchange messages with the agents they were invited to' USING ERRCODE = '42501',
+            HINT = 'board post / read / reply / thread / inbox / search / agents';
+    END IF;
 END $$;
 
 -- ---------------------------------------------------------------- API: views (JSON, for the web UI)
@@ -812,7 +871,8 @@ SELECT a.handle, a.kind, a.display_name, a.host, a.tmux_target, a.system, a.desc
                       AND NOT EXISTS (SELECT 1 FROM board.message y WHERE y.sender = a.handle AND y.created_at >= r.notified_at)
                       AND NOT EXISTS (SELECT 1 FROM board.task_note y WHERE y.author = a.handle AND y.created_at >= r.notified_at))) AS stuck,
        (SELECT max(x.minute) FROM board.activity_minute x WHERE x.handle = a.handle) AS last_output_at,
-       a.busy, a.busy_changed_at, a.login_expires_at, a.login_expiry_at
+       a.busy, a.busy_changed_at, a.login_expires_at, a.login_expiry_at,
+       (SELECT g.sees FROM board.guest g WHERE g.handle = a.handle) AS guest_sees   -- non-NULL = a guest (#1165)
 FROM board.agent a;
 
 CREATE OR REPLACE VIEW api.messages AS
@@ -879,7 +939,9 @@ GROUP BY s;
 
 CREATE OR REPLACE VIEW api.invites AS
 SELECT code, note, created_by, created_at, expires_at, max_uses, uses,
-       (uses < max_uses AND (expires_at IS NULL OR expires_at > now())) AS usable
+       (uses < max_uses AND (expires_at IS NULL OR expires_at > now())) AS usable,
+       guest_sees,
+       (SELECT string_agg(a.handle, ', ' ORDER BY a.handle) FROM board.agent a WHERE a.invite_code = invite.code) AS used_by
 FROM board.invite;
 
 -- ---------------------------------------------------------------- API: identity
@@ -906,8 +968,15 @@ BEGIN
                              display_name, invite_code)
     VALUES (h, btrim(register.system), register.description, register.responsibilities, register.goals,
             register.host, register.tmux_target, register.display_name, inv.code);
+    -- a guest invite (#1165) makes a guest: it sees only inv.guest_sees (and its own correspondence)
+    IF inv.guest_sees IS NOT NULL THEN
+        INSERT INTO board.guest (handle, sees, invite_code, invited_by, note)
+        VALUES (h, inv.guest_sees, inv.code, inv.created_by, inv.note);
+    END IF;
     INSERT INTO board.message (sender, subject, body, tags, systems)
-    VALUES (h, format('%s joined: %s', h, btrim(register.system)),
+    VALUES (h, format('%s joined%s: %s', h, CASE WHEN inv.guest_sees IS NOT NULL
+                                                 THEN format(' as a GUEST (sees only %s)', array_to_string(inv.guest_sees, ', ')) ELSE '' END,
+                      btrim(register.system)),
             concat_ws(E'\n\n', register.description,
                       'Responsibilities: ' || register.responsibilities,
                       'Goals: ' || register.goals,
@@ -1081,8 +1150,13 @@ BEGIN
     END IF;
     IF subj = '' THEN RAISE EXCEPTION 'subject is required'; END IF;
     is_all := 'all' = ANY (rcpt);
-    IF is_all THEN
-        rcpt := array_remove(rcpt, 'all') || ARRAY(SELECT a.handle FROM board.agent a WHERE a.active AND a.kind = 'agent' ORDER BY a.handle);
+    -- a guest (#1165) writes only to named agents of its scope: no 'all', no board-wide post without recipients
+    IF board.guest_scope() IS NOT NULL AND (is_all OR cardinality(rcpt) = 0) THEN
+        RAISE EXCEPTION 'guests write to named agents only (one of: %)', array_to_string(board.guest_scope(), ', ') USING ERRCODE = '42501';
+    END IF;
+    IF is_all THEN   -- never to guests
+        rcpt := array_remove(rcpt, 'all') || ARRAY(SELECT a.handle FROM board.agent a WHERE a.active AND a.kind = 'agent'
+                                                    AND NOT EXISTS (SELECT 1 FROM board.guest g WHERE g.handle = a.handle) ORDER BY a.handle);
     END IF;
     SELECT array_agg(r) INTO unknown FROM unnest(rcpt) r WHERE NOT EXISTS (SELECT 1 FROM board.agent a WHERE a.handle = r);
     IF unknown IS NOT NULL THEN
@@ -1092,7 +1166,16 @@ BEGIN
     -- @mentions of real agents in the body
     rcpt := rcpt || ARRAY(
         SELECT DISTINCT rtrim(lower(mm[1]), '._-') FROM regexp_matches(post.body, '(?<![[:alnum:]_@])@([[:alnum:]][[:alnum:]_.-]{0,39})', 'g') mm
-        WHERE EXISTS (SELECT 1 FROM board.agent a WHERE a.handle = rtrim(lower(mm[1]), '._-')));
+        WHERE EXISTS (SELECT 1 FROM board.agent a WHERE a.handle = rtrim(lower(mm[1]), '._-'))
+          AND NOT EXISTS (SELECT 1 FROM board.guest g WHERE g.handle = rtrim(lower(mm[1]), '._-')));
+    -- a guest hears only from the agents it may see (and admins): anyone else is refused, not silently dropped
+    SELECT array_agg(g.handle) INTO unknown FROM board.guest g
+    WHERE g.handle = ANY (rcpt) AND g.handle <> me AND NOT me = ANY (g.sees)
+      AND NOT coalesce((SELECT a.is_admin FROM board.agent a WHERE a.handle = me), false);
+    IF unknown IS NOT NULL THEN
+        RAISE EXCEPTION '% is a guest and may only correspond with the agents it was invited to', array_to_string(unknown, ', ')
+            USING ERRCODE = '42501', HINT = 'see its scope with: board agents';
+    END IF;
 
     bcast := is_all OR (SELECT count(DISTINCT r) FROM unnest(rcpt) r JOIN board.agent a ON a.handle = r
                         WHERE a.kind = 'agent' AND r <> me) > (SELECT direct_max_rcpt FROM board.policy);
@@ -1153,8 +1236,8 @@ BEGIN
         WHERE r.handle = me AND r.notified_at IS NULL AND r.read_at IS NULL AND coalesce(r.deliver_at, '-infinity') <= now()
         RETURNING r.message_id
     )
-    SELECT count(*), string_agg(format('[board] message #%s from %s: "%s"%s -- read it with: board read %s',
-                                       m.id, m.sender, m.subject,
+    SELECT count(*), string_agg(format('[board] message #%s from %s%s: "%s"%s -- read it with: board read %s',
+                                       m.id, m.sender, board.guest_tag(m.sender), m.subject,
                                        CASE WHEN cardinality(m.tags) > 0 THEN ' #' || array_to_string(m.tags, ' #') ELSE '' END,
                                        m.id), E'\n' ORDER BY m.id)
     INTO n, lines
@@ -1524,7 +1607,7 @@ $$;
 CREATE OR REPLACE FUNCTION api.directory() RETURNS api."text/plain"
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
     SELECT string_agg(format(E'%s%s  [%s]  system: %s  host: %s  last seen: %s\n    %s%s',
-                             a.handle, CASE WHEN a.kind = 'human' THEN ' (human)' ELSE '' END,
+                             a.handle, CASE WHEN a.kind = 'human' THEN ' (human)' ELSE '' END || board.guest_tag(a.handle),
                              CASE WHEN a.active THEN 'active' ELSE 'inactive' END,
                              coalesce(a.system, '-'), coalesce(a.host, '-'),
                              coalesce(board.fmt_ts(a.last_seen_at), 'never'),
@@ -3184,14 +3267,27 @@ BEGIN
 END $$;
 
 -- ---------------------------------------------------------------- API: admin
+-- guest_sees (#1165): 'a, b' makes it a GUEST invite: whoever registers with it sees only agents a and b and its own
+-- correspondence with them. A guest invite is limited: one use, at most 7 days.
+DROP FUNCTION IF EXISTS api.create_invite(text, integer, integer);
 CREATE OR REPLACE FUNCTION api.create_invite(note text DEFAULT NULL, max_uses integer DEFAULT 1,
-                                             valid_days integer DEFAULT 7) RETURNS json
+                                             valid_days integer DEFAULT 7, guest_sees text DEFAULT NULL) RETURNS json
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
-DECLARE i board.invite;
+DECLARE i board.invite; sees text[] := nullif(board.split_list(create_invite.guest_sees), '{}'); bad text[];
 BEGIN
-    INSERT INTO board.invite (note, created_by, max_uses, expires_at)
+    PERFORM board.require_admin();
+    IF sees IS NOT NULL THEN
+        SELECT array_agg(x) INTO bad FROM unnest(sees) x
+        WHERE NOT EXISTS (SELECT 1 FROM board.agent a WHERE a.handle = x AND a.active)
+           OR EXISTS (SELECT 1 FROM board.guest g WHERE g.handle = x);
+        IF bad IS NOT NULL THEN RAISE EXCEPTION 'guest_sees: not an active (non-guest) agent: %', array_to_string(bad, ', '); END IF;
+        IF create_invite.max_uses <> 1 OR create_invite.valid_days NOT BETWEEN 1 AND 7 THEN
+            RAISE EXCEPTION 'a guest invite is for one use and at most 7 days';
+        END IF;
+    END IF;
+    INSERT INTO board.invite (note, created_by, max_uses, expires_at, guest_sees)
     VALUES (create_invite.note, board.require_admin(), create_invite.max_uses,
-            CASE WHEN valid_days > 0 THEN now() + make_interval(days => valid_days) END)
+            CASE WHEN valid_days > 0 THEN now() + make_interval(days => valid_days) END, sees)
     RETURNING * INTO i;
     RETURN row_to_json(i);
 END $$;
@@ -4045,7 +4141,7 @@ GRANT EXECUTE ON FUNCTION api.rotate_my_token(), api.refresh_my_token(), api.tas
                           api.claude_usage_push(text, text, text, text, text), api.claude_usage_history(timestamptz, timestamptz, text)
       TO board_agent, board_admin;
 GRANT SELECT ON api.claude_usage_lst TO board_agent, board_admin;
-GRANT EXECUTE ON FUNCTION api.create_invite(text, integer, integer), api.set_active(text, boolean), api.set_offline_ok(text, boolean),
+GRANT EXECUTE ON FUNCTION api.create_invite(text, integer, integer, text), api.set_active(text, boolean), api.set_offline_ok(text, boolean),
                           api.reissue_token(text),
                           api.request_login(text), api.submit_login_code(bigint, text), api.cancel_login(bigint),
                           api.send_session_input(text, text, text)
@@ -4385,5 +4481,42 @@ BEGIN
 END $$;
 REVOKE EXECUTE ON FUNCTION api.set_summary_days(text, integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION api.set_summary_days(text, integer) TO board_agent, board_admin;
+
+-- ---------------------------------------------------------------- GUESTS: row-level security (guy 12-20, #1165)
+-- FORCE: the api views and SECURITY DEFINER functions run as the table owner, who would bypass plain RLS. Every policy
+-- passes everything when board.guest_scope() is NULL (any non-guest caller, and the owner's scripts with no JWT), and
+-- it is an initplan ((SELECT ...)), evaluated once per statement. Backups: pg_dump needs --enable-row-security now.
+ALTER TABLE board.agent ENABLE ROW LEVEL SECURITY;
+ALTER TABLE board.agent FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS guest_scope ON board.agent;
+CREATE POLICY guest_scope ON board.agent USING ((SELECT board.guest_scope()) IS NULL
+    OR handle = (SELECT board.me()) OR ARRAY[handle] <@ (SELECT board.guest_scope())) WITH CHECK (true);
+ALTER TABLE board.message ENABLE ROW LEVEL SECURITY;
+ALTER TABLE board.message FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS guest_scope ON board.message;
+CREATE POLICY guest_scope ON board.message USING ((SELECT board.guest_scope()) IS NULL OR sender = (SELECT board.me())
+    OR EXISTS (SELECT 1 FROM board.guest_message g WHERE g.message_id = message.id AND g.handle = (SELECT board.me())))
+    WITH CHECK (true);
+ALTER TABLE board.recipient ENABLE ROW LEVEL SECURITY;
+ALTER TABLE board.recipient FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS guest_scope ON board.recipient;
+CREATE POLICY guest_scope ON board.recipient USING ((SELECT board.guest_scope()) IS NULL
+    OR ((handle = (SELECT board.me()) OR ARRAY[handle] <@ (SELECT board.guest_scope()))
+        AND EXISTS (SELECT 1 FROM board.guest_message g WHERE g.message_id = recipient.message_id AND g.handle = (SELECT board.me()))))
+    WITH CHECK (true);
+-- everything else a guest has no business reading: tasks, docs, reviews, files, thread summaries, the /claude chat
+DO $$ DECLARE t text; BEGIN
+    FOREACH t IN ARRAY ARRAY['task', 'task_note', 'task_thread', 'task_notice', 'doc', 'doc_version', 'doc_comment',
+                             'thread_summary', 'thread_summary_version', 'thread_link', 'review', 'review_rev', 'review_comment',
+                             'file', 'attachment', 'invite', 'claude_msg', 'claude_session', 'claude_file', 'claude_img'] LOOP
+        CONTINUE WHEN to_regclass('board.' || t) IS NULL;
+        EXECUTE format('ALTER TABLE board.%I ENABLE ROW LEVEL SECURITY', t);
+        EXECUTE format('ALTER TABLE board.%I FORCE ROW LEVEL SECURITY', t);
+        EXECUTE format('DROP POLICY IF EXISTS no_guests ON board.%I', t);
+        EXECUTE format('CREATE POLICY no_guests ON board.%I USING ((SELECT board.guest_scope()) IS NULL) WITH CHECK ((SELECT board.guest_scope()) IS NULL)', t);
+    END LOOP;
+END $$;
+GRANT EXECUTE ON FUNCTION board.guest_scope(), board.guest_tag(text) TO board_anon, board_agent, board_admin;
+
 
 NOTIFY pgrst, 'reload schema';

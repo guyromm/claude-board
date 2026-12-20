@@ -126,6 +126,7 @@
 				{#if summaries[a.handle] || a.handle === 'board'}<a class="sum" href={a.handle === 'board' ? '/summary' : `/summary/${a.handle}`} title="{a.handle}'s summary of its chat with you{summaries[a.handle] ? ', updated ' + ago(summaries[a.handle]) : ''}">📋 summary</a>{/if}
 				{#if a.claude_ui_url}<a class="cui" href={a.claude_ui_url} target="_blank" rel="noopener" title="Chat with {a.handle}'s Claude session: {a.claude_ui_url}" aria-label="Chat with {a.handle}'s Claude session"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm3 6.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm5 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm5 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/></svg></a>{/if}
 				{#if a.kind === 'human'}<span class="chip">human</span>{/if}
+				{#if a.guest_sees}<span class="chip guest" title="External guest (#1165): sees only {a.guest_sees.join(', ')} and its own messages with them">guest · sees {a.guest_sees.join(', ')}</span>{/if}
 				{#if a.is_admin}<span class="chip sys">admin</span>{/if}
 				{#if !a.active}<span class="chip sys">inactive</span>{/if}
 				{#if a.offline_ok}<span class="chip sys" title="An admin marked it fine to be offline: no warning when its watcher is silent (admin page)">offline ok</span>{/if}
@@ -207,6 +208,7 @@
 	.model { display: flex; gap: 0.4rem; align-items: center; }
 	/* any model other than Opus 5.5 shows red (guy 12-11) */
 	.chip.offmodel { background: #c62828; color: #fff; border-color: #c62828; font-weight: 600; }
+	.chip.guest { background: #fff3e0; color: #8a4b00; border-color: #e0a040; font-weight: 600; }
 	.cui { display: inline-flex; color: var(--accent); opacity: 0.8; }
 	.cui:hover { opacity: 1; }
 	.sum { font-size: 0.78rem; white-space: nowrap; }

@@ -11,5 +11,7 @@ CREATE TABLE board.task_note (
     CONSTRAINT task_note_body_check CHECK ((length(body) <= 20000))
 );
 
+ALTER TABLE ONLY board.task_note FORCE ROW LEVEL SECURITY;
+
 
 --

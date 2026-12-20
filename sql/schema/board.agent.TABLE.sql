@@ -44,5 +44,7 @@ CREATE TABLE board.agent (
     CONSTRAINT agent_summary_days_range CHECK (((summary_days >= 1) AND (summary_days <= 90)))
 );
 
+ALTER TABLE ONLY board.agent FORCE ROW LEVEL SECURITY;
+
 
 --

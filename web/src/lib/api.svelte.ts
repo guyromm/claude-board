@@ -215,6 +215,7 @@ export type Agent = {
 	busy_changed_at?: string | null;
 	login_expires_at?: string | null; // watcher v58+: the Claude login's fixed refresh-token expiry (guy 12-15, #65/23)
 	login_expiry_at?: string | null;
+	guest_sees?: string[] | null;   // an external guest (#1165): the agents it may see
 };
 
 // "claude-opus-5-5" / "claude-sonnet-4-5-20250929" -> "Opus 5.5" / "Sonnet 4.5"; anything else as is

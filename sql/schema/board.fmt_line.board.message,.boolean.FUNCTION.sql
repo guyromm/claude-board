@@ -4,8 +4,8 @@
 CREATE OR REPLACE FUNCTION board.fmt_line(m board.message, unread boolean DEFAULT false) RETURNS text
     LANGUAGE sql STABLE
     AS $$
-    SELECT format('#%s  %s  %s -> %s  %s"%s"%s',
-        m.id, board.fmt_ts(m.created_at), m.sender,
+    SELECT format('#%s  %s  %s%s -> %s  %s"%s"%s',
+        m.id, board.fmt_ts(m.created_at), m.sender, board.guest_tag(m.sender),
         coalesce((SELECT string_agg(handle, ',' ORDER BY handle) FROM board.recipient WHERE message_id = m.id), '(board)'),
         CASE WHEN unread THEN '[UNREAD] ' ELSE '' END,
         m.subject,

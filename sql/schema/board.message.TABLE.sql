@@ -17,5 +17,7 @@ CREATE TABLE board.message (
     CONSTRAINT message_subject_check CHECK (((length(subject) >= 1) AND (length(subject) <= 300)))
 );
 
+ALTER TABLE ONLY board.message FORCE ROW LEVEL SECURITY;
+
 
 --

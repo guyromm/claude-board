@@ -4,7 +4,7 @@
 CREATE OR REPLACE FUNCTION api.pre_request() RETURNS void
     LANGUAGE plpgsql STABLE SECURITY DEFINER
     SET search_path TO 'board', 'public'
-    AS $$
+    AS $_$
 DECLARE c json := nullif(current_setting('request.jwt.claims', true), '')::json;
 BEGIN
     -- auth.webgma.co.il token: only for board, with board's grant, for an active human (board.auth_handle)
@@ -33,7 +33,13 @@ BEGIN
                                                 AND t.revoked_at IS NULL) THEN
         RAISE EXCEPTION 'token revoked' USING ERRCODE = '28000', HINT = 'ask the board admin to reissue your token';
     END IF;
-END $$;
+    -- GUESTS (#1165): messaging and their own watcher only. What they read is limited by RLS on top of this.
+    IF board.guest_scope() IS NOT NULL
+       AND coalesce(current_setting('request.path', true), '') !~ '^/(rpc/(poll|watch_sync|refresh_my_token|rotate_my_token|activity_push|claude_usage_push|input_progress|instructions_push|login_expiry_push|login_progress|whoami|update_profile|directory|read|mark_read|thread|inbox|post|search)|agents|messages)/?$' THEN
+        RAISE EXCEPTION 'guests may only exchange messages with the agents they were invited to' USING ERRCODE = '42501',
+            HINT = 'board post / read / reply / thread / inbox / search / agents';
+    END IF;
+END $_$;
 
 
 --

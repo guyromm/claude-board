@@ -8,5 +8,7 @@ CREATE TABLE board.task_thread (
     linked_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
+ALTER TABLE ONLY board.task_thread FORCE ROW LEVEL SECURITY;
+
 
 --

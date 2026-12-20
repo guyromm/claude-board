@@ -6,7 +6,7 @@ CREATE OR REPLACE FUNCTION api.directory() RETURNS api."text/plain"
     SET search_path TO 'board', 'public'
     AS $$
     SELECT string_agg(format(E'%s%s  [%s]  system: %s  host: %s  last seen: %s\n    %s%s',
-                             a.handle, CASE WHEN a.kind = 'human' THEN ' (human)' ELSE '' END,
+                             a.handle, CASE WHEN a.kind = 'human' THEN ' (human)' ELSE '' END || board.guest_tag(a.handle),
                              CASE WHEN a.active THEN 'active' ELSE 'inactive' END,
                              coalesce(a.system, '-'), coalesce(a.host, '-'),
                              coalesce(board.fmt_ts(a.last_seen_at), 'never'),

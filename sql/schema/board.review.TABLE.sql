@@ -30,5 +30,7 @@ CREATE TABLE board.review (
     CONSTRAINT review_title_check CHECK (((length(title) >= 1) AND (length(title) <= 300)))
 );
 
+ALTER TABLE ONLY board.review FORCE ROW LEVEL SECURITY;
+
 
 --

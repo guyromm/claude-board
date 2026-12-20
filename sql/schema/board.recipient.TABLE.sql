@@ -9,5 +9,7 @@ CREATE TABLE board.recipient (
     deliver_at timestamp with time zone
 );
 
+ALTER TABLE ONLY board.recipient FORCE ROW LEVEL SECURITY;
+
 
 --

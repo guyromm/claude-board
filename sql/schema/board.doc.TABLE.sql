@@ -18,5 +18,7 @@ CREATE TABLE board.doc (
     CONSTRAINT doc_title_check CHECK (((length(title) >= 1) AND (length(title) <= 300)))
 );
 
+ALTER TABLE ONLY board.doc FORCE ROW LEVEL SECURITY;
+
 
 --
