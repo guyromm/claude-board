@@ -124,7 +124,17 @@
 	});
 	const label: Record<string, string> = { open: 'to review', approved: 'approved', changes: 'changes', merged: 'merged', closed: 'closed' };
 	const pendingN = $derived(rows.filter((r) => r.deploy_state === 'pending').length);
-	function pendingFirst() { sortKey = 'deploy_state'; desc = false; }
+	// the Grouped view (the default) sorts groups, not rows: there 'not live yet' groups by deploy first and sorts that
+	// field ascending (pending first), remounting the group table so it takes the new order (guy 12-20, #1159)
+	let gkey = $state(0);
+	function pendingFirst() {
+		sortKey = 'deploy_state'; desc = false;
+		if (grouped) {
+			by = ['deploy', ...by.filter((k) => k !== 'deploy')];
+			gsort = [{ k: 'f:deploy', desc: false }, ...gsort.filter((s) => s.k !== 'f:deploy')];
+			gkey++;
+		}
+	}
 	const totals = $derived({ n: shown.length, files: shown.reduce((s, r) => s + r.files, 0), adds: shown.reduce((s, r) => s + r.adds, 0),
 		dels: shown.reduce((s, r) => s + r.dels, 0) });
 </script>
@@ -161,7 +171,7 @@
 {:else if byTask}
 	<ReviewTaskTable rows={shown} />
 {:else if grouped}
-	<ReviewGroupTable rows={shown} {pre} bind:by bind:gsort />
+	{#key gkey}<ReviewGroupTable rows={shown} {pre} bind:by bind:gsort />{/key}
 {:else}
 <div class="wrap panel">
 	<table>
