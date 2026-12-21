@@ -103,37 +103,7 @@
 		return split(prev.body).text.split('\n').map((l) => l.trim()).filter((l) => /^[-*]\s/.test(l) && !now.has(l));
 	});
 	const latest = $derived(idx === vers.length - 1);
-	// HOW EACH VERSION WAS MADE (guy 12-21, #65/37/2): board's chat between the save before and this one (span, volume,
-	// compactions), the prompt that led to the save and guy's messages in it; hidden until opened (?made=1). Admins only.
-	type Inp = { from: string; to: string; first_id: number | null; last_id: number | null; rebuilt?: boolean;
-		counts: Record<string, { n: number; chars: number }>; compactions: { id: number; ts: string }[];
-		context_from: { id: number; ts: string } | null; prompt: { id: number; ts: string; kind: string; body: string } | null;
-		guy: { id: number; ts: string; body: string }[] };
-	let made = $state(page.url.searchParams.get('made') === '1');
-	let inputs = $state<Record<number, Inp | null>>({});
-	let inputsFor = '';
-	let inputsErr = $state('');
-	async function loadInputs() {
-		const key = `${SLUG}:${curVersion}`;
-		if (inputsFor === key) return;
-		try {
-			const r = await api<{ version: number; inputs: Inp | null }[]>('/rpc/doc_inputs', { body: { slug: SLUG } });
-			inputs = Object.fromEntries(r.data.map((x) => [x.version, x.inputs]));
-			inputsFor = key; inputsErr = '';
-		} catch (e) { inputsErr = (e as Error).message; }
-	}
-	$effect(() => { if (made && vers.length) loadInputs(); });
-	function setMade(v: boolean) {
-		made = v;
-		const u = new URL(location.href);
-		if (v) u.searchParams.set('made', '1'); else u.searchParams.delete('made');
-		replaceState(u.pathname + u.search, {});
-	}
-	const inp = $derived(shown ? inputs[shown.version] : undefined);
-	const KIND: Record<string, string> = { guy: 'your messages', watcher: 'board notifications ([board] lines)', reply: "board's replies",
-		compaction: 'compactions (context squeezed into a summary)', other: 'other (local commands)' };
-	const hm = (t: string) => new Date(t).toISOString().slice(5, 16).replace('T', ' ') + 'Z';
-	const kb = (c: number) => (c >= 1000 ? Math.round(c / 1000) + 'k' : String(c)) + ' chars';
+	// HOW EACH VERSION WAS MADE (guy 12-21, #65/37/2): its own page, /summary/<agent>/v/<N>/made (a real link)
 	function go(i: number) {
 		const v = vers[i]; if (!v) return;
 		pick = i === vers.length - 1 ? null : v.version;
@@ -246,38 +216,13 @@
 			<button class:on={!vertical} onclick={() => setDir(false)}>⇆ horizontal</button>
 			<button class:on={vertical} onclick={() => setDir(true)}>⇅ vertical</button>
 		</span>
-		<span class="muted small">{latest ? 'latest' : 'older version'} · saved {ago(shown.at)} by {shown.by} · <a href="/docs/{SLUG}">as a doc</a>{#if session.current?.is_admin} · <a href="?made=1" onclick={(e) => { e.preventDefault(); setMade(!made); }}>{made ? 'hide how it was made' : `how v${shown.version} was made`}</a>{/if}</span>
+		<span class="muted small">{latest ? 'latest' : 'older version'} · saved {ago(shown.at)} by {shown.by} · <a href="/docs/{SLUG}">as a doc</a>{#if session.current?.is_admin} · <a href="/summary/{agent}/v/{shown.version}/made">how v{shown.version} was made</a>{/if}</span>
 	{/if}
 </div>
 <p class="muted small">{agent}'s live summary of its conversation with you: topics, what's decided, and what still needs you. {agent} updates it
 	after each decision or new fact in its chat. What changed {win ? `in the last ${win === 1 ? 'day' : win + ' days'}` : 'since the save before'} is marked: a dashed border in the
 	graph, yellow in the text; what left the summary in that window is listed at the bottom.</p>
 {#if error}<p class="muted">{error}</p>{/if}
-{#if made && shown}
-	<div class="panel made">
-		<h2>How v{shown.version} was made</h2>
-		{#if inputsErr}<p class="error small">{inputsErr}</p>
-		{:else if inp === undefined}<p class="muted small">loading…</p>
-		{:else if !inp}<p class="muted small">no record for this doc (only board's own summary keeps one)</p>
-		{:else}
-			<p class="small muted">{agent} writes the summary itself, from what its chat holds when it saves; nothing is generated
-				mechanically. This is that chat between the save before and this one{inp.rebuilt ? ' (rebuilt from the chat log: this version predates the record)' : ''}.</p>
-			<ul class="small">
-				<li><b>span</b>: {hm(inp.from)} → {hm(inp.to)}{#if inp.first_id} · messages <a href="/claude#m{inp.first_id}">#{inp.first_id}</a> … <a href="/claude#m{inp.last_id}">#{inp.last_id}</a>{/if}</li>
-				{#each Object.entries(inp.counts).sort((a, b) => b[1].chars - a[1].chars) as [k, c] (k)}<li><b>{c.n}</b> {KIND[k] ?? k}, {kb(c.chars)}</li>{/each}
-				<li><b>raw context</b>: {#if inp.context_from}from the compaction at <a href="/claude#m{inp.context_from.id}">{hm(inp.context_from.ts)}</a>; anything older reached {agent} only as that compaction's summary{:else}no compaction yet{/if}</li>
-			</ul>
-			{#if inp.prompt}
-				<details open><summary><b>The prompt that led to this save</b> <span class="muted small">({inp.prompt.kind === 'guy' ? 'your message' : 'a board notification'}, {hm(inp.prompt.ts)}, <a href="/claude#m{inp.prompt.id}">in the chat</a>)</span></summary>
-					<pre class="prompt">{inp.prompt.body}</pre></details>
-			{/if}
-			{#if inp.guy.length}
-				<details><summary><b>Your messages in the span</b> <span class="muted small">({inp.guy.length})</span></summary>
-					<ul class="small">{#each inp.guy as g (g.id)}<li><a href="/claude#m{g.id}">{hm(g.ts)}</a> {g.body}</li>{/each}</ul></details>
-			{/if}
-		{/if}
-	</div>
-{/if}
 <!-- vertical graph: graph on the left, the text to its right (guy 12-16); horizontal: graph on top, text below -->
 <div class="lay" class:cols={vertical}>
 <div class="gcol">
@@ -311,9 +256,6 @@
 	@media (max-width: 800px) { .lay.cols { display: block; } .lay.cols .gcol { position: static; max-height: none; } }
 	.graph:empty { display: none; }
 	.text { margin-top: 0.5rem; }
-	.made { margin: 0.5rem 0; }
-	.made h2 { margin-top: 0; }
-	.prompt { white-space: pre-wrap; word-break: break-word; max-height: 24rem; overflow: auto; font-size: 0.85em; }
 	.dropped { opacity: 0.75; text-decoration: line-through; text-decoration-color: #999; }
 	.text :global(.changed) { background: #fff3a8; outline: 2px dashed #b80; outline-offset: 1px; }
 </style>

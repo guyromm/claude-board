@@ -1,0 +1,64 @@
+<script lang="ts">
+	// HOW A SUMMARY VERSION WAS MADE (guy 12-21, #65/37/2): /summary/<agent>/v/<N>/made, its own page (guy: a link must be
+	// a real URL that opens in a new tab, never a toggle). board's chat between the save before and this one: span,
+	// volume per kind, compactions, the prompt that led to the save, guy's messages. Admins only (api.doc_inputs).
+	import { api } from '#lib/api.svelte.ts';
+	import { page } from '$app/state';
+
+	type Inp = { from: string; to: string; first_id: number | null; last_id: number | null; rebuilt?: boolean;
+		counts: Record<string, { n: number; chars: number }>; compactions: { id: number; ts: string }[];
+		context_from: { id: number; ts: string } | null; prompt: { id: number; ts: string; kind: string; body: string } | null;
+		guy: { id: number; ts: string; body: string }[] };
+	const agent = $derived(page.params.agent ?? 'board');
+	const version = $derived(Number(page.params.version));
+	let rows = $state<{ version: number; inputs: Inp | null }[]>([]);
+	let error = $state('');
+	let loaded = $state(false);
+	$effect(() => {
+		const slug = `chat-summary-${agent}`;
+		api<{ version: number; inputs: Inp | null }[]>('/rpc/doc_inputs', { body: { slug } })
+			.then((r) => { rows = r.data; loaded = true; error = ''; })
+			.catch((e) => { error = (e as Error).message; loaded = true; });
+	});
+	const inp = $derived(rows.find((x) => x.version === version)?.inputs ?? null);
+	const versions = $derived(rows.map((x) => x.version));
+	const KIND: Record<string, string> = { guy: 'your messages', watcher: 'board notifications ([board] lines)', reply: `${agent}'s replies`,
+		compaction: 'compactions (context squeezed into a summary)', other: 'other (local commands)' };
+	const hm = (t: string) => new Date(t).toISOString().slice(5, 16).replace('T', ' ') + 'Z';
+	const kb = (c: number) => (c >= 1000 ? Math.round(c / 1000) + 'k' : String(c)) + ' chars';
+	const home = $derived(agent === 'board' ? '/summary' : `/summary/${agent}`);
+</script>
+
+<h1>How v{version} of {agent}'s summary was made</h1>
+<p class="small">
+	<a href="{home}?v={version}">v{version} itself</a>
+	{#if versions.includes(version - 1)} · <a href="/summary/{agent}/v/{version - 1}/made">◀ v{version - 1}</a>{/if}
+	{#if versions.includes(version + 1)} · <a href="/summary/{agent}/v/{version + 1}/made">v{version + 1} ▶</a>{/if}
+</p>
+{#if error}<p class="error">{error}</p>
+{:else if !loaded}<p class="muted">loading…</p>
+{:else if !inp}<p class="muted">no record for this version (only board's own summary keeps one)</p>
+{:else}
+	<p class="small muted">{agent} writes the summary itself: it edits its copy of the version before and saves it; nothing is
+		generated mechanically. Below is its chat between the save before and this one{inp.rebuilt ? ' (rebuilt from the chat log: this version predates the record)' : ''}.</p>
+	<ul>
+		<li><b>span</b>: {hm(inp.from)} → {hm(inp.to)}{#if inp.first_id} · messages <a href="/claude#m{inp.first_id}">#{inp.first_id}</a> … <a href="/claude#m{inp.last_id}">#{inp.last_id}</a>{/if}</li>
+		{#each Object.entries(inp.counts).sort((a, b) => b[1].chars - a[1].chars) as [k, c] (k)}<li><b>{c.n}</b> {KIND[k] ?? k}, {kb(c.chars)}</li>{/each}
+		<li><b>raw context</b>: {#if inp.context_from}from the compaction at <a href="/claude#m{inp.context_from.id}">{hm(inp.context_from.ts)}</a>; anything older reached {agent} only as that compaction's summary{:else}no compaction yet{/if}</li>
+	</ul>
+	{#if inp.prompt}
+		<h2>The prompt that led to this save</h2>
+		<p class="small muted">{inp.prompt.kind === 'guy' ? 'your message' : 'a board notification'}, {hm(inp.prompt.ts)} · <a href="/claude#m{inp.prompt.id}">in the chat</a></p>
+		<pre class="prompt panel">{inp.prompt.body}</pre>
+	{/if}
+	<h2>Your messages in the span <span class="muted small">({inp.guy.length})</span></h2>
+	{#if inp.guy.length}
+		<ul>{#each inp.guy as g (g.id)}<li><a href="/claude#m{g.id}">{hm(g.ts)}</a> <span class="body">{g.body}</span></li>{/each}</ul>
+	{:else}<p class="muted small">none</p>{/if}
+{/if}
+
+<style>
+	.prompt, .body { white-space: pre-wrap; word-break: break-word; }
+	.prompt { font-size: 0.9em; }
+	li { margin: 0.25rem 0; }
+</style>
