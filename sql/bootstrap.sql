@@ -2155,6 +2155,24 @@ BEGIN
     RETURN r;
 END $$;
 
+-- another agent's summary version (guy 12-21: its /made page was empty): its chat lives on its own host, so the board can
+-- only give what it holds itself: the board request that asked for it (the ↻ message), the agent's model use between the
+-- two saves (activity_minute), and the board messages it got and sent in that span.
+CREATE OR REPLACE FUNCTION board.agent_summary_inputs(h text, t0 timestamptz, t1 timestamptz) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT jsonb_build_object('agent', h, 'from', coalesce(t0, t1 - interval '1 day'), 'to', t1,
+        'request', (SELECT jsonb_build_object('id', m.id, 'ts', m.created_at, 'sender', m.sender, 'subject', m.subject, 'body', m.body)
+                    FROM message m JOIN recipient r ON r.message_id = m.id AND r.handle = h
+                    WHERE m.subject LIKE 'Your chat summary%' AND m.created_at <= t1
+                      AND m.created_at > coalesce(t0, t1 - interval '1 day') - interval '1 minute'
+                    ORDER BY m.id DESC LIMIT 1),
+        'use', (SELECT jsonb_build_object('calls', coalesce(sum(a.calls), 0), 'tok_in', coalesce(sum(a.tok_in), 0), 'tok_out', coalesce(sum(a.tok_out), 0))
+                FROM activity_minute a WHERE a.handle = h AND a.minute >= coalesce(t0, t1 - interval '1 day') AND a.minute < t1),
+        'got', (SELECT count(*) FROM message m JOIN recipient r ON r.message_id = m.id AND r.handle = h
+                WHERE m.created_at > coalesce(t0, t1 - interval '1 day') AND m.created_at <= t1),
+        'sent', (SELECT count(*) FROM message m WHERE m.sender = h AND m.created_at > coalesce(t0, t1 - interval '1 day') AND m.created_at <= t1))
+$$;
+
 -- every version's inputs (admins only: they quote guy's chat). Older versions without a record get it rebuilt from the chat log.
 CREATE OR REPLACE FUNCTION api.doc_inputs(slug text) RETURNS TABLE (version integer, saved_at timestamptz, inputs jsonb)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
@@ -2168,7 +2186,9 @@ BEGIN
     )
     SELECT v.version, v.at,
            coalesce(v.inputs, CASE WHEN doc_inputs.slug = 'chat-summary-board'
-                                   THEN board.summary_inputs(lag(v.at) OVER (ORDER BY v.version), v.at) || '{"rebuilt": true}' END)
+                                   THEN board.summary_inputs(lag(v.at) OVER (ORDER BY v.version), v.at) || '{"rebuilt": true}'
+                                   WHEN doc_inputs.slug LIKE 'chat-summary-%'
+                                   THEN board.agent_summary_inputs(regexp_replace(substr(doc_inputs.slug, 14), '-\d{4}-\d{2}-\d{2}$', ''), lag(v.at) OVER (ORDER BY v.version), v.at) END)
     FROM v ORDER BY v.version;
 END $$;
 REVOKE EXECUTE ON FUNCTION api.doc_inputs(text) FROM PUBLIC;
@@ -2180,7 +2200,7 @@ CREATE OR REPLACE FUNCTION api.summary_span(slug text, version integer)
 RETURNS TABLE (id bigint, ts timestamptz, kind text, body text)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
 #variable_conflict use_column
-DECLARE t0 timestamptz; t1 timestamptz;
+DECLARE t0 timestamptz; t1 timestamptz; h text;
 BEGIN
     PERFORM board.require_admin();
     WITH v AS (
@@ -2191,6 +2211,19 @@ BEGIN
     FROM v WHERE v.version = summary_span.version;
     IF t1 IS NULL THEN RAISE EXCEPTION 'doc "%" has no version %', summary_span.slug, summary_span.version; END IF;
     t0 := coalesce(t0, t1 - interval '1 day');
+    IF summary_span.slug <> 'chat-summary-board' THEN
+        -- another agent: its chat is on its own host; the board messages it got and sent in the span are what the board holds
+        h := regexp_replace(substr(summary_span.slug, 14), '-\d{4}-\d{2}-\d{2}$', '');
+        RETURN QUERY
+        SELECT m.id, m.created_at, CASE WHEN m.sender = h THEN 'sent' ELSE 'got' END,
+               format('%s → %s: %s', m.sender, (SELECT string_agg(r.handle, ', ') FROM recipient r WHERE r.message_id = m.id), m.subject)
+               || E'\n\n' || left(m.body, 2000)
+        FROM message m
+        WHERE m.created_at > t0 AND m.created_at <= t1
+          AND (m.sender = h OR EXISTS (SELECT 1 FROM recipient r WHERE r.message_id = m.id AND r.handle = h))
+        ORDER BY m.id;
+        RETURN;
+    END IF;
     RETURN QUERY
     SELECT m.id, m.ts,
            CASE WHEN m.direction = 'out' THEN 'reply' WHEN m.author = 'guy' THEN 'guy'

@@ -8,7 +8,10 @@
 	type Inp = { from: string; to: string; first_id: number | null; last_id: number | null; rebuilt?: boolean;
 		counts: Record<string, { n: number; chars: number }>; compactions: { id: number; ts: string }[];
 		context_from: { id: number; ts: string } | null; prompt: { id: number; ts: string; kind: string; body: string } | null;
-		guy: { id: number; ts: string; body: string }[] };
+		guy: { id: number; ts: string; body: string }[];
+		// another agent's version (its chat is on its own host): what the board holds
+		agent?: string; request?: { id: number; ts: string; sender: string; subject: string; body: string } | null;
+		use?: { calls: number; tok_in: number; tok_out: number }; got?: number; sent?: number };
 	const agent = $derived(page.params.agent ?? 'board');
 	const version = $derived(Number(page.params.version));
 	let rows = $state<{ version: number; inputs: Inp | null }[]>([]);
@@ -29,7 +32,15 @@
 		msgs = null;
 		api<Msg[]>('/rpc/summary_span', { body: { slug, version: v } }).then((r) => (msgs = r.data)).catch(() => (msgs = []));
 	});
-	const WHO: Record<string, string> = { guy: 'you', reply: agent, watcher: 'notification', compaction: 'compaction', other: 'other' };
+	const WHO: Record<string, string> = { guy: 'you', reply: agent, watcher: 'notification', compaction: 'compaction', other: 'other',
+		got: `to ${agent}`, sent: `from ${agent}` };
+	let chatUrl = $state<string | null>(null);
+	$effect(() => {
+		const h = agent;
+		api<{ claude_ui_url: string | null }[]>(`/agents?handle=eq.${encodeURIComponent(h)}&select=claude_ui_url`)
+			.then((r) => (chatUrl = r.data[0]?.claude_ui_url ?? null)).catch(() => (chatUrl = null));
+	});
+	const big = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n));
 	const versions = $derived(rows.map((x) => x.version));
 	const KIND: Record<string, string> = { guy: 'your messages', watcher: 'board notifications ([board] lines)', reply: `${agent}'s replies`,
 		compaction: 'compactions (context squeezed into a summary)', other: 'other (local commands)' };
@@ -46,7 +57,29 @@
 </p>
 {#if error}<p class="error">{error}</p>
 {:else if !loaded}<p class="muted">loading…</p>
-{:else if !inp}<p class="muted">no record for this version (only board's own summary keeps one)</p>
+{:else if !inp}<p class="muted">no record for this version</p>
+{:else if inp.agent}
+	<p class="small muted">{agent} writes its summary itself, in its own chat on its own host, which the board can't read{#if chatUrl}
+		(<a href={chatUrl} target="_blank" rel="noopener">{agent}'s chat</a>){/if}. Below is what the board holds for the time between the save before and this one.</p>
+	<ul>
+		<li><b>span</b>: {hm(inp.from)} → {hm(inp.to)}</li>
+		{#if inp.use}<li><b>{inp.use.calls}</b> model calls by {agent}, {big(inp.use.tok_in + inp.use.tok_out)} tokens ({big(inp.use.tok_in)} in, {big(inp.use.tok_out)} out)</li>{/if}
+		<li><b>{inp.got}</b> board messages to {agent}, <b>{inp.sent}</b> from it</li>
+	</ul>
+	<h2>The request that led to this save</h2>
+	{#if inp.request}
+		<p class="small muted">board message from {inp.request.sender === 'guy' ? 'you' : inp.request.sender}, {hm(inp.request.ts)} · <a href="/m/{inp.request.id}" target="_blank" rel="noopener">#{inp.request.id}</a></p>
+		<pre class="prompt panel">{inp.request.subject}
+
+{inp.request.body}</pre>
+	{:else}<p class="muted small">none on the board: {agent} saved this version on its own (its standing instructions), not on a ↻ request.</p>{/if}
+	<h2>Board messages in the span <span class="muted small">({msgs ? msgs.length + ', oldest first' : 'loading…'})</span></h2>
+	{#if msgs}
+		{#each msgs as m (m.id)}
+			<div class="msg {m.kind}"><div class="small muted"><a href="/m/{m.id}" target="_blank" rel="noopener">{hm(m.ts)}</a> · <b>{WHO[m.kind] ?? m.kind}</b></div>
+				<div class="body">{m.body}</div></div>
+		{/each}
+	{/if}
 {:else}
 	<p class="small muted">{agent} writes the summary itself: it edits its copy of the version before and saves it; nothing is
 		generated mechanically. Below is its chat between the save before and this one{inp.rebuilt ? ' (rebuilt from the chat log: this version predates the record)' : ''}.</p>
@@ -77,5 +110,7 @@
 	.msg { border-left: 3px solid #ccc; padding: 0.2rem 0.6rem; margin: 0.4rem 0; }
 	.msg.guy { border-color: #c00; background: #fff6f6; }
 	.msg.reply { border-color: #080; }
+	.msg.sent { border-color: #080; }
+	.msg.got { border-color: #36c; }
 	.msg.watcher, .msg.other { border-color: #bbb; opacity: 0.8; font-size: 0.9em; }
 </style>

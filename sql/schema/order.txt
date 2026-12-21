@@ -92,6 +92,7 @@ api.watch_sync.text,.text,.integer,.text,.text,.boolean.FUNCTION.sql
 api.whoami.FUNCTION.sql
 board.activity_painted.timestamp.with.time.zone,.timestamp.with.time.zone,.text.FUNCTION.sql
 board.activity_target.text,.timestamp.with.time.zone.FUNCTION.sql
+board.agent_summary_inputs.text,.timestamp.with.time.zone,.timestamp.with.time.zone.FUNCTION.sql
 board.auth_handle.json.FUNCTION.sql
 board.auto_compact.FUNCTION.sql
 board.b64url.bytea.FUNCTION.sql
@@ -562,6 +563,7 @@ api.FUNCTION.watch_sync.session_state.text,.session_detail.text,.version.integer
 api.FUNCTION.whoami.ACL.sql
 board.FUNCTION.activity_painted.since.timestamp.with.time.zone,.until.timestamp.with.time.zone,.who.text.ACL.sql
 board.FUNCTION.activity_target.ref.text,.at.timestamp.with.time.zone.ACL.sql
+board.FUNCTION.agent_summary_inputs.h.text,.t0.timestamp.with.time.zone,.t1.timestamp.with.time.zone.ACL.sql
 board.FUNCTION.auth_handle.c.json.ACL.sql
 board.FUNCTION.auto_compact.ACL.sql
 board.FUNCTION.b64url.b.bytea.ACL.sql
