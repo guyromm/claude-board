@@ -2248,9 +2248,11 @@ DECLARE d0 date := (now() AT TIME ZONE 'UTC')::date - (least(greatest(coalesce(s
 BEGIN
     PERFORM board.require_admin();
     RETURN QUERY
+    -- a live doc stands for a day only when its window is one day (board); the others' live docs cover their last 7
+    -- days (guy 12-21: slownews's 17..21 Dec summary sat in the 21st's cell), so their days show only day docs
     WITH live AS (
-        SELECT d.* FROM doc d WHERE d.slug LIKE 'chat-summary-%' AND d.slug !~ '^chat-summary-\d{4}-\d{2}-\d{2}'
-          AND d.slug !~ '-\d{4}-\d{2}-\d{2}$'
+        SELECT d.* FROM doc d JOIN agent ag ON ag.handle = substr(d.slug, 14) AND ag.summary_days = 1
+        WHERE d.slug LIKE 'chat-summary-%'
     ), sv AS (
         SELECT substr(d.slug, 14) AS h, x.version, x.saved_at AS at FROM live d JOIN doc_version x ON x.doc_id = d.id
         UNION ALL
@@ -2275,6 +2277,35 @@ BEGIN
 END $$;
 REVOKE EXECUTE ON FUNCTION api.summary_grid(integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION api.summary_grid(integer) TO board_agent, board_admin;
+
+-- /summaries/weeks (guy 12-21): the same per ISO week (Monday..Sunday UTC, 'weeks of the year' so they line up in a table):
+-- model calls and tokens that week, and the current version of the week's own doc chat-summary-<agent>-<IYYY>-W<IW>
+-- (made on request with ↻). week = its Monday. Admins only.
+CREATE OR REPLACE FUNCTION api.summary_weeks(weeks integer DEFAULT 12)
+RETURNS TABLE (handle text, week date, label text, calls bigint, tokens bigint, week_version integer)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+#variable_conflict use_column
+DECLARE w0 date := date_trunc('week', now() AT TIME ZONE 'UTC')::date - 7 * (least(greatest(coalesce(summary_weeks.weeks, 12), 1), 104) - 1);
+BEGIN
+    PERFORM board.require_admin();
+    RETURN QUERY
+    WITH a AS (
+        SELECT m.handle AS h, date_trunc('week', m.minute AT TIME ZONE 'UTC')::date AS wk,
+               sum(m.calls)::bigint AS c, sum(m.tok_in + m.tok_out)::bigint AS t
+        FROM activity_minute m WHERE m.minute >= w0 GROUP BY 1, 2
+    ), wd AS (
+        SELECT x[1] AS h, to_date(x[2] || '-' || x[3] || '-1', 'IYYY-IW-ID') AS wk, d.version AS v
+        FROM doc d, regexp_match(d.slug, '^chat-summary-(.+)-(\d{4})-W(\d{2})$') x
+        WHERE d.slug ~ '^chat-summary-.+-\d{4}-W\d{2}$'
+    ), k AS (
+        SELECT h, wk FROM a UNION SELECT h, wk FROM wd WHERE wk >= w0
+    )
+    SELECT k.h, k.wk, to_char(k.wk, 'IYYY-"W"IW'), coalesce(a.c, 0), coalesce(a.t, 0), wd.v
+    FROM k LEFT JOIN a ON a.h = k.h AND a.wk = k.wk LEFT JOIN wd ON wd.h = k.h AND wd.wk = k.wk
+    ORDER BY 1, 2;
+END $$;
+REVOKE EXECUTE ON FUNCTION api.summary_weeks(integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION api.summary_weeks(integer) TO board_agent, board_admin;
 
 CREATE OR REPLACE FUNCTION api.doc_list() RETURNS api."text/plain"
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$

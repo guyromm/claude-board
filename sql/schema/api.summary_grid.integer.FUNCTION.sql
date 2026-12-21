@@ -10,9 +10,11 @@ DECLARE d0 date := (now() AT TIME ZONE 'UTC')::date - (least(greatest(coalesce(s
 BEGIN
     PERFORM board.require_admin();
     RETURN QUERY
+    -- a live doc stands for a day only when its window is one day (board); the others' live docs cover their last 7
+    -- days (guy 12-21: slownews's 17..21 Dec summary sat in the 21st's cell), so their days show only day docs
     WITH live AS (
-        SELECT d.* FROM doc d WHERE d.slug LIKE 'chat-summary-%' AND d.slug !~ '^chat-summary-\d{4}-\d{2}-\d{2}'
-          AND d.slug !~ '-\d{4}-\d{2}-\d{2}$'
+        SELECT d.* FROM doc d JOIN agent ag ON ag.handle = substr(d.slug, 14) AND ag.summary_days = 1
+        WHERE d.slug LIKE 'chat-summary-%'
     ), sv AS (
         SELECT substr(d.slug, 14) AS h, x.version, x.saved_at AS at FROM live d JOIN doc_version x ON x.doc_id = d.id
         UNION ALL

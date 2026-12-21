@@ -1,0 +1,162 @@
+<script lang="ts">
+	// The summaries heatmap (guy 12-21, #65/37/3), by UTC DAY (/summaries) or by ISO WEEK (/summaries/weeks: Monday..Sunday,
+	// weeks of the year so they line up in a table). A cell's colour = the agent's model calls in that period
+	// (board.activity_minute: how much exchange there was to summarize). Links: "vN" = board's live doc saved that day (its
+	// window is one day, so it is a day's summary); "day vN" / "week vN" = the period's own doc chat-summary-<agent>-<period>,
+	// made on request with ↻ (a board message to that agent). Other agents' live docs cover a rolling 7 days and so sit in
+	// no cell; they open from the agent name. Every column sorts, multi-key, kept in the URL (?sort=). Admins only.
+	import { api } from '#lib/api.svelte.ts';
+	import { page } from '$app/state';
+	import { replaceState } from '$app/navigation';
+	import { requestSummary, isoWeek, utcToday, shiftDay, periodLabel, weekMonday } from '#lib/summaryRequest.ts';
+
+	let { unit }: { unit: 'day' | 'week' } = $props();
+	type Cell = { handle: string; p: string; calls: number; tokens: number; version: number | null; saves: number; own: number | null };
+	const N = $derived(unit === 'day' ? 14 : 12);
+	let cells = $state<Cell[]>([]);
+	let error = $state('');
+	$effect(() => {
+		const u = unit;
+		if (u === 'day')
+			api<{ handle: string; day: string; calls: number; tokens: number; version: number | null; saves: number; day_version: number | null }[]>('/rpc/summary_grid', { body: { days: 14 } })
+				.then((r) => (cells = r.data.map((c) => ({ handle: c.handle, p: c.day, calls: Number(c.calls), tokens: Number(c.tokens), version: c.version, saves: c.saves, own: c.day_version }))))
+				.catch((e) => (error = e.message));
+		else
+			api<{ handle: string; label: string; calls: number; tokens: number; week_version: number | null }[]>('/rpc/summary_weeks', { body: { weeks: 12 } })
+				.then((r) => (cells = r.data.map((c) => ({ handle: c.handle, p: c.label, calls: Number(c.calls), tokens: Number(c.tokens), version: null, saves: 0, own: c.week_version }))))
+				.catch((e) => (error = e.message));
+	});
+
+	const periods = $derived.by(() => {
+		const out: string[] = [];
+		const t = utcToday();
+		if (unit === 'day') for (let i = N - 1; i >= 0; i--) out.push(shiftDay(t, -i));
+		else { const m = weekMonday(isoWeek(t)); for (let i = N - 1; i >= 0; i--) out.push(isoWeek(shiftDay(m, -7 * i))); }
+		return out;
+	});
+	type Row = { handle: string; by: Record<string, Cell>; calls: number; tokens: number; saves: number; last: string };
+	const rows = $derived.by(() => {
+		const m = new Map<string, Row>();
+		for (const c of cells) {
+			const r = m.get(c.handle) ?? { handle: c.handle, by: {}, calls: 0, tokens: 0, saves: 0, last: '' };
+			r.by[c.p] = c; r.calls += c.calls; r.tokens += c.tokens; r.saves += c.saves;
+			if ((c.version != null || c.own != null) && c.p > r.last) r.last = c.p;
+			m.set(c.handle, r);
+		}
+		return [...m.values()];
+	});
+	const max = $derived(Math.max(1, ...cells.map((c) => c.calls)));
+	const has = (c?: Cell) => c != null && (c.version != null || c.own != null);
+	// heat: sqrt scale so small agents still show; a period without a summary stays uncoloured (its calls shown greyed)
+	const bg = (c?: Cell) => (has(c) ? `rgba(200, 60, 0, ${(0.08 + 0.72 * Math.sqrt(c!.calls / max)).toFixed(2)})` : '');
+
+	// sorting: keys = agent, calls, tokens, saves, last, or a period (p:<period>, by that period's calls)
+	type S = { k: string; desc: boolean };
+	const DEFAULT: S[] = [{ k: 'calls', desc: true }];
+	const parse = (x: string | null): S[] | null => x ? x.split(',').map((q) => { const i = q.lastIndexOf('.'); return { k: q.slice(0, i).replace(/^d:/, 'p:'), desc: q.slice(i + 1) === 'd' }; }) : null;
+	let sorts = $state<S[]>(parse(page.url.searchParams.get('sort')) ?? DEFAULT);
+	let touched = $state(!!page.url.searchParams.get('sort'));
+	$effect(() => {
+		const u = new URL(location.href);
+		if (touched) u.searchParams.set('sort', sorts.map((s) => `${s.k}.${s.desc ? 'd' : 'a'}`).join(',')); else u.searchParams.delete('sort');
+		replaceState(u.pathname + u.search, {});
+	});
+	const val = (r: Row, k: string): string | number =>
+		k === 'agent' ? r.handle : k === 'calls' ? r.calls : k === 'tokens' ? r.tokens : k === 'saves' ? r.saves : k === 'last' ? r.last : (r.by[k.slice(2)]?.calls ?? 0);
+	const natural = (k: string) => k !== 'agent';
+	const sorted = $derived([...rows].sort((a, b) => {
+		for (const { k, desc } of sorts) {
+			const x = val(a, k), y = val(b, k);
+			const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
+			if (c) return desc ? -c : c;
+		}
+		return a.handle.localeCompare(b.handle);
+	}));
+	function sortBy(k: string) {
+		const i = sorts.findIndex((x) => x.k === k);
+		if (!touched) { sorts = [{ k, desc: natural(k) }]; touched = true; }
+		else if (i >= 0) sorts = sorts.map((x) => (x.k === k ? { ...x, desc: !x.desc } : x));
+		else sorts = [...sorts, { k, desc: natural(k) }];
+	}
+	function reset() { sorts = DEFAULT; touched = false; }
+	const mark = (k: string) => { const i = sorts.findIndex((x) => x.k === k); return i < 0 ? '' : ` ${sorts.length > 1 ? i + 1 : ''}${sorts[i].desc ? '▾' : '▴'}`; };
+	const head = (p: string) => (unit === 'day' ? p.slice(5) : p.slice(5));
+	const name = (k: string) => (k.startsWith('p:') ? head(k.slice(2)) : ({ agent: 'agent', calls: 'model calls', tokens: 'tokens', saves: 'live saves', last: 'last summary' } as Record<string, string>)[k] ?? k);
+	const fmt = (n: number) => {
+		for (const [d, u] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'k']] as const) if (n >= d) return (n / d).toFixed(1).replace(/\.0$/, '') + u;
+		return String(n);
+	};
+	let sent = $state<Record<string, number>>({});
+	let sending = $state('');
+	async function regen(h: string, p: string, had: boolean) {
+		const key = h + ' ' + p;
+		sending = key;
+		try { const id = await requestSummary(h, p, had); if (id) sent = { ...sent, [key]: id }; }
+		catch (e) { error = (e as Error).message; }
+		sending = '';
+	}
+</script>
+
+<div class="head">
+	<h1>Summaries by agent and {unit}</h1>
+	<span class="tabs">{#if unit === 'day'}<b>by day</b> · <a href="/summaries/weeks">by week</a>{:else}<a href="/summaries">by day</a> · <b>by week</b>{/if}</span>
+</div>
+<p class="small muted">Each cell is one {unit === 'day' ? 'UTC day' : 'week of the year (Monday to Sunday, UTC)'}. Its colour is how much the agent
+	exchanged in it (model calls): darker = more conversation. Greyed numbers: activity with no summary of that {unit}.
+	{#if unit === 'day'}<b>vN</b> = board's live summary as saved that day (board's window is one day).{/if}
+	<b>{unit} vN</b> = a summary of exactly that {unit}, made on request: ↻ asks the agent for it (a board message; it costs that agent a model run).
+	Other agents' live summaries cover their last 7 days, so they sit in no cell: the agent's name opens them.
+	"model calls" and "tokens" are ALL of the agent's model use over the {N} {unit}s shown, not the cost of making summaries.</p>
+<p class="small muted">Sorted by <b>{sorts.map((x) => name(x.k) + (x.desc ? ' ↓' : ' ↑')).join(', then ')}</b>{#if touched} · <button class="linkish" onclick={reset}>reset</button>{/if}.
+	Click headers to sort; more headers add sort keys; click again to flip.</p>
+{#if error}<p class="error">{error}</p>{/if}
+<div class="wrap">
+<table>
+	<thead><tr>
+		<th><button class="sort" onclick={() => sortBy('agent')}>agent{mark('agent')}</button></th>
+		{#each periods as p (p)}<th class="day"><button class="sort" title={periodLabel(p)} onclick={() => sortBy('p:' + p)}>{head(p)}{mark('p:' + p)}</button></th>{/each}
+		<th><button class="sort" onclick={() => sortBy('calls')}>model calls{mark('calls')}</button></th>
+		<th><button class="sort" onclick={() => sortBy('tokens')} title="input (incl. cache reads) + output tokens over the {N} {unit}s">tokens{mark('tokens')}</button></th>
+		{#if unit === 'day'}<th><button class="sort" onclick={() => sortBy('saves')} title="saves of the live summary (board's only: its window is one day)">live saves{mark('saves')}</button></th>{/if}
+		<th><button class="sort" onclick={() => sortBy('last')}>last summary{mark('last')}</button></th>
+	</tr></thead>
+	<tbody>
+		{#each sorted as r (r.handle)}
+			<tr>
+				<td><a href={r.handle === 'board' ? '/summary' : `/summary/${r.handle}`} title="{r.handle}'s live summary (its rolling window)">{r.handle}</a></td>
+				{#each periods as p (p)}
+					{@const c = r.by[p]}
+					<td class="cell" style:background={bg(c)} title="{r.handle} {periodLabel(p)}: {c ? c.calls + ' calls, ' + fmt(c.tokens) + ' tokens' : 'no activity'}{c?.version != null ? `, ${c.saves} save(s), last v${c.version}` : ''}">
+						{#if c?.version != null}<a href="/summary/{r.handle}/v/{c.version}">v{c.version}<span class="n">{fmt(c.calls)}</span></a>
+						{:else if c && c.calls}<span class="n" class:muted={c.own == null}>{fmt(c.calls)}</span>{/if}
+						{#if c?.own != null}<a class="day" href="/summary/{r.handle}-{p}/v/{c.own}" title="summary of {periodLabel(p)} made on request">{unit} v{c.own}</a>{/if}
+						{#if sent[r.handle + ' ' + p]}<a class="sent" href="/m/{sent[r.handle + ' ' + p]}" title="request sent">sent</a>
+						{:else if c && c.calls}<button class="regen" disabled={sending === r.handle + ' ' + p} title="ask {r.handle} to {c.own != null ? 're' : ''}generate its summary of {periodLabel(p)}" onclick={() => regen(r.handle, p, c.own != null)}>↻</button>{/if}
+					</td>
+				{/each}
+				<td class="num">{fmt(r.calls)}</td>
+				<td class="num">{fmt(r.tokens)}</td>
+				{#if unit === 'day'}<td class="num">{r.saves}</td>{/if}
+				<td>{r.last ? r.last.slice(5) : ''}</td>
+			</tr>
+		{/each}
+	</tbody>
+</table>
+</div>
+
+<style>
+	.head { display: flex; flex-wrap: wrap; gap: 0.8rem; align-items: baseline; }
+	.tabs { font-size: 0.95em; }
+	.wrap { overflow-x: auto; }
+	table { border-collapse: collapse; width: 100%; }
+	th, td { padding: 0.2rem 0.35rem; border-bottom: 1px solid #eee; white-space: nowrap; }
+	th.day, td.cell { text-align: center; min-width: 3.2rem; }
+	td.cell a { display: block; text-decoration: none; font-weight: 600; }
+	.n { display: block; font-size: 0.75em; font-weight: 400; }
+	.num { text-align: right; }
+	td.cell a.day, td.cell a.sent { font-size: 0.75em; font-weight: 400; }
+	button.regen { background: none; border: 0; padding: 0; cursor: pointer; color: var(--accent); font-size: 0.8em; opacity: 0.6; }
+	button.regen:hover { opacity: 1; }
+	button.sort { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; cursor: pointer; color: inherit; }
+	button.linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; font: inherit; }
+</style>

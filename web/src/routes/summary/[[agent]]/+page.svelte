@@ -17,7 +17,7 @@
 	import { marked } from 'marked';
 	import { makeLabeler, groupByProject } from '#lib/taskLabel.ts';
 	import type { Task, SystemInfo } from '#lib/api.svelte.ts';
-	import { requestSummary, shiftDay, splitDayAgent, utcToday } from '#lib/summaryRequest.ts';
+	import { requestSummary, shiftDay, shiftWeek, splitPeriodAgent, utcToday, thisWeek, periodLabel } from '#lib/summaryRequest.ts';
 
 	type Sess = { slug: string; title: string; created_at: string; updated_at: string };
 	type Ver = { version: number; body: string; at: string; by: string };
@@ -29,7 +29,7 @@
 	// board's past daily sessions (before the per-agent docs)
 	const sessions = $derived(agent === 'board' ? all.filter((x) => DATED.test(x.slug)) : []);
 	// every agent with a summary, for the picker
-	const agents = $derived([...new Set(all.filter((x) => !DATED.test(x.slug) && !/-\d{4}-\d{2}-\d{2}$/.test(x.slug)).map((x) => x.slug.slice('chat-summary-'.length)))].sort());
+	const agents = $derived([...new Set(all.filter((x) => !DATED.test(x.slug) && !/-\d{4}-(\d{2}-\d{2}|W\d{2})$/.test(x.slug)).map((x) => x.slug.slice('chat-summary-'.length)))].sort());
 	let pickedSlug = $state(page.url.searchParams.get('s'));
 	const SLUG = $derived(pickedSlug ?? `chat-summary-${agent}`);
 	const live = $derived(!pickedSlug);
@@ -107,18 +107,26 @@
 		return split(prev.body).text.split('\n').map((l) => l.trim()).filter((l) => /^[-*]\s/.test(l) && !now.has(l));
 	});
 	const latest = $derived(idx === vers.length - 1);
-	// DAYS (guy 12-21): the UTC day the shown summary covers (a day doc '<h>-<day>': that day; else the day it was saved),
-	// with ◀ ▶ links to the agent's summary of the day before/after (/summary/<h>/d/<day>) and ↻ to ask for it again
+	// PERIODS (guy 12-21): the UTC day or ISO week the shown summary covers: a period doc '<h>-<day>' / '<h>-<YYYY-Www>'
+	// covers that period; board's live doc (window 1 day) covers the day it was saved; another agent's live doc covers its
+	// rolling last N days, so it gets no ◀ ▶ (guy 12-21: slownews's 17..21 Dec summary was shown as the 21st's).
+	// ◀ ▶ step to /summary/<h>/d/<day> or /w/<week>; ↻ asks for the period again.
 	const dayOf = $derived.by(() => {
-		const s = splitDayAgent(agent);
-		return { h: s.h, day: s.day ?? (shown ? new Date(shown.at).toISOString().slice(0, 10) : '') };
+		const s = splitPeriodAgent(agent);
+		if (s.day || s.week) return { h: s.h, unit: (s.week ? 'week' : 'day') as 'day' | 'week', p: (s.week ?? s.day) as string };
+		if (summaryDays === 1 && shown) return { h: s.h, unit: 'day' as const, p: new Date(shown.at).toISOString().slice(0, 10) };
+		return { h: s.h, unit: null, p: '' };
 	});
+	const pPrev = $derived(dayOf.unit === 'week' ? shiftWeek(dayOf.p, -1) : dayOf.unit === 'day' ? shiftDay(dayOf.p, -1) : '');
+	const pNext = $derived(dayOf.unit === 'week' ? shiftWeek(dayOf.p, 1) : dayOf.unit === 'day' ? shiftDay(dayOf.p, 1) : '');
+	const pLast = $derived(dayOf.unit === 'week' ? thisWeek() : utcToday());
+	const pSeg = $derived(dayOf.unit === 'week' ? 'w' : 'd');
 	let regenSent = $state<number | null>(null);
 	let regenBusy = $state(false);
-	$effect(() => { void dayOf.day; void dayOf.h; regenSent = null; });
+	$effect(() => { void dayOf.p; void dayOf.h; regenSent = null; });
 	async function regen() {
 		regenBusy = true;
-		try { regenSent = await requestSummary(dayOf.h, dayOf.day, true); } catch (e) { error = (e as Error).message; }
+		try { regenSent = await requestSummary(dayOf.h, dayOf.p, true); } catch (e) { error = (e as Error).message; }
 		regenBusy = false;
 	}
 	// HOW EACH VERSION WAS MADE (guy 12-21, #65/37/2): its own page, /summary/<agent>/v/<N>/made (a real link)
@@ -247,15 +255,19 @@
 			<button onclick={() => go(idx + 1)} disabled={latest} title="next version">▶</button>
 			<button onclick={() => go(vers.length - 1)} disabled={latest} title="latest version">⏭</button>
 		</span>
-		{#if dayOf.day}
-			<span class="nav" title="the day this summary covers (UTC): step to {dayOf.h}'s summary of the day before or after">
-				<a href="/summary/{dayOf.h}/d/{shiftDay(dayOf.day, -1)}">◀ {shiftDay(dayOf.day, -1).slice(5)}</a>
-				<b>{dayOf.day}</b>
-				{#if dayOf.day < utcToday()}<a href="/summary/{dayOf.h}/d/{shiftDay(dayOf.day, 1)}">{shiftDay(dayOf.day, 1).slice(5)} ▶</a>{/if}
+		{#if dayOf.unit}
+			<span class="nav" title="the {dayOf.unit} this summary covers (UTC): step to {dayOf.h}'s summary of the {dayOf.unit} before or after">
+				<a href="/summary/{dayOf.h}/{pSeg}/{pPrev}">◀ {pPrev.slice(5)}</a>
+				<b title={periodLabel(dayOf.p)}>{dayOf.p}</b>
+				{#if dayOf.p < pLast}<a href="/summary/{dayOf.h}/{pSeg}/{pNext}">{pNext.slice(5)} ▶</a>{/if}
 				{#if session.current?.is_admin}
 					{#if regenSent}<a href="/m/{regenSent}" title="request sent">asked</a>
-					{:else}<button onclick={regen} disabled={regenBusy} title="ask {dayOf.h} to regenerate its summary of {dayOf.day}">↻</button>{/if}
+					{:else}<button onclick={regen} disabled={regenBusy} title="ask {dayOf.h} to regenerate its summary of {periodLabel(dayOf.p)}">↻</button>{/if}
 				{/if}
+			</span>
+		{:else if summaryDays}
+			<span class="nav small" title="this live summary covers {agent}'s last {summaryDays} days, not one day or week">
+				rolling, last {summaryDays} days · <a href="/summary/{dayOf.h}/d/{utcToday()}">today only</a> · <a href="/summary/{dayOf.h}/w/{thisWeek()}">this week ({thisWeek().slice(5)})</a>
 			</span>
 		{/if}
 		<span class="nav" title="graph layout">

@@ -68,6 +68,7 @@ api.summaries.boolean,.integer.FUNCTION.sql
 api.summarize.bigint,.text,.text,.boolean,.text,.bigint.FUNCTION.sql
 api.summary_grid.integer.FUNCTION.sql
 api.summary_span.text,.integer.FUNCTION.sql
+api.summary_weeks.integer.FUNCTION.sql
 api.system_api_spec.text,.text.FUNCTION.sql
 api.system_instance.text,.text,.text,.boolean.FUNCTION.sql
 api.system_save.text,.text,.text,.text,.text,.text.FUNCTION.sql
@@ -539,6 +540,7 @@ api.FUNCTION.summaries.pending.boolean,.lim.integer.ACL.sql
 api.FUNCTION.summarize.id.bigint,.status.text,.summary.text,.needs_human.boolean,.human_reason.text,.through.bigint.ACL.sql
 api.FUNCTION.summary_grid.days.integer.ACL.sql
 api.FUNCTION.summary_span.slug.text,.version.integer.ACL.sql
+api.FUNCTION.summary_weeks.weeks.integer.ACL.sql
 api.FUNCTION.system_api_spec.slug.text,.url.text.ACL.sql
 api.FUNCTION.system_instance.system.text,.agent.text,.label.text,.remove.boolean.ACL.sql
 api.FUNCTION.system_save.slug.text,.name.text,.kind.text,.owner.text,.repo.text,.description.text.ACL.sql
