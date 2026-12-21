@@ -47,6 +47,21 @@
 			if (summaryDays != null && !page.url.searchParams.has('w')) win = summaryDays;
 		}).catch(() => {});
 	});
+	// NO ROLLING SUMMARY FOR OTHER AGENTS (guy 12-21: "maybe we don't need the rolling one if we have week of year
+	// summary rigid table"): /summary/<agent> opens that agent's newest day or week summary; with none, this week's page
+	// (which offers ↻). board keeps its live doc: its window is one day, so it is today's summary. The old rolling versions
+	// stay reachable at /summary/<agent>/v/N and as a doc.
+	$effect(() => {
+		const a = agent, d = summaryDays;
+		if (a === 'board' || d == null || d === 1 || page.params.version || pickedSlug) return;
+		if (splitPeriodAgent(a).day || splitPeriodAgent(a).week) return;
+		api<{ slug: string }[]>(`/docs?slug=like.chat-summary-${encodeURIComponent(a)}-*&select=slug&order=updated_at.desc`).then((r) => {
+			const esc = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+			const re = new RegExp(`^chat-summary-${esc}-(\\d{4}-\\d{2}-\\d{2}|\\d{4}-W\\d{2})$`);
+			const hit = r.data.find((x) => re.test(x.slug));
+			goto(hit ? `/summary/${hit.slug.slice('chat-summary-'.length)}` : `/summary/${a}/w/${thisWeek()}`, { replaceState: true });
+		}).catch(() => {});
+	});
 	async function setDays(d: number) {
 		daysNote = 'saving…';
 		try {

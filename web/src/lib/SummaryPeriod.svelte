@@ -60,7 +60,7 @@
 		<b>{p}</b>
 		{#if p < last}<a href="/summary/{h}/{seg}/{next}" title="the {unit} after">{short(next)} ▶</a>{/if}
 	</span>
-	<a class="small" href={base(h)}>{h}'s live summary</a>
+	{#if h === 'board'}<a class="small" href={base(h)}>board's live summary</a>{/if}
 </div>
 {#if phase === 'looking'}<p class="muted">looking for {h}'s summary of {p}…</p>
 {:else if phase === 'error'}<p class="error">{error}</p>
