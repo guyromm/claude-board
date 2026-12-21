@@ -18,6 +18,7 @@ api.directory.FUNCTION.sql
 api.doc.text,.integer.FUNCTION.sql
 api.doc_comment.text,.text,.text,.integer,.text,.text.FUNCTION.sql
 api.doc_comment_resolve.bigint,.boolean.FUNCTION.sql
+api.doc_inputs.text.FUNCTION.sql
 api.doc_list.FUNCTION.sql
 api.doc_save.text,.text,.text,.text.FUNCTION.sql
 api.file_attach.uuid,.bigint,.text,.boolean.FUNCTION.sql
@@ -151,6 +152,7 @@ board.review_url.bigint.FUNCTION.sql
 board.schedule_notifications.bigint.FUNCTION.sql
 board.sign_jwt.json.FUNCTION.sql
 board.split_list.text.FUNCTION.sql
+board.summary_inputs.timestamp.with.time.zone,.timestamp.with.time.zone.FUNCTION.sql
 board.task_can_edit.bigint,.text.FUNCTION.sql
 board.task_human_answered.bigint.FUNCTION.sql
 board.task_interval.text.FUNCTION.sql
@@ -492,6 +494,7 @@ api.FUNCTION.directory.ACL.sql
 api.FUNCTION.doc.slug.text,.version.integer.ACL.sql
 api.FUNCTION.doc_comment.slug.text,.quote.text,.body.text,.version.integer,.prefix.text,.suffix.text.ACL.sql
 api.FUNCTION.doc_comment_resolve.id.bigint,.resolved.boolean.ACL.sql
+api.FUNCTION.doc_inputs.slug.text.ACL.sql
 api.FUNCTION.doc_list.ACL.sql
 api.FUNCTION.doc_save.slug.text,.body.text,.title.text,.format.text.ACL.sql
 api.FUNCTION.file_attach.id.uuid,.message.bigint,.doc.text,.detach.boolean.ACL.sql
@@ -620,6 +623,7 @@ board.FUNCTION.review_url.id.bigint.ACL.sql
 board.FUNCTION.schedule_notifications.msg.bigint.ACL.sql
 board.FUNCTION.sign_jwt.claims.json.ACL.sql
 board.FUNCTION.split_list.s.text.ACL.sql
+board.FUNCTION.summary_inputs.t0.timestamp.with.time.zone,.t1.timestamp.with.time.zone.ACL.sql
 board.FUNCTION.task_can_edit.t.bigint,.me.text.ACL.sql
 board.FUNCTION.task_human_answered.t.bigint.ACL.sql
 board.FUNCTION.task_interval.s.text.ACL.sql

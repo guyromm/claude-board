@@ -28,10 +28,11 @@ BEGIN
         IF d.body = doc_save.body AND d.title = left(btrim(t), 300) AND d.format = f THEN
             RETURN format('doc:%s unchanged (v%s)', s, d.version);
         END IF;
-        INSERT INTO doc_version (doc_id, version, title, format, body, saved_by, saved_at)
-        VALUES (d.id, d.version, d.title, d.format, d.body, d.updated_by, d.updated_at);
+        INSERT INTO doc_version (doc_id, version, title, format, body, saved_by, saved_at, inputs)
+        VALUES (d.id, d.version, d.title, d.format, d.body, d.updated_by, d.updated_at, d.inputs);
         UPDATE doc x SET title = left(btrim(t), 300), format = f, body = doc_save.body, version = x.version + 1,
-                         updated_by = me, updated_at = now()
+                         updated_by = me, updated_at = now(),
+                         inputs = CASE WHEN s = 'chat-summary-board' THEN board.summary_inputs(d.updated_at, now()) END
         WHERE x.id = d.id RETURNING * INTO d;
     END IF;
     RETURN format('doc:%s saved (v%s, %s, %s chars) -- %s/docs/%s', s, d.version, d.format, length(d.body),

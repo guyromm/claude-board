@@ -8,7 +8,8 @@ CREATE TABLE board.doc_version (
     format text NOT NULL,
     body text NOT NULL,
     saved_by text NOT NULL,
-    saved_at timestamp with time zone NOT NULL
+    saved_at timestamp with time zone NOT NULL,
+    inputs jsonb
 );
 
 ALTER TABLE ONLY board.doc_version FORCE ROW LEVEL SECURITY;

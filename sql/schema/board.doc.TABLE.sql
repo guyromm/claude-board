@@ -12,6 +12,7 @@ CREATE TABLE board.doc (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_by text NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    inputs jsonb,
     CONSTRAINT doc_body_check CHECK ((length(body) <= 2000000)),
     CONSTRAINT doc_format_check CHECK ((format = ANY (ARRAY['org'::text, 'md'::text]))),
     CONSTRAINT doc_slug_check CHECK ((slug ~ '^[a-z0-9][a-z0-9-]{1,79}$'::text)),

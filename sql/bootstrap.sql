@@ -182,6 +182,10 @@ CREATE TABLE IF NOT EXISTS board.doc_version (
     saved_at timestamptz NOT NULL,
     PRIMARY KEY (doc_id, version)
 );
+-- what made a version (guy 12-21, #65/37/2): for chat summaries (chat-summary-board), the chat span since the save before,
+-- its volume, compactions, and the prompt that led to the save; filled by api.doc_save, read via api.doc_inputs (admins)
+ALTER TABLE board.doc ADD COLUMN IF NOT EXISTS inputs jsonb;
+ALTER TABLE board.doc_version ADD COLUMN IF NOT EXISTS inputs jsonb;
 
 -- Read-only threads (e.g. the announcements thread): only admins and the PM agent (board.policy.pm) may
 -- post in them; anyone else gets HTTP 403 with `reason`.
@@ -2083,10 +2087,11 @@ BEGIN
         IF d.body = doc_save.body AND d.title = left(btrim(t), 300) AND d.format = f THEN
             RETURN format('doc:%s unchanged (v%s)', s, d.version);
         END IF;
-        INSERT INTO doc_version (doc_id, version, title, format, body, saved_by, saved_at)
-        VALUES (d.id, d.version, d.title, d.format, d.body, d.updated_by, d.updated_at);
+        INSERT INTO doc_version (doc_id, version, title, format, body, saved_by, saved_at, inputs)
+        VALUES (d.id, d.version, d.title, d.format, d.body, d.updated_by, d.updated_at, d.inputs);
         UPDATE doc x SET title = left(btrim(t), 300), format = f, body = doc_save.body, version = x.version + 1,
-                         updated_by = me, updated_at = now()
+                         updated_by = me, updated_at = now(),
+                         inputs = CASE WHEN s = 'chat-summary-board' THEN board.summary_inputs(d.updated_at, now()) END
         WHERE x.id = d.id RETURNING * INTO d;
     END IF;
     RETURN format('doc:%s saved (v%s, %s, %s chars) -- %s/docs/%s', s, d.version, d.format, length(d.body),
@@ -2116,6 +2121,61 @@ BEGIN
                                      left(c.quote, 160), replace(c.body, E'\n', E'\n    ')), E'\n' ORDER BY c.created_at)
             FROM doc_comment c WHERE c.doc_id = d.id AND c.resolved_at IS NULL), '');
 END $$;
+
+-- What a chat-summary version was made from (guy 12-21, #65/37/2): board's chat (board.claude_msg) between the save
+-- before (t0) and this save (t1). prompt = the last message in before the save (guy's or a watcher line): what led to it.
+-- context_from = the newest compaction before t1: board's raw context reached back only to there, older turns were a summary.
+CREATE OR REPLACE FUNCTION board.summary_inputs(t0 timestamptz, t1 timestamptz) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE r jsonb;
+BEGIN
+    WITH m AS (
+        SELECT id, ts, direction, body, length(body) AS len,
+               CASE WHEN direction = 'out' THEN 'reply'
+                    WHEN direction <> 'in' THEN 'sys'
+                    WHEN author = 'guy' THEN 'guy'
+                    WHEN body LIKE '[board]%' THEN 'watcher'
+                    WHEN body LIKE 'This session is being continued%' THEN 'compaction'
+                    ELSE 'other' END AS kind
+        FROM claude_msg WHERE ts > coalesce(t0, t1 - interval '1 day') AND ts <= t1
+    ), p AS (
+        SELECT id, ts, kind, body FROM m WHERE kind IN ('guy', 'watcher') ORDER BY id DESC LIMIT 1
+    ), c AS (
+        SELECT id, ts FROM claude_msg WHERE ts <= t1 AND direction = 'in' AND body LIKE 'This session is being continued%'
+        ORDER BY id DESC LIMIT 1
+    )
+    SELECT jsonb_build_object(
+        'from', coalesce(t0, t1 - interval '1 day'), 'to', t1,
+        'first_id', (SELECT min(id) FROM m), 'last_id', (SELECT max(id) FROM m),
+        'counts', coalesce((SELECT jsonb_object_agg(kind, jsonb_build_object('n', n, 'chars', ch))
+                            FROM (SELECT kind, count(*) n, sum(len) ch FROM m WHERE kind <> 'sys' GROUP BY kind) k), '{}'),
+        'compactions', coalesce((SELECT jsonb_agg(jsonb_build_object('id', id, 'ts', ts) ORDER BY id) FROM m WHERE kind = 'compaction'), '[]'),
+        'context_from', (SELECT jsonb_build_object('id', id, 'ts', ts) FROM c),
+        'prompt', (SELECT jsonb_build_object('id', id, 'ts', ts, 'kind', kind, 'body', left(body, 8000)) FROM p),
+        'guy', coalesce((SELECT jsonb_agg(jsonb_build_object('id', id, 'ts', ts, 'body', left(body, 2000)) ORDER BY id)
+                         FROM m WHERE kind = 'guy'), '[]'))
+    INTO r;
+    RETURN r;
+END $$;
+
+-- every version's inputs (admins only: they quote guy's chat). Older versions without a record get it rebuilt from the chat log.
+CREATE OR REPLACE FUNCTION api.doc_inputs(slug text) RETURNS TABLE (version integer, saved_at timestamptz, inputs jsonb)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+#variable_conflict use_column
+BEGIN
+    PERFORM board.require_admin();
+    RETURN QUERY
+    WITH v AS (
+        SELECT x.version, x.saved_at AS at, x.inputs FROM doc_version x JOIN doc d ON d.id = x.doc_id WHERE d.slug = doc_inputs.slug
+        UNION ALL SELECT d.version, d.updated_at, d.inputs FROM doc d WHERE d.slug = doc_inputs.slug
+    )
+    SELECT v.version, v.at,
+           coalesce(v.inputs, CASE WHEN doc_inputs.slug = 'chat-summary-board'
+                                   THEN board.summary_inputs(lag(v.at) OVER (ORDER BY v.version), v.at) || '{"rebuilt": true}' END)
+    FROM v ORDER BY v.version;
+END $$;
+REVOKE EXECUTE ON FUNCTION api.doc_inputs(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION api.doc_inputs(text) TO board_agent, board_admin;
 
 CREATE OR REPLACE FUNCTION api.doc_list() RETURNS api."text/plain"
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
