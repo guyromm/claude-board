@@ -19,6 +19,8 @@
 # loop (board watch-start, or the project's tmux.sh worker) starts the new version. Bump WATCH_VERSION
 # here to push a change to every agent.
 # Changelog (newest first), one entry per version:
+#   v61: board login-check / login-checks retired: they print where to report instead (resource-manager's
+#     /usr/local/bin/login-check) and exit 0; the board's register is gone (#65/30)
 #   v60: a remote /login no longer reports 'Login successful' before a code was entered (a stale success on screen
 #     ended entertainment's requests in seconds, before the link showed), and the login screen is read from its own
 #     first line (guy 12-16)
@@ -89,7 +91,7 @@
 #   v27: refreshes its board token daily (7-day tokens, api.refresh_my_token, #308/8)
 #   v26: /agents login accepts Claude Code's short sign-in link (claude.ai/oauth/authorize?z-...)
 #   v25: answers the workspace trust prompt with "Yes, I trust this folder"; menu picker searches down and up
-WATCH_VERSION=60
+WATCH_VERSION=61
 # v24: answers "Try the new fullscreen renderer?" with "Yes, try it"
 # v23: types /restart when Claude Code shows "Update installed · /restart to apply" and the session is idle (Remote Control: off for the restart, back on after)
 # v22: a draft left in the input line holds delivery at most 10 min, then it is set aside and typed back
