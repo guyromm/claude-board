@@ -21,6 +21,15 @@
 			.catch((e) => { error = (e as Error).message; loaded = true; });
 	});
 	const inp = $derived(rows.find((x) => x.version === version)?.inputs ?? null);
+	// the whole chat in the span, both directions (guy 12-21: his messages alone were partial)
+	type Msg = { id: number; ts: string; kind: string; body: string };
+	let msgs = $state<Msg[] | null>(null);
+	$effect(() => {
+		const slug = `chat-summary-${agent}`, v = version;
+		msgs = null;
+		api<Msg[]>('/rpc/summary_span', { body: { slug, version: v } }).then((r) => (msgs = r.data)).catch(() => (msgs = []));
+	});
+	const WHO: Record<string, string> = { guy: 'you', reply: agent, watcher: 'notification', compaction: 'compaction', other: 'other' };
 	const versions = $derived(rows.map((x) => x.version));
 	const KIND: Record<string, string> = { guy: 'your messages', watcher: 'board notifications ([board] lines)', reply: `${agent}'s replies`,
 		compaction: 'compactions (context squeezed into a summary)', other: 'other (local commands)' };
@@ -51,14 +60,22 @@
 		<p class="small muted">{inp.prompt.kind === 'guy' ? 'your message' : 'a board notification'}, {hm(inp.prompt.ts)} · <a href="/claude#m{inp.prompt.id}">in the chat</a></p>
 		<pre class="prompt panel">{inp.prompt.body}</pre>
 	{/if}
-	<h2>Your messages in the span <span class="muted small">({inp.guy.length})</span></h2>
-	{#if inp.guy.length}
-		<ul>{#each inp.guy as g (g.id)}<li><a href="/claude#m{g.id}">{hm(g.ts)}</a> <span class="body">{g.body}</span></li>{/each}</ul>
-	{:else}<p class="muted small">none</p>{/if}
+	<h2>The chat in the span <span class="muted small">({msgs ? msgs.length + ' messages, oldest first' : 'loading…'})</span></h2>
+	{#if msgs}
+		{#each msgs as m (m.id)}
+			<div class="msg {m.kind}"><div class="small muted"><a href="/claude#m{m.id}">{hm(m.ts)}</a> · <b>{WHO[m.kind] ?? m.kind}</b></div>
+				{#if m.kind === 'compaction'}<details><summary class="small">compaction summary ({kb(m.body.length)})</summary><div class="body">{m.body}</div></details>
+				{:else}<div class="body">{m.body}</div>{/if}</div>
+		{/each}
+	{/if}
 {/if}
 
 <style>
 	.prompt, .body { white-space: pre-wrap; word-break: break-word; }
 	.prompt { font-size: 0.9em; }
 	li { margin: 0.25rem 0; }
+	.msg { border-left: 3px solid #ccc; padding: 0.2rem 0.6rem; margin: 0.4rem 0; }
+	.msg.guy { border-color: #c00; background: #fff6f6; }
+	.msg.reply { border-color: #080; }
+	.msg.watcher, .msg.other { border-color: #bbb; opacity: 0.8; font-size: 0.9em; }
 </style>
