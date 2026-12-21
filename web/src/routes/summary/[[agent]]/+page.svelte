@@ -131,11 +131,12 @@
 		return m;
 	};
 	// layout switch (guy 12-15): vertical (TB, default) or horizontal (LR); horizontal kept in ?dir=h
-	let vertical = $state(page.url.searchParams.get('dir') !== 'h');
+	// horizontal is the default (guy 12-21: graph left, text right); vertical kept in ?dir=v (an old ?dir=h link is horizontal too)
+	let vertical = $state(page.url.searchParams.get('dir') === 'v');
 	function setDir(v: boolean) {
 		vertical = v;
 		const u = new URL(location.href);
-		if (v) u.searchParams.delete('dir'); else u.searchParams.set('dir', 'h');
+		if (v) u.searchParams.set('dir', 'v'); else u.searchParams.delete('dir');
 		replaceState(u.pathname + u.search, {});
 	}
 	const directed = (g: string) => g.replace(/^(\s*(?:flowchart|graph))\s+(TB|TD|BT|LR|RL)\b/m, `$1 ${vertical ? 'TB' : 'LR'}`);
