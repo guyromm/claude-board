@@ -84,7 +84,12 @@
 				`guy asks (from https://board.webgma.co.il/summaries) for your chat summary of ${d} (UTC day), ${had ? 'regenerated' : 'made now'}.`,
 				'',
 				`- Cover only your chat on ${d}: guy's messages and asks, your answers, decisions, new facts. Leave out routine agent traffic.`,
-				'- Shape as usual: one ```mermaid flowchart TB of topics, then Needs you / In progress / Decided, one line per item with its task or review link.',
+				'- Shape (the same as board\'s summary, https://board.webgma.co.il/summary): first one ```mermaid flowchart TB, one short node per topic (newest topics first, labels under ~30 chars, <br/> to wrap), each node coloured by state with :::open (needs guy), :::doing or :::done, edges only between related topics, and these three lines at the end of the diagram:',
+				'  classDef open fill:#fde2e2,stroke:#c00',
+				'  classDef doing fill:#fff4cc,stroke:#b80',
+				'  classDef done fill:#e2f5e2,stroke:#080',
+				'- Under the diagram: "Red = needs you · yellow = in progress · green = done · click a box to open its task.", then ## Needs you / ## In progress / ## Decided / done, one line per item with its task or review link.',
+				'- Make every diagram node that has a task, review, thread or doc clickable: after the nodes add one line per node, `click NODE href "https://board.webgma.co.il/tasks/65/37" _blank` (reviews /reviews/ID, threads /m/ID, docs /docs/SLUG; full URLs).',
 				`- Save it with: board doc save ${doc} -f FILE` + (d === today ? ' (your live doc, since this is today).' : ` (a doc of its own for that day; your live doc chat-summary-${h} stays as it is).`),
 				'- It then shows in that day\'s cell on https://board.webgma.co.il/summaries. No reply needed (task #65/37).'
 			].join('\n');

@@ -158,7 +158,11 @@
 				const mermaid = (await import('mermaid')).default;
 				mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', flowchart: { useMaxWidth: true, htmlLabels: true } });
 				const { svg } = await mermaid.render(`chat-summary-${me}`, src);
-				if (me === n && box) { box.innerHTML = svg; graphError = ''; }
+				if (me === n && box) {
+					box.innerHTML = svg; graphError = '';
+					// `click NODE href URL _blank` (guy 12-21): strict mode keeps the link but drops the target; open boxes in a new tab
+					for (const l of box.querySelectorAll('a')) { l.setAttribute('target', '_blank'); l.setAttribute('rel', 'noopener'); }
+				}
 			} catch (e) { graphError = (e as Error).message; }
 		})();
 	});
