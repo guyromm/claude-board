@@ -306,8 +306,8 @@
 	after each decision or new fact in its chat. What changed {win ? `in the last ${win === 1 ? 'day' : win + ' days'}` : 'since the save before'} is marked: a dashed border in the
 	graph, yellow in the text; what left the summary in that window is listed at the bottom.</p>
 {#if error}<p class="muted">{error}</p>{/if}
-<!-- two columns in both layouts (guy 12-21: horizontal too): the graph on the left, the text on the right; a horizontal graph gets the wider half -->
-<div class="lay cols" class:wide={!vertical}>
+<!-- horizontal graph: two columns, graph left, text right (guy 12-21); vertical (?dir=v): the graph in its own block ABOVE the text, full width (guy 12-21) -->
+<div class="lay" class:cols={!vertical} class:wide={!vertical}>
 <div class="gcol">
 	<div class="graph panel" bind:this={box}></div>
 	{#if graphError}<p class="error small">graph: {graphError}</p>{/if}
