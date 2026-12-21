@@ -8,7 +8,7 @@
 	import { api } from '#lib/api.svelte.ts';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
-	import { requestSummary, isoWeek, utcToday, shiftDay, periodLabel, weekMonday } from '#lib/summaryRequest.ts';
+	import { requestSummary, periodAgent, isoWeek, utcToday, shiftDay, periodLabel, weekMonday } from '#lib/summaryRequest.ts';
 
 	let { unit }: { unit: 'day' | 'week' } = $props();
 	type Cell = { handle: string; p: string; calls: number; tokens: number; version: number | null; saves: number; own: number | null };
@@ -80,7 +80,8 @@
 	}
 	function reset() { sorts = DEFAULT; touched = false; }
 	const mark = (k: string) => { const i = sorts.findIndex((x) => x.k === k); return i < 0 ? '' : ` ${sorts.length > 1 ? i + 1 : ''}${sorts[i].desc ? '▾' : '▴'}`; };
-	const head = (p: string) => (unit === 'day' ? p.slice(5) : p.slice(5));
+	// the current week has only the days so far (W52 began Monday 12-21: on that day its cell equals the day's)
+	const head = (p: string) => (unit === 'week' && p === isoWeek(utcToday()) ? `${p.slice(5)} so far` : p.slice(5));
 	const name = (k: string) => (k.startsWith('p:') ? head(k.slice(2)) : ({ agent: 'agent', calls: 'model calls', tokens: 'tokens', saves: 'live saves', last: 'last summary' } as Record<string, string>)[k] ?? k);
 	const fmt = (n: number) => {
 		for (const [d, u] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'k']] as const) if (n >= d) return (n / d).toFixed(1).replace(/\.0$/, '') + u;
@@ -129,7 +130,7 @@
 					<td class="cell" style:background={bg(c)} title="{r.handle} {periodLabel(p)}: {c ? c.calls + ' calls, ' + fmt(c.tokens) + ' tokens' : 'no activity'}{c?.version != null ? `, ${c.saves} save(s), last v${c.version}` : ''}">
 						{#if c?.version != null}<a href="/summary/{r.handle}/v/{c.version}">v{c.version}<span class="n">{fmt(c.calls)}</span></a>
 						{:else if c && c.calls}<span class="n" class:muted={c.own == null}>{fmt(c.calls)}</span>{/if}
-						{#if c?.own != null}<a class="day" href="/summary/{r.handle}-{p}/v/{c.own}" title="summary of {periodLabel(p)} made on request">{unit} v{c.own}</a>{/if}
+						{#if c?.own != null}<a class="day" href="/summary/{periodAgent(r.handle, p)}/v/{c.own}" title="summary of {periodLabel(p)} made on request">{unit} v{c.own}</a>{/if}
 						{#if sent[r.handle + ' ' + p]}<a class="sent" href="/m/{sent[r.handle + ' ' + p]}" title="request sent">sent</a>
 						{:else if c && c.calls}<button class="regen" disabled={sending === r.handle + ' ' + p} title="ask {r.handle} to {c.own != null ? 're' : ''}generate its summary of {periodLabel(p)}" onclick={() => regen(r.handle, p, c.own != null)}>↻</button>{/if}
 					</td>

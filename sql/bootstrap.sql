@@ -2295,8 +2295,8 @@ BEGIN
         FROM activity_minute m WHERE m.minute >= w0 GROUP BY 1, 2
     ), wd AS (
         SELECT x[1] AS h, to_date(x[2] || '-' || x[3] || '-1', 'IYYY-IW-ID') AS wk, d.version AS v
-        FROM doc d, regexp_match(d.slug, '^chat-summary-(.+)-(\d{4})-W(\d{2})$') x
-        WHERE d.slug ~ '^chat-summary-.+-\d{4}-W\d{2}$'
+        FROM doc d, regexp_match(d.slug, '^chat-summary-(.+)-(\d{4})-[wW](\d{2})$') x
+        WHERE d.slug ~ '^chat-summary-.+-\d{4}-[wW]\d{2}$'
     ), k AS (
         SELECT h, wk FROM a UNION SELECT h, wk FROM wd WHERE wk >= w0
     )

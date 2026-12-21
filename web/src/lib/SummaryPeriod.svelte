@@ -6,7 +6,7 @@
 	// last 7 days, so it never stands in for a day (guy 12-21).
 	import { api } from '#lib/api.svelte.ts';
 	import { goto } from '$app/navigation';
-	import { requestSummary, shiftDay, shiftWeek, utcToday, thisWeek, periodLabel } from '#lib/summaryRequest.ts';
+	import { requestSummary, periodDoc, periodAgent, shiftDay, shiftWeek, utcToday, thisWeek, periodLabel } from '#lib/summaryRequest.ts';
 
 	let { h, p, unit }: { h: string; p: string; unit: 'day' | 'week' } = $props();
 	const base = (a: string) => (a === 'board' ? '/summary' : `/summary/${a}`);
@@ -25,8 +25,8 @@
 		(async () => {
 			try {
 				const keep = location.search;
-				const own = await api<{ version: number }[]>(`/docs?slug=eq.chat-summary-${a}-${d}&select=version`);
-				if (own.data.length) { await goto(`/summary/${a}-${d}${keep}`, { replaceState: true }); return; }
+				const own = await api<{ version: number }[]>(`/docs?slug=eq.${periodDoc(a, d)}&select=version`);
+				if (own.data.length) { await goto(`/summary/${periodAgent(a, d)}${keep}`, { replaceState: true }); return; }
 				if (u === 'day') {
 					const w = await api<{ summary_days: number }[]>(`/summary_settings?handle=eq.${encodeURIComponent(a)}&select=summary_days`);
 					if (w.data[0]?.summary_days === 1) {

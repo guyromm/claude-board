@@ -29,7 +29,7 @@
 	// board's past daily sessions (before the per-agent docs)
 	const sessions = $derived(agent === 'board' ? all.filter((x) => DATED.test(x.slug)) : []);
 	// every agent with a summary, for the picker
-	const agents = $derived([...new Set(all.filter((x) => !DATED.test(x.slug) && !/-\d{4}-(\d{2}-\d{2}|W\d{2})$/.test(x.slug)).map((x) => x.slug.slice('chat-summary-'.length)))].sort());
+	const agents = $derived([...new Set(all.filter((x) => !DATED.test(x.slug) && !/-\d{4}-(\d{2}-\d{2}|[wW]\d{2})$/.test(x.slug)).map((x) => x.slug.slice('chat-summary-'.length)))].sort());
 	let pickedSlug = $state(page.url.searchParams.get('s'));
 	const SLUG = $derived(pickedSlug ?? `chat-summary-${agent}`);
 	const live = $derived(!pickedSlug);
@@ -57,7 +57,7 @@
 		if (splitPeriodAgent(a).day || splitPeriodAgent(a).week) return;
 		api<{ slug: string }[]>(`/docs?slug=like.chat-summary-${encodeURIComponent(a)}-*&select=slug&order=updated_at.desc`).then((r) => {
 			const esc = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-			const re = new RegExp(`^chat-summary-${esc}-(\\d{4}-\\d{2}-\\d{2}|\\d{4}-W\\d{2})$`);
+			const re = new RegExp(`^chat-summary-${esc}-(\\d{4}-\\d{2}-\\d{2}|\\d{4}-w\\d{2})$`);
 			const hit = r.data.find((x) => re.test(x.slug));
 			goto(hit ? `/summary/${hit.slug.slice('chat-summary-'.length)}` : `/summary/${a}/w/${thisWeek()}`, { replaceState: true });
 		}).catch(() => {});

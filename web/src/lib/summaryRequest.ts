@@ -8,13 +8,15 @@ import { api } from '#lib/api.svelte.ts';
 const DAY = 86400_000;
 export const utcToday = () => new Date().toISOString().slice(0, 10);
 export const isWeek = (p: string) => /^\d{4}-W\d{2}$/.test(p);
-export const periodDoc = (h: string, p: string) => `chat-summary-${h}-${p}`;
+// doc slugs are lower case: a week doc is chat-summary-<h>-<yyyy>-w<ww>
+export const periodDoc = (h: string, p: string) => `chat-summary-${h}-${p.toLowerCase()}`;
+export const periodAgent = (h: string, p: string) => `${h}-${p.toLowerCase()}`;
 // a period doc's agent path '<h>-<YYYY-MM-DD>' or '<h>-<YYYY-Www>' split into agent and period
 export const splitPeriodAgent = (a: string): { h: string; day: string | null; week: string | null } => {
 	const m = a.match(/^(.+)-(\d{4}-\d{2}-\d{2})$/);
 	if (m) return { h: m[1], day: m[2], week: null };
-	const w = a.match(/^(.+)-(\d{4}-W\d{2})$/);
-	return w ? { h: w[1], day: null, week: w[2] } : { h: a, day: null, week: null };
+	const w = a.match(/^(.+)-(\d{4}-[wW]\d{2})$/);
+	return w ? { h: w[1], day: null, week: w[2].toUpperCase() } : { h: a, day: null, week: null };
 };
 export const splitDayAgent = splitPeriodAgent;
 export const shiftDay = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
