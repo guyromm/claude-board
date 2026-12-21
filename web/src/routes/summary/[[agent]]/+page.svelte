@@ -62,7 +62,8 @@
 	// every version of the session: the current doc plus doc_versions (older ones), oldest first
 	let vers = $state<Ver[]>([]);
 	let error = $state('');
-	let pick = $state<number | null>(page.url.searchParams.get('v') ? Number(page.url.searchParams.get('v')) : null);
+	// a version is a path (/summary/<agent>/v/<N>, guy 12-21: real URLs); the old ?v=N still opens
+	let pick = $state<number | null>(page.params.version ? Number(page.params.version) : page.url.searchParams.get('v') ? Number(page.url.searchParams.get('v')) : null);
 	let loadedFor = '';
 	let curVersion = 0;
 	async function load() {
@@ -108,7 +109,8 @@
 		const v = vers[i]; if (!v) return;
 		pick = i === vers.length - 1 ? null : v.version;
 		const u = new URL(location.href);
-		if (pick == null) u.searchParams.delete('v'); else u.searchParams.set('v', String(pick));
+		u.searchParams.delete('v');
+		u.pathname = pick == null ? (agent === 'board' ? '/summary' : `/summary/${agent}`) : `/summary/${agent}/v/${pick}`;
 		replaceState(u.pathname + u.search, {});
 	}
 
@@ -188,7 +190,7 @@
 </script>
 
 <div class="head">
-	<h1>Summary: {agent}</h1>
+	<h1>Summary: {agent}</h1> <a class="small" href="/summaries">all agents by day</a>
 	<select value={agent} onchange={(e) => goto(`/summary${e.currentTarget.value === 'board' ? '' : '/' + e.currentTarget.value}${page.url.searchParams.has("w") ? "?w=" + win : ""}`, { reset: false, replace: true })} title="whose summary">
 		{#each agents.includes(agent) ? agents : [agent, ...agents] as a (a)}<option value={a}>{a}</option>{/each}
 	</select>

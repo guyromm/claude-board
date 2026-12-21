@@ -40,7 +40,7 @@
 
 <h1>How v{version} of {agent}'s summary was made</h1>
 <p class="small">
-	<a href="{home}?v={version}">v{version} itself</a>
+	<a href="/summary/{agent}/v/{version}">v{version} itself</a>
 	{#if versions.includes(version - 1)} · <a href="/summary/{agent}/v/{version - 1}/made">◀ v{version - 1}</a>{/if}
 	{#if versions.includes(version + 1)} · <a href="/summary/{agent}/v/{version + 1}/made">v{version + 1} ▶</a>{/if}
 </p>

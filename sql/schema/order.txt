@@ -69,6 +69,7 @@ api.set_throttle.text,.text.FUNCTION.sql
 api.submit_login_code.bigint,.text.FUNCTION.sql
 api.summaries.boolean,.integer.FUNCTION.sql
 api.summarize.bigint,.text,.text,.boolean,.text,.bigint.FUNCTION.sql
+api.summary_grid.integer.FUNCTION.sql
 api.summary_span.text,.integer.FUNCTION.sql
 api.system_api_spec.text,.text.FUNCTION.sql
 api.system_instance.text,.text,.text,.boolean.FUNCTION.sql
@@ -546,6 +547,7 @@ api.FUNCTION.set_throttle.name.text,.value.text.ACL.sql
 api.FUNCTION.submit_login_code.id.bigint,.code.text.ACL.sql
 api.FUNCTION.summaries.pending.boolean,.lim.integer.ACL.sql
 api.FUNCTION.summarize.id.bigint,.status.text,.summary.text,.needs_human.boolean,.human_reason.text,.through.bigint.ACL.sql
+api.FUNCTION.summary_grid.days.integer.ACL.sql
 api.FUNCTION.summary_span.slug.text,.version.integer.ACL.sql
 api.FUNCTION.system_api_spec.slug.text,.url.text.ACL.sql
 api.FUNCTION.system_instance.system.text,.agent.text,.label.text,.remove.boolean.ACL.sql
