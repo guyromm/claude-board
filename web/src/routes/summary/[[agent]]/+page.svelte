@@ -26,7 +26,7 @@
 	// board's past daily sessions (before the per-agent docs)
 	const sessions = $derived(agent === 'board' ? all.filter((x) => DATED.test(x.slug)) : []);
 	// every agent with a summary, for the picker
-	const agents = $derived([...new Set(all.filter((x) => !DATED.test(x.slug)).map((x) => x.slug.slice('chat-summary-'.length)))].sort());
+	const agents = $derived([...new Set(all.filter((x) => !DATED.test(x.slug) && !/-\d{4}-\d{2}-\d{2}$/.test(x.slug)).map((x) => x.slug.slice('chat-summary-'.length)))].sort());
 	let pickedSlug = $state(page.url.searchParams.get('s'));
 	const SLUG = $derived(pickedSlug ?? `chat-summary-${agent}`);
 	const live = $derived(!pickedSlug);

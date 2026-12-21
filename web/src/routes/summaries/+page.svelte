@@ -2,11 +2,13 @@
 	// /summaries (guy 12-21): every agent's chat summary per day, as a heatmap. A cell's colour = the agent's model calls that
 	// UTC day (board.activity_minute: how much exchange there was to summarize); a cell links to the last summary version
 	// saved that day (/summary/<agent>/v/<N>). Every column sorts, multi-key, kept in the URL (?sort=). Admins only.
+	// ↻ in a cell (guy 12-21) posts a board message to that agent asking for its summary of that one day: saved as
+	// chat-summary-<agent>-<day> (today: its live doc), shown as the cell's "day vN" link.
 	import { api } from '#lib/api.svelte.ts';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
 
-	type Cell = { handle: string; day: string; calls: number; tokens: number; version: number | null; saves: number };
+	type Cell = { handle: string; day: string; calls: number; tokens: number; version: number | null; saves: number; day_version: number | null };
 	const DAYS = 14;
 	let cells = $state<Cell[]>([]);
 	let error = $state('');
@@ -69,6 +71,28 @@
 		return String(n);
 	};
 	const sumHref = (h: string, v: number) => `/summary/${h}/v/${v}`;
+	const today = new Date().toISOString().slice(0, 10);
+	let sent = $state<Record<string, number>>({});
+	let sending = $state('');
+	async function regen(h: string, d: string, had: boolean) {
+		const key = h + ' ' + d;
+		const doc = d === today ? `chat-summary-${h}` : `chat-summary-${h}-${d}`;
+		if (!confirm(`Ask ${h} to ${had ? 're' : ''}generate its chat summary for ${d}? It costs that agent a model run.`)) return;
+		sending = key;
+		try {
+			const body = [
+				`guy asks (from https://board.webgma.co.il/summaries) for your chat summary of ${d} (UTC day), ${had ? 'regenerated' : 'made now'}.`,
+				'',
+				`- Cover only your chat on ${d}: guy's messages and asks, your answers, decisions, new facts. Leave out routine agent traffic.`,
+				'- Shape as usual: one ```mermaid flowchart TB of topics, then Needs you / In progress / Decided, one line per item with its task or review link.',
+				`- Save it with: board doc save ${doc} -f FILE` + (d === today ? ' (your live doc, since this is today).' : ` (a doc of its own for that day; your live doc chat-summary-${h} stays as it is).`),
+				'- It then shows in that day\'s cell on https://board.webgma.co.il/summaries. No reply needed (task #65/37).'
+			].join('\n');
+			const { data } = await api<{ id: number }>('/rpc/post', { body: { recipients: h, subject: `Your chat summary for ${d}, please (#65/37)`, tags: '', systems: '', body } });
+			sent = { ...sent, [key]: data.id };
+		} catch (e) { error = (e as Error).message; }
+		sending = '';
+	}
 </script>
 
 <h1>Summaries by agent and day</h1>
@@ -98,6 +122,9 @@
 					<td class="cell" style:background={bg(c)} title="{r.handle} {d}: {c ? c.calls + ' calls, ' + fmt(Number(c.tokens)) + ' tokens' : 'no activity'}{c?.version != null ? `, ${c.saves} save(s), last v${c.version}` : ''}">
 						{#if c?.version != null}<a href={sumHref(r.handle, c.version)}>v{c.version}<span class="n">{fmt(Number(c.calls))}</span></a>
 						{:else if c && Number(c.calls)}<span class="muted n">{fmt(Number(c.calls))}</span>{/if}
+						{#if c?.day_version != null}<a class="day" href={sumHref(`${r.handle}-${d}`, c.day_version)} title="summary of {d} made on request">day v{c.day_version}</a>{/if}
+						{#if sent[r.handle + ' ' + d]}<a class="sent" href="/m/{sent[r.handle + ' ' + d]}" title="request sent">sent</a>
+						{:else if c && Number(c.calls)}<button class="regen" disabled={sending === r.handle + ' ' + d} title="ask {r.handle} to {c.version != null || c.day_version != null ? 're' : ''}generate its summary for {d}" onclick={() => regen(r.handle, d, c.version != null || c.day_version != null)}>↻</button>{/if}
 					</td>
 				{/each}
 				<td class="num">{fmt(r.calls)}</td>
@@ -118,6 +145,9 @@
 	td.cell a { display: block; text-decoration: none; font-weight: 600; }
 	.n { display: block; font-size: 0.75em; font-weight: 400; }
 	.num { text-align: right; }
+	td.cell a.day, td.cell a.sent { font-size: 0.75em; font-weight: 400; }
+	button.regen { background: none; border: 0; padding: 0; cursor: pointer; color: var(--accent); font-size: 0.8em; opacity: 0.6; }
+	button.regen:hover { opacity: 1; }
 	button.sort { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; cursor: pointer; color: inherit; }
 	button.linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; font: inherit; }
 </style>
