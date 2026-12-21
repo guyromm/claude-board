@@ -225,8 +225,8 @@
 	after each decision or new fact in its chat. What changed {win ? `in the last ${win === 1 ? 'day' : win + ' days'}` : 'since the save before'} is marked: a dashed border in the
 	graph, yellow in the text; what left the summary in that window is listed at the bottom.</p>
 {#if error}<p class="muted">{error}</p>{/if}
-<!-- vertical graph: graph on the left, the text to its right (guy 12-16); horizontal: graph on top, text below -->
-<div class="lay" class:cols={vertical}>
+<!-- two columns in both layouts (guy 12-21: horizontal too): the graph on the left, the text on the right; a horizontal graph gets the wider half -->
+<div class="lay cols" class:wide={!vertical}>
 <div class="gcol">
 	<div class="graph panel" bind:this={box}></div>
 	{#if graphError}<p class="error small">graph: {graphError}</p>{/if}
@@ -253,6 +253,7 @@
 	.nav button.on:disabled { opacity: 1; }
 	.graph { overflow-x: auto; margin: 0.5rem 0; }
 	.lay.cols { display: grid; grid-template-columns: minmax(16rem, 2fr) 3fr; gap: 1rem; align-items: start; }
+	.lay.cols.wide { grid-template-columns: minmax(16rem, 1fr) 1fr; }
 	.lay.cols .gcol { position: sticky; top: 0.5rem; max-height: calc(100dvh - 1rem); overflow: auto; }
 	.tcol { min-width: 0; }
 	@media (max-width: 800px) { .lay.cols { display: block; } .lay.cols .gcol { position: static; max-height: none; } }
