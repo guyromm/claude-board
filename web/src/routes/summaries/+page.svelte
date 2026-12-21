@@ -18,12 +18,12 @@
 		for (let i = DAYS - 1; i >= 0; i--) out.push(new Date(t.getTime() - i * 86400_000).toISOString().slice(0, 10));
 		return out;
 	});
-	type Row = { handle: string; by: Record<string, Cell>; calls: number; saves: number; last: string };
+	type Row = { handle: string; by: Record<string, Cell>; calls: number; tokens: number; saves: number; last: string };
 	const rows = $derived.by(() => {
 		const m = new Map<string, Row>();
 		for (const c of cells) {
-			const r = m.get(c.handle) ?? { handle: c.handle, by: {}, calls: 0, saves: 0, last: '' };
-			r.by[c.day] = c; r.calls += Number(c.calls); r.saves += c.saves;
+			const r = m.get(c.handle) ?? { handle: c.handle, by: {}, calls: 0, tokens: 0, saves: 0, last: '' };
+			r.by[c.day] = c; r.calls += Number(c.calls); r.tokens += Number(c.tokens); r.saves += c.saves;
 			if (c.version != null && c.day > r.last) r.last = c.day;
 			m.set(c.handle, r);
 		}
@@ -45,7 +45,7 @@
 		replaceState(u.pathname + u.search, {});
 	});
 	const val = (r: Row, k: string): string | number =>
-		k === 'agent' ? r.handle : k === 'calls' ? r.calls : k === 'saves' ? r.saves : k === 'last' ? r.last : Number(r.by[k.slice(2)]?.calls ?? 0);
+		k === 'agent' ? r.handle : k === 'calls' ? r.calls : k === 'tokens' ? r.tokens : k === 'saves' ? r.saves : k === 'last' ? r.last : Number(r.by[k.slice(2)]?.calls ?? 0);
 	const natural = (k: string) => k !== 'agent';
 	const sorted = $derived([...rows].sort((a, b) => {
 		for (const { k, desc } of sorts) {
@@ -63,14 +63,18 @@
 	}
 	function reset() { sorts = DEFAULT; touched = false; }
 	const mark = (k: string) => { const i = sorts.findIndex((x) => x.k === k); return i < 0 ? '' : ` ${sorts.length > 1 ? i + 1 : ''}${sorts[i].desc ? '▾' : '▴'}`; };
-	const name = (k: string) => (k.startsWith('d:') ? k.slice(7) : ({ agent: 'agent', calls: 'calls', saves: 'saves', last: 'last summary' } as Record<string, string>)[k] ?? k);
-	const fmt = (n: number) => (n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n));
+	const name = (k: string) => (k.startsWith('d:') ? k.slice(7) : ({ agent: 'agent', calls: 'model calls', tokens: 'tokens', saves: 'saves', last: 'last summary' } as Record<string, string>)[k] ?? k);
+	const fmt = (n: number) => {
+		for (const [d, u] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'k']] as const) if (n >= d) return (n / d).toFixed(1).replace(/\.0$/, '') + u;
+		return String(n);
+	};
 	const sumHref = (h: string, v: number) => `/summary/${h}/v/${v}`;
 </script>
 
 <h1>Summaries by agent and day</h1>
 <p class="small muted">Each cell links to the summary version the agent saved last that day (UTC). Its colour is how much the agent
 	exchanged that day (model calls): darker = a summary over more conversation. Greyed numbers: activity with no summary saved.
+	"model calls" and "tokens" are ALL of the agent's model use over the 14 days (its whole chat), not the cost of making summaries.
 	Other agents' summaries are off since 12-18, so recent days are mostly board's.</p>
 <p class="small muted">Sorted by <b>{sorts.map((x) => name(x.k) + (x.desc ? ' ↓' : ' ↑')).join(', then ')}</b>{#if touched} · <button class="linkish" onclick={reset}>reset</button>{/if}.
 	Click headers to sort; more headers add sort keys; click again to flip.</p>
@@ -80,7 +84,8 @@
 	<thead><tr>
 		<th><button class="sort" onclick={() => sortBy('agent')}>agent{mark('agent')}</button></th>
 		{#each days as d (d)}<th class="day"><button class="sort" onclick={() => sortBy('d:' + d)}>{d.slice(5)}{mark('d:' + d)}</button></th>{/each}
-		<th><button class="sort" onclick={() => sortBy('calls')}>calls{mark('calls')}</button></th>
+		<th><button class="sort" onclick={() => sortBy('calls')}>model calls{mark('calls')}</button></th>
+		<th><button class="sort" onclick={() => sortBy('tokens')} title="input (incl. cache reads) + output tokens over the 14 days">tokens{mark('tokens')}</button></th>
 		<th><button class="sort" onclick={() => sortBy('saves')}>saves{mark('saves')}</button></th>
 		<th><button class="sort" onclick={() => sortBy('last')}>last summary{mark('last')}</button></th>
 	</tr></thead>
@@ -96,6 +101,7 @@
 					</td>
 				{/each}
 				<td class="num">{fmt(r.calls)}</td>
+				<td class="num">{fmt(r.tokens)}</td>
 				<td class="num">{r.saves}</td>
 				<td>{r.last ? r.last.slice(5) : ''}</td>
 			</tr>
