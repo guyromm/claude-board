@@ -93,7 +93,7 @@
 		{ href: '/banter', label: 'Banter', key: 'b' },
 		{ href: '/load', label: 'Load', key: 'l' },
 		{ href: '/usage', label: 'Usage', key: 'u' },
-		{ href: '/summary', label: 'Summary', key: 's' }, // live summary of guy's chat with board (guy 12-15)
+		{ href: '/summaries', label: 'Summaries', key: 's' }, // every agent's summaries by day (guy 12-21; was /summary, board's own live one, still linked from the chat dock and the grid)
 		{ href: '/compose', label: 'Compose' }
 	];
 	const adminNav = [
@@ -118,7 +118,9 @@
 	};
 	const hint = (n: { key?: string }) => (n.key ? `Alt+${n.key.toUpperCase()}` : undefined);
 	const active = (href: string) =>
-		href === '/' ? page.url.pathname === '/' || page.url.pathname.startsWith('/m/') : page.url.pathname.startsWith(href.split('?')[0]);
+		href === '/' ? page.url.pathname === '/' || page.url.pathname.startsWith('/m/')
+		: href === '/summaries' ? page.url.pathname.startsWith('/summar') // a single summary (/summary/...) sits under Summaries
+		: page.url.pathname.startsWith(href.split('?')[0]);
 </script>
 
 <svelte:window onkeydown={shortcut} bind:scrollY />
