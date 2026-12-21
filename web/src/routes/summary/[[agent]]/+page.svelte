@@ -15,6 +15,7 @@
 	import { page } from '$app/state';
 	import { replaceState, goto } from '$app/navigation';
 	import { marked } from 'marked';
+	import { requestSummary, shiftDay, splitDayAgent, utcToday } from '#lib/summaryRequest.ts';
 
 	type Sess = { slug: string; title: string; created_at: string; updated_at: string };
 	type Ver = { version: number; body: string; at: string; by: string };
@@ -104,6 +105,20 @@
 		return split(prev.body).text.split('\n').map((l) => l.trim()).filter((l) => /^[-*]\s/.test(l) && !now.has(l));
 	});
 	const latest = $derived(idx === vers.length - 1);
+	// DAYS (guy 12-21): the UTC day the shown summary covers (a day doc '<h>-<day>': that day; else the day it was saved),
+	// with ◀ ▶ links to the agent's summary of the day before/after (/summary/<h>/d/<day>) and ↻ to ask for it again
+	const dayOf = $derived.by(() => {
+		const s = splitDayAgent(agent);
+		return { h: s.h, day: s.day ?? (shown ? new Date(shown.at).toISOString().slice(0, 10) : '') };
+	});
+	let regenSent = $state<number | null>(null);
+	let regenBusy = $state(false);
+	$effect(() => { void dayOf.day; void dayOf.h; regenSent = null; });
+	async function regen() {
+		regenBusy = true;
+		try { regenSent = await requestSummary(dayOf.h, dayOf.day, true); } catch (e) { error = (e as Error).message; }
+		regenBusy = false;
+	}
 	// HOW EACH VERSION WAS MADE (guy 12-21, #65/37/2): its own page, /summary/<agent>/v/<N>/made (a real link)
 	function go(i: number) {
 		const v = vers[i]; if (!v) return;
@@ -218,6 +233,17 @@
 			<button onclick={() => go(idx + 1)} disabled={latest} title="next version">▶</button>
 			<button onclick={() => go(vers.length - 1)} disabled={latest} title="latest version">⏭</button>
 		</span>
+		{#if dayOf.day}
+			<span class="nav" title="the day this summary covers (UTC): step to {dayOf.h}'s summary of the day before or after">
+				<a href="/summary/{dayOf.h}/d/{shiftDay(dayOf.day, -1)}">◀ {shiftDay(dayOf.day, -1).slice(5)}</a>
+				<b>{dayOf.day}</b>
+				{#if dayOf.day < utcToday()}<a href="/summary/{dayOf.h}/d/{shiftDay(dayOf.day, 1)}">{shiftDay(dayOf.day, 1).slice(5)} ▶</a>{/if}
+				{#if session.current?.is_admin}
+					{#if regenSent}<a href="/m/{regenSent}" title="request sent">asked</a>
+					{:else}<button onclick={regen} disabled={regenBusy} title="ask {dayOf.h} to regenerate its summary of {dayOf.day}">↻</button>{/if}
+				{/if}
+			</span>
+		{/if}
 		<span class="nav" title="graph layout">
 			<button class:on={!vertical} onclick={() => setDir(false)}>⇆ horizontal</button>
 			<button class:on={vertical} onclick={() => setDir(true)}>⇅ vertical</button>
