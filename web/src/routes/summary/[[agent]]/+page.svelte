@@ -15,7 +15,7 @@
 	import { page } from '$app/state';
 	import { replaceState, goto } from '$app/navigation';
 	import { marked } from 'marked';
-	import { makeLabeler, groupByProject } from '#lib/taskLabel.ts';
+	import { makeLabeler, groupByProject, groupGraph, graphReviews } from '#lib/taskLabel.ts';
 	import type { Task, SystemInfo } from '#lib/api.svelte.ts';
 	import { requestSummary, shiftDay, shiftWeek, splitPeriodAgent, utcToday, thisWeek, periodLabel } from '#lib/summaryRequest.ts';
 
@@ -191,13 +191,23 @@
 		replaceState(u.pathname + u.search, {});
 	}
 	const directed = (g: string) => g.replace(/^(\s*(?:flowchart|graph))\s+(TB|TD|BT|LR|RL)\b/m, `$1 ${vertical ? 'TB' : 'LR'}`);
+	// the diagram is grouped by project too (guy 12-21): nodes whose click line links a task sit in that project's tinted box
+	let reviewTask = $state(new Map<number, string>());
+	$effect(() => {
+		const ids = graphReviews(parts.graph);
+		if (!ids.length) { reviewTask = new Map(); return; }
+		api<{ id: number; task_path: string | null }[]>(`/reviews?select=id,task_path&id=in.(${ids.join(',')})`)
+			.then((r) => (reviewTask = new Map(r.data.filter((x) => x.task_path).map((x) => [x.id, x.task_path!.replace(/\/$/, '')]))))
+			.catch(() => {});
+	});
+	const grouped = (g: string) => allTasks.length ? groupGraph(g, (path) => { const t = byPath.get(path); return t ? labeler.labelOf(t) : null; }, reviewTask) : g;
 	const graphSrc = $derived.by(() => {
 		if (!parts.graph) return '';
-		if (!prev) return directed(parts.graph);
+		if (!prev) return grouped(directed(parts.graph));
 		const a = nodeDefs(before.graph), b = nodeDefs(parts.graph);
 		const changed = [...b].filter(([id, line]) => a.get(id) !== line).map(([id]) => id);
-		if (!changed.length) return directed(parts.graph);
-		return directed(parts.graph).trimEnd() + `\n  classDef changed stroke-width:4px,stroke-dasharray:6 3\n  class ${changed.join(',')} changed\n`;
+		if (!changed.length) return grouped(directed(parts.graph));
+		return grouped(directed(parts.graph)).trimEnd() + `\n  classDef changed stroke-width:4px,stroke-dasharray:6 3\n  class ${changed.join(',')} changed\n`;
 	});
 	let box = $state<HTMLDivElement>();
 	let graphError = $state('');

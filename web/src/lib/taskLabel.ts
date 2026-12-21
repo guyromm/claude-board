@@ -83,3 +83,45 @@ export function groupByProject(text: string, label: (path: string) => Label | nu
 	flushItems(); flushPlain();
 	return out;
 }
+
+const hex = (h: number, s: number, l: number) => {
+	// hsl -> #rrggbb (mermaid `style` lines split on commas, so no hsl(...) there)
+	s /= 100; l /= 100;
+	const f = (n: number) => { const k = (n + h / 30) % 12; const c = l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); return Math.round(c * 255).toString(16).padStart(2, '0'); };
+	return `#${f(0)}${f(8)}${f(4)}`;
+};
+/** the summary DIAGRAM grouped by project (guy 12-21): every node whose `click` line links a task moves into a subgraph
+ *  titled and tinted like that project on /tasks; nodes without a task link stay outside; edges and classes untouched */
+export function groupGraph(src: string, label: (path: string) => Label | null, reviewTask: Map<number, string> = new Map()): string {
+	const lines = src.split('\n');
+	const nodeOf = new Map<string, Label>();
+	for (const l of lines) {
+		const m = l.match(/^\s*click\s+([A-Za-z]\w*)\s+href\s+"[^"]*\/(tasks|reviews)\/(\d+(?:\/\d+)*)/);
+		const path = !m ? null : m[2] === 'tasks' ? m[3] : reviewTask.get(Number(m[3])) ?? null;
+		if (m && path) { const lb = label(path); if (lb) nodeOf.set(m[1], lb); }
+	}
+	if (!nodeOf.size) return src;
+	const groups = new Map<string, { hue: number; defs: string[] }>();
+	const rest: string[] = [];
+	let header = -1;
+	lines.forEach((l, i) => {
+		if (header < 0 && /^\s*(flowchart|graph)\b/.test(l)) { header = i; rest.push(l); return; }
+		const x = l.trim().match(/^([A-Za-z]\w*)\s*[\[\(\{]/);
+		const lb = x && !/-->|---|==>|-\.->/.test(l) && !/^(click|classDef|class|style|subgraph|end)\b/.test(l.trim()) ? nodeOf.get(x[1]) : undefined;
+		if (!lb) { rest.push(l); return; }
+		const g = groups.get(lb.name) ?? { hue: lb.hue, defs: [] };
+		g.defs.push('    ' + l.trim()); groups.set(lb.name, g);
+	});
+	if (header < 0 || !groups.size) return src;
+	const sub: string[] = [];
+	let i = 0;
+	for (const [name, g] of groups) {
+		const id = `pg_${i++}`;
+		sub.push(`  subgraph ${id} ["${name.replace(/"/g, "'")}"]`, ...g.defs, '  end',
+			`  style ${id} fill:${hex(g.hue, 65, 96)},stroke:${hex(g.hue, 65, 45)},stroke-width:2px,color:${hex(g.hue, 65, 25)}`);
+	}
+	rest.splice(1, 0, ...sub);
+	return rest.join('\n');
+}
+/** review ids a diagram's click lines link (their task decides the box's project) */
+export const graphReviews = (src: string) => [...src.matchAll(/^\s*click\s+[A-Za-z]\w*\s+href\s+"[^"]*\/reviews\/(\d+)/gm)].map((m) => Number(m[1]));
