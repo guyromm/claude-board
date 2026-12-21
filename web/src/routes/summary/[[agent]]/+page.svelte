@@ -130,7 +130,6 @@
 		}
 		return m;
 	};
-	// layout switch (guy 12-15): vertical (TB, default) or horizontal (LR); horizontal kept in ?dir=h
 	// horizontal is the default (guy 12-21: graph left, text right); vertical kept in ?dir=v (an old ?dir=h link is horizontal too)
 	let vertical = $state(page.url.searchParams.get('dir') === 'v');
 	function setDir(v: boolean) {
