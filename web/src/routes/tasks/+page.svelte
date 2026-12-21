@@ -6,6 +6,7 @@
 	import { groupTree } from '#lib/tasktree.ts';
 	import Md from '#lib/Md.svelte';
 	import { mdTeaser } from '#lib/links.ts';
+	import { makeLabeler, hue, GROUP } from '#lib/taskLabel.ts';
 
 	// Kanban over board.task: one column per status. ?root=ID[,ID...] narrows to those tasks and everything under
 	// them, ?not=ID[,ID...] hides those trees (e.g. "all projects except pethelp": ?not=1), ?who=HANDLE narrows to
@@ -45,49 +46,10 @@
 		for (let x = t.parent_id ? byId.get(t.parent_id) : undefined; x; x = x.parent_id ? byId.get(x.parent_id) : undefined) out.unshift(x);
 		return out;
 	};
-	// each project (top-level task tree) gets its own hue, stable per root id (golden-angle spacing)
-	const rootOf = (t: Task) => {
-		let x = t;
-		while (x.parent_id && byId.has(x.parent_id)) x = byId.get(x.parent_id)!;
-		return x;
-	};
-	const hue = (id: number) => Math.round((id * 137.508) % 360);
-	// under an umbrella task (#119/ daily commit review: one subtask per project) a task belongs to its
-	// assignee's project, so it is named and coloured after the assignee instead of the umbrella
-	const viaOwner = (t: Task) => rootOf(t).umbrella && rootOf(t).id !== t.id && !!t.assignee;
-	const nameHue = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
-	// what a task is for (doc:systems-and-projects): its nearest project node; else the system it (or an
-	// ancestor) names: system work; else Operations (backups, check-ups), named after its top-level task.
-	// An umbrella's subtasks (#119/ commit reviews, one per agent) go with their ASSIGNEE's work (guy 11-10): if a
-	// system the agent runs serves exactly one open project (ofana-app -> ofana), that project; else the agent's
-	// system, which serves several (classifier, scraper-engine: its commits touch many projects); else its handle.
-	type Label = { group: 0 | 1 | 2; name: string; hue: number };
-	const GROUP = ['Projects', 'Systems', 'Operations'] as const;
-	const systemOf = (t: Task) => {
-		for (let x: Task | undefined = t; x; x = x.parent_id ? byId.get(x.parent_id) : undefined) if (x.system) return x.system;
-		return null;
-	};
-	const labelOf = (t: Task): Label => {
-		const p = t.project_id ? byId.get(t.project_id) : undefined;
-		if (p) return { group: 0, name: p.slug ?? p.title.split(/ \(|:/)[0].trim(), hue: hue(p.id) };
-		if (viaOwner(t)) {
-			const a = t.assignee!;
-			const mine = systems.filter((s) => s.owner === a || s.instances.some((i) => i.agent === a))
-				.sort((x, y) => Number(y.owner === a) - Number(x.owner === a));
-			const open = (id: number) => { const p = byId.get(id); return !!p && p.status !== 'done' && p.status !== 'cancelled'; };
-			for (const s of mine) {
-				const ps = s.projects.filter((p) => open(p.id));
-				if (ps.length === 1) { const p = byId.get(ps[0].id)!; return { group: 0, name: p.slug ?? p.title.split(/ \(|:/)[0].trim(), hue: hue(p.id) }; }
-			}
-			const sys = mine[0]?.slug ?? t.assignee_system;
-			if (sys) return { group: 1, name: sys, hue: nameHue(sys) };
-			return { group: 2, name: a, hue: nameHue(a) };
-		}
-		const sys = systemOf(t);
-		if (sys) return { group: 1, name: sys, hue: nameHue(sys) };
-		const r = rootOf(t);
-		return { group: 2, name: r.title.split(/ \(|:|,/)[0].trim(), hue: hue(r.id) };
-	};
+	// project of a task: name, hue and group (lib/taskLabel.ts, shared with /summary)
+	const labeler = $derived(makeLabeler(tasks, systems));
+	const rootOf = (t: Task) => labeler.rootOf(t);
+	const labelOf = (t: Task) => labeler.labelOf(t);
 	const projColor = (t: Task) => `hsl(${labelOf(t).hue} 65% 50%)`;
 	const projName = (t: Task) => labelOf(t).name;
 	const inScope = (t: Task) => (!incl.length || incl.some((r) => under(t, r))) && !excl.some((r) => under(t, r));

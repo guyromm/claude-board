@@ -15,6 +15,8 @@
 	import { page } from '$app/state';
 	import { replaceState, goto } from '$app/navigation';
 	import { marked } from 'marked';
+	import { makeLabeler, groupByProject } from '#lib/taskLabel.ts';
+	import type { Task, SystemInfo } from '#lib/api.svelte.ts';
 	import { requestSummary, shiftDay, splitDayAgent, utcToday } from '#lib/summaryRequest.ts';
 
 	type Sess = { slug: string; title: string; created_at: string; updated_at: string };
@@ -134,6 +136,18 @@
 		return { graph: m?.[1] ?? '', text: m ? b.replace(m[0], '') : b };
 	};
 	const parts = $derived(split(shown?.body ?? ''));
+	// GROUPED BY PROJECT (guy 12-21: like /tasks, each group coloured and titled by its project): inside each ## section,
+	// the list items are grouped by the project of the first task they link (lib/taskLabel.ts, the same names and hues
+	// as /tasks); items without a task link go last, under "Other".
+	let allTasks = $state<Task[]>([]);
+	let systems = $state<SystemInfo[]>([]);
+	$effect(() => {
+		api<Task[]>('/tasks?order=id').then((r) => (allTasks = r.data)).catch(() => {});
+		api<SystemInfo[]>('/system_catalog?select=slug,owner,instances,projects&order=slug').then((r) => (systems = r.data)).catch(() => {});
+	});
+	const labeler = $derived(makeLabeler(allTasks, systems));
+	const byPath = $derived(new Map(allTasks.map((t) => [t.path, t])));
+	const blocks = $derived(allTasks.length ? groupByProject(parts.text, (path) => { const t = byPath.get(path); return t ? labeler.labelOf(t) : null; }) : [{ md: parts.text }]);
 	const before = $derived(split(prev?.body ?? ''));
 
 	// graph: a node whose definition line is new or changed gets the 'changed' class
@@ -195,7 +209,7 @@
 	});
 	let textBox = $state<HTMLDivElement>();
 	$effect(() => {
-		const el = textBox, ch = changedLines; void parts.text;
+		const el = textBox, ch = changedLines; void parts.text; void blocks;
 		if (!el) return;
 		queueMicrotask(() => {
 			for (const x of el.querySelectorAll('.changed')) x.classList.remove('changed');
@@ -262,7 +276,13 @@
 	{#if graphError}<p class="error small">graph: {graphError}</p>{/if}
 </div>
 <div class="tcol">
-{#if shown}<div class="text panel" bind:this={textBox}><Md text={parts.text} /></div>{/if}
+{#if shown}<div class="text panel" bind:this={textBox}>
+	{#each blocks as b, i (i)}
+		{#if b.group}
+			<div class="pgroup" style:--ph={b.group.hue == null ? null : `hsl(${b.group.hue} 65% 50%)`}><div class="pname">{b.group.name}</div><Md text={b.md} /></div>
+		{:else}<Md text={b.md} />{/if}
+	{/each}
+</div>{/if}
 {#if dropped.length}
 	<h2>Left the summary {win ? `in the last ${win === 1 ? 'day' : win + ' days'}` : 'since the save before'} <span class="muted small">({dropped.length})</span></h2>
 	<div class="text panel dropped"><Md text={dropped.join('\n')} /></div>
@@ -276,6 +296,9 @@
 {/if}
 
 <style>
+	.pgroup { border-left: 4px solid var(--ph, #bbb); background: color-mix(in srgb, var(--ph, #bbb) 7%, transparent); padding: 0.1rem 0 0.1rem 0.6rem; margin: 0.4rem 0; border-radius: 3px; }
+	.pgroup .pname { font-size: 0.8em; font-weight: 600; color: color-mix(in srgb, var(--ph, #777) 70%, black); }
+	.pgroup :global(ul) { margin: 0.2rem 0; }
 	.head { display: flex; gap: 1rem; align-items: baseline; flex-wrap: wrap; }
 	.nav { display: inline-flex; gap: 0.3rem; align-items: baseline; }
 	.nav button { padding: 0.1rem 0.45rem; }
