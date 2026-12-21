@@ -8,6 +8,7 @@
 	import { api } from '#lib/api.svelte.ts';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
+	import { every } from '#lib/poll.ts';
 	import { requestSummary, periodAgent, isoWeek, utcToday, shiftDay, periodLabel, weekMonday } from '#lib/summaryRequest.ts';
 
 	let { unit }: { unit: 'day' | 'week' } = $props();
@@ -15,16 +16,24 @@
 	const N = $derived(unit === 'day' ? 14 : 12);
 	let cells = $state<Cell[]>([]);
 	let error = $state('');
-	$effect(() => {
-		const u = unit;
+	// live: re-read every 30 s while the tab is visible (and at once on return to it), so newly saved summaries
+	// (e.g. the answer to a ↻ request) appear without a reload (guy 12-21)
+	let updated = $state('');
+	function load(u: 'day' | 'week') {
+		const done = () => { updated = new Date().toISOString().slice(11, 19) + 'Z'; error = ''; };
 		if (u === 'day')
 			api<{ handle: string; day: string; calls: number; tokens: number; version: number | null; saves: number; day_version: number | null }[]>('/rpc/summary_grid', { body: { days: 14 } })
-				.then((r) => (cells = r.data.map((c) => ({ handle: c.handle, p: c.day, calls: Number(c.calls), tokens: Number(c.tokens), version: c.version, saves: c.saves, own: c.day_version }))))
+				.then((r) => ((cells = r.data.map((c) => ({ handle: c.handle, p: c.day, calls: Number(c.calls), tokens: Number(c.tokens), version: c.version, saves: c.saves, own: c.day_version }))), done()))
 				.catch((e) => (error = e.message));
 		else
 			api<{ handle: string; label: string; calls: number; tokens: number; week_version: number | null }[]>('/rpc/summary_weeks', { body: { weeks: 12 } })
-				.then((r) => (cells = r.data.map((c) => ({ handle: c.handle, p: c.label, calls: Number(c.calls), tokens: Number(c.tokens), version: null, saves: 0, own: c.week_version }))))
+				.then((r) => ((cells = r.data.map((c) => ({ handle: c.handle, p: c.label, calls: Number(c.calls), tokens: Number(c.tokens), version: null, saves: 0, own: c.week_version }))), done()))
 				.catch((e) => (error = e.message));
+	}
+	$effect(() => {
+		const u = unit;
+		load(u);
+		return every(30_000, () => load(u));
 	});
 
 	const periods = $derived.by(() => {
@@ -100,6 +109,7 @@
 
 <div class="head">
 	<h1>Summaries by agent and {unit}</h1>
+	<span class="small muted" title="this page re-reads every 30 s while open">{updated ? `live · updated ${updated}` : ''}</span>
 	<span class="tabs">{#if unit === 'day'}<b>by day</b> · <a href="/summaries/weeks">by week</a>{:else}<a href="/summaries">by day</a> · <b>by week</b>{/if}</span>
 </div>
 <p class="small muted">Each cell is one {unit === 'day' ? 'UTC day' : 'week of the year (Monday to Sunday, UTC)'}. Its colour is how much the agent
