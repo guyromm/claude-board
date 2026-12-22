@@ -61,6 +61,10 @@
 {:else if inp.agent}
 	<p class="small muted">{agent} writes its summary itself, in its own chat on its own host, which the board can't read{#if chatUrl}
 		(<a href={chatUrl} target="_blank" rel="noopener">{agent}'s chat</a>){/if}. Below is what the board holds for the time between the save before and this one.</p>
+	{#if chatUrl && inp?.from}
+		<!-- guy 12-22 (a): the chat itself stays on the agent's host; this opens it at the span's start (claude-ui #t<time>) -->
+		<p><a href="{chatUrl}#t{encodeURIComponent(inp.from)}" target="_blank" rel="noopener">Open {agent}'s chat at {hm(inp.from)}</a>, the start of this span <span class="small muted">(its chat scrolls to the first message from then; until {agent}'s claude-ui is updated it opens at the newest)</span></p>
+	{/if}
 	<ul>
 		<li><b>span</b>: {hm(inp.from)} → {hm(inp.to)}</li>
 		{#if inp.use}<li><b>{inp.use.calls}</b> model calls by {agent}, {big(inp.use.tok_in + inp.use.tok_out)} tokens ({big(inp.use.tok_in)} in, {big(inp.use.tok_out)} out)</li>{/if}
