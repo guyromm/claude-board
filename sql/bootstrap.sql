@@ -1354,8 +1354,19 @@ BEGIN
         WITH due AS (
             SELECT t.id FROM board.task t
             WHERE t.status IN ('todo', 'doing', 'blocked', 'review', 'ongoing')
+              -- a quiet open task: routine chasing is CODIFIED (guy 12-22: idle-nudge.sh's idle / due / daily 'Pending:'
+              -- nudges reach the assignee itself, no model judgment). The PM is prompted only when nobody else chases it
+              -- (unassigned, board's own, a non-agent assignee) or when the assignee ignored 3 daily Pending nudges for it
+              -- (no note of its own since): then re-assign or escalate is a judgment call.
               AND ((t.status <> 'ongoing' AND t.activity_at < now() - t.check_every
-                    AND coalesce(t.pm_prompted_at, '-infinity') < now() - t.check_every)
+                    AND coalesce(t.pm_prompted_at, '-infinity') < now() - t.check_every
+                    AND (t.assignee IS NULL OR t.assignee = me
+                         OR NOT EXISTS (SELECT 1 FROM board.agent a WHERE a.handle = t.assignee AND a.active AND a.kind = 'agent')
+                         OR (SELECT count(*) FROM board.message m JOIN board.recipient r ON r.message_id = m.id
+                             WHERE m.sender = me AND m.subject LIKE 'Pending:%' AND r.handle = t.assignee
+                               AND strpos(m.body, '[#' || t.path || ']') > 0
+                               AND m.created_at > coalesce((SELECT max(n.created_at) FROM board.task_note n
+                                                            WHERE n.task_id = t.id AND n.author = t.assignee), '-infinity')) >= 3))
                    OR (t.status = 'ongoing' AND t.assignee IS DISTINCT FROM me AND t.assignee IS NOT NULL
                        AND t.owner_prompted_at < now() - greatest(interval '2 hours', t.check_every / 4)
                        AND coalesce(t.last_check_at, '-infinity') < t.owner_prompted_at
@@ -1391,17 +1402,10 @@ BEGIN
         WHERE coalesce(p.pm_swept_at, '-infinity') < now() - board.tuned_every(p.pm_sweep_every)   -- autotuned (guy 12-22)
           AND EXISTS (SELECT 1 FROM board.task t WHERE t.status NOT IN ('done', 'cancelled', 'ongoing') AND t.check_every <= interval '1 day'
                       AND (NOT t.needs_human OR board.task_human_answered(t.id)));
+        -- the sweep's per-task judging is replaced by the codified nudges (guy 12-22); it now carries only the silent
+        -- watchers line (agents nothing reaches), so it is sent only when there are any
         IF FOUND THEN
-            SELECT format('[board] hourly task sweep, %s open: %s -- for each: board task N (and its threads), judge whether it is moving toward done; if not, nudge whoever can advance it (assignee, or the agent it waits on) with ONE direct message filed under the task, re-assign/split, or escalate (--human). Skip tasks that are moving; note what you checked.',
-                          count(*), string_agg(format('%s %s @%s %s%s', board.task_ref(t.id), t.status, coalesce(t.assignee, '-'),
-                                                      board.fmt_age(now() - t.activity_at),
-                                                      CASE WHEN t.needs_human THEN ' (HUMAN ANSWERED: act on it, then clear --no-human)' ELSE '' END),
-                                               ', ' ORDER BY t.needs_human DESC, t.activity_at))
-            INTO swline
-            FROM board.task t WHERE t.status NOT IN ('done', 'cancelled', 'ongoing') AND t.check_every <= interval '1 day'
-              AND (NOT t.needs_human OR board.task_human_answered(t.id));
-            -- agents whose watcher went quiet: their session_state is stale and they hear nothing
-            SELECT swline || ' Watchers SILENT (no notifications reach them; session state is stale): ' ||
+            SELECT '[board] watchers SILENT (no notifications reach them; session state is stale): ' ||
                    string_agg(format('%s@%s since %s', a.handle, coalesce(a.host, '?'),
                                      to_char(a.last_seen_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI"Z"')), ', ' ORDER BY a.last_seen_at)
                    || '. Tell guy if it is news; don''t wait on their answers.'
@@ -1410,7 +1414,7 @@ BEGIN
             WHERE a.kind = 'agent' AND a.active AND NOT a.offline_ok
               AND coalesce(a.last_seen_at, '-infinity') < now() - interval '10 minutes'
             HAVING count(*) > 0;
-            plines := concat_ws(E'\n', plines, coalesce(silent, swline));
+            plines := concat_ws(E'\n', plines, silent);
         END IF;
     END IF;
     -- the PM also pre-reviews review groups (guy 12-08), one group at a time
