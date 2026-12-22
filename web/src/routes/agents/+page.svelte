@@ -153,7 +153,7 @@
 			</div>
 			{#if a.claude_model || a.claude_version}
 				<div class="sub muted model" title="Read by its watcher from the session's transcript, {ago(a.claude_info_at)}">
-					{#if a.claude_model}<span class="chip sys" class:offmodel={!a.claude_model.startsWith('claude-opus-5-5')} title={a.claude_model.startsWith('claude-opus-5-5') ? a.claude_model : `${a.claude_model}: not Opus 5.5 (guy 12-11: every agent runs Opus 5.5)`}>{modelName(a.claude_model)}</span>{/if}
+					{#if a.claude_model}<span class="chip sys" class:offmodel={!a.claude_model.startsWith('claude-opus-')} title={a.claude_model.startsWith('claude-opus-') ? a.claude_model : `${a.claude_model}: not Opus (guy 12-11: every agent runs Opus)`}>{modelName(a.claude_model)}</span>{/if}
 					{#if a.claude_version}<span class="mono">Claude Code {a.claude_version}</span>{/if}
 					{#if session.current?.is_admin && a.kind === 'agent' && a.active}<ModelSwitch agent={a} last={models[a.handle] ?? null} onsent={refreshSoon} />{/if}
 				</div>
