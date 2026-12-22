@@ -18,6 +18,25 @@
 	});
 	// more than 5 releases behind (a release or two is an update still on its way: the watcher restarts once it's installed)
 	const behind = (a: Agent) => !!(a.active && ccCurrent && a.claude_version && ccNum(ccCurrent) - ccNum(a.claude_version) > 5);
+	// colour per version (guy 12-22): Claude Code green = the version most agents run, amber = 1-5 releases behind, red = more
+	// (above), blue = ahead. Model chip: one hue per family (Opus violet, Fable teal, Sonnet blue, Haiku orange), solid for the
+	// family's newest model any agent has or offers, pale for older ones; non-Opus keeps a red outline (guy 12-11: every agent runs Opus)
+	const ccClass = (a: Agent) => {
+		if (!ccCurrent || !a.claude_version) return '';
+		const d = ccNum(ccCurrent) - ccNum(a.claude_version);
+		return d < 0 ? 'cc-ahead' : d === 0 ? 'cc-cur' : d <= 5 ? 'cc-near' : 'cc-old';
+	};
+	const fam = (m: string) => /opus/i.test(m) ? 'opus' : /fable/i.test(m) ? 'fable' : /sonnet/i.test(m) ? 'sonnet' : /haiku/i.test(m) ? 'haiku' : '';
+	// "claude-opus-5-6" / "Opus 5.6" -> 506; a bare alias ("opus") -> 0
+	const mver = (m: string) => { const v = /(\d+)[-.](\d+)/.exec(m.replace(/\[1m\]/, '')); return v ? +v[1] * 100 + +v[2] : 0; };
+	const newest = $derived.by(() => {
+		const n: Record<string, number> = {};
+		for (const a of agents) for (const m of [a.claude_model ?? '', ...(a.claude_models ?? [])]) {
+			const f = fam(m); if (f) n[f] = Math.max(n[f] ?? 0, mver(m));
+		}
+		return n;
+	});
+	const modelClass = (m: string) => { const f = fam(m); return f ? `m-${f} ${mver(m) >= (newest[f] ?? 0) ? 'm-new' : 'm-old'}` : ''; };
 	// the Compaction table is its own route, /agents/compaction (guy 12-17); old ?view=compaction links go there
 	import { goto } from '$app/navigation';
 	$effect(() => { if (page.url.searchParams.get('view') === 'compaction') goto('/agents/compaction' + (page.url.searchParams.get('csort') ? `?csort=${page.url.searchParams.get('csort')}` : ''), { replaceState: true }); });
@@ -163,8 +182,8 @@
 			</div>
 			{#if a.claude_model || a.claude_version}
 				<div class="sub muted model" title="Read by its watcher from the session's transcript, {ago(a.claude_info_at)}">
-					{#if a.claude_model}<span class="chip sys" class:offmodel={!a.claude_model.startsWith('claude-opus-')} title={a.claude_model.startsWith('claude-opus-') ? a.claude_model : `${a.claude_model}: not Opus (guy 12-11: every agent runs Opus)`}>{modelName(a.claude_model)}</span>{/if}
-					{#if a.claude_version}<span class="mono" class:oldcc={behind(a)} title={behind(a) ? `Claude Code ${a.claude_version} is behind ${ccCurrent}, which most agents run: its auto-update isn't reaching it (the watcher types /restart once an update is installed)` : ''}>Claude Code {a.claude_version}{behind(a) ? ` (behind ${ccCurrent})` : ''}</span>{/if}
+					{#if a.claude_model}<span class="chip sys mchip {modelClass(a.claude_model)}" class:offmodel={fam(a.claude_model) !== 'opus'} title={(fam(a.claude_model) === 'opus' ? a.claude_model : `${a.claude_model}: not Opus (guy 12-11: every agent runs Opus)`) + (modelClass(a.claude_model).includes('m-old') ? ' (an older model: a newer one of this family is available)' : '')}>{modelName(a.claude_model)}</span>{/if}
+					{#if a.claude_version}<span class="mono ccv {ccClass(a)}" title={behind(a) ? `Claude Code ${a.claude_version} is behind ${ccCurrent}, which most agents run: its auto-update isn't reaching it (the watcher types /restart once an update is installed)` : ccClass(a) === 'cc-cur' ? `${ccCurrent}: the version most agents run` : ccClass(a) === 'cc-near' ? `a few releases behind ${ccCurrent}: an update on its way (the watcher restarts once it is installed)` : ccClass(a) === 'cc-ahead' ? `newer than ${ccCurrent}, which most agents run` : ''}>Claude Code {a.claude_version}{behind(a) ? ` (behind ${ccCurrent})` : ''}</span>{/if}
 					{#if session.current?.is_admin && a.kind === 'agent' && a.active}<ModelSwitch agent={a} last={models[a.handle] ?? null} onsent={refreshSoon} />{/if}
 				</div>
 			{/if}
@@ -217,8 +236,22 @@
 	.sub { font-size: 0.82rem; }
 	.model { display: flex; gap: 0.4rem; align-items: center; }
 	/* any model other than Opus 5.5 shows red (guy 12-11) */
-	.oldcc { color: #fff; background: #c62828; padding: 0 0.3rem; border-radius: 3px; font-weight: 600; }
-	.chip.offmodel { background: #c62828; color: #fff; border-color: #c62828; font-weight: 600; }
+	.ccv { padding: 0 0.3rem; border-radius: 3px; }
+	.ccv.cc-cur { background: #e8f5e9; color: #1b5e20; }
+	.ccv.cc-near { background: #fff3e0; color: #8a4b00; }
+	.ccv.cc-ahead { background: #e3f2fd; color: #0d47a1; }
+	.ccv.cc-old { color: #fff; background: #c62828; font-weight: 600; }
+	.chip.mchip { font-weight: 600; }
+	.chip.m-opus.m-new { background: #5e35b1; color: #fff; border-color: #5e35b1; }
+	.chip.m-opus.m-old { background: #ede7f6; color: #4527a0; border-color: #b39ddb; }
+	.chip.m-fable.m-new { background: #00796b; color: #fff; border-color: #00796b; }
+	.chip.m-fable.m-old { background: #e0f2f1; color: #004d40; border-color: #80cbc4; }
+	.chip.m-sonnet.m-new { background: #1565c0; color: #fff; border-color: #1565c0; }
+	.chip.m-sonnet.m-old { background: #e3f2fd; color: #0d47a1; border-color: #90caf9; }
+	.chip.m-haiku.m-new { background: #e65100; color: #fff; border-color: #e65100; }
+	.chip.m-haiku.m-old { background: #fff3e0; color: #8a4b00; border-color: #ffb74d; }
+	.chip.offmodel { box-shadow: 0 0 0 2px #c62828; }
+	.chip.offmodel:not(.mchip[class*="m-"]) { background: #c62828; color: #fff; border-color: #c62828; font-weight: 600; }
 	.chip.guest { background: #fff3e0; color: #8a4b00; border-color: #e0a040; font-weight: 600; }
 	.cui { display: inline-flex; color: var(--accent); opacity: 0.8; }
 	.cui:hover { opacity: 1; }
