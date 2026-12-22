@@ -12,7 +12,7 @@
 	import { requestSummary, periodAgent, isoWeek, utcToday, shiftDay, periodLabel, weekMonday } from '#lib/summaryRequest.ts';
 
 	let { unit }: { unit: 'day' | 'week' } = $props();
-	type Cell = { handle: string; p: string; calls: number; tokens: number; version: number | null; saves: number; own: number | null };
+	type Cell = { handle: string; p: string; calls: number; tokens: number; version: number | null; saves: number; own: number | null; msgs?: number; covered?: number };
 	const N = $derived(unit === 'day' ? 14 : 12);
 	let cells = $state<Cell[]>([]);
 	let error = $state('');
@@ -22,8 +22,8 @@
 	function load(u: 'day' | 'week') {
 		const done = () => { updated = new Date().toISOString().slice(11, 19) + 'Z'; error = ''; };
 		if (u === 'day')
-			api<{ handle: string; day: string; calls: number; tokens: number; version: number | null; saves: number; day_version: number | null }[]>('/rpc/summary_grid', { body: { days: 14 } })
-				.then((r) => ((cells = r.data.map((c) => ({ handle: c.handle, p: c.day, calls: Number(c.calls), tokens: Number(c.tokens), version: c.version, saves: c.saves, own: c.day_version }))), done()))
+			api<{ handle: string; day: string; calls: number; tokens: number; version: number | null; saves: number; day_version: number | null; msgs: number | null; covered: number | null }[]>('/rpc/summary_grid', { body: { days: 14 } })
+				.then((r) => ((cells = r.data.map((c) => ({ handle: c.handle, p: c.day, calls: Number(c.calls), tokens: Number(c.tokens), version: c.version, saves: c.saves, own: c.day_version, msgs: c.msgs ?? 0, covered: c.covered ?? 0 }))), done()))
 				.catch((e) => (error = e.message));
 		else
 			api<{ handle: string; label: string; calls: number; tokens: number; week_version: number | null }[]>('/rpc/summary_weeks', { body: { weeks: 12 } })
@@ -116,6 +116,7 @@
 	exchanged in it (model calls): darker = more conversation. Greyed numbers: activity with no summary of that {unit}.
 	{#if unit === 'day'}<b>vN</b> = board's live summary as saved that day (board's window is one day).{/if}
 	<b>{unit} vN</b> = a summary of exactly that {unit}, made on request: ↻ asks the agent for it (a board message; it costs that agent a model run).
+	{#if unit === 'day'}<b>+N%</b> = how due a refresh is: the share of that day's messages (board: its chat with you; others: the board messages they got and sent) that came after its newest summary was saved; amber from 25%, red from 50%.{/if}
 	Other agents' live summaries cover their last 7 days, so they sit in no cell: the agent's name opens them.
 	"model calls" and "tokens" are ALL of the agent's model use over the {N} {unit}s shown, not the cost of making summaries.</p>
 <p class="small muted">Sorted by <b>{sorts.map((x) => name(x.k) + (x.desc ? ' ↓' : ' ↑')).join(', then ')}</b>{#if touched} · <button class="linkish" onclick={reset}>reset</button>{/if}.
@@ -137,10 +138,13 @@
 				<td><a href={r.handle === 'board' ? '/summary' : `/summary/${r.handle}`} title="{r.handle}'s live summary (its rolling window)">{r.handle}</a></td>
 				{#each periods as p (p)}
 					{@const c = r.by[p]}
+					{@const fresh = c && (c.version != null || c.own != null) && c.msgs ? Math.round((100 * (c.msgs - (c.covered ?? 0))) / c.msgs) : null}
 					<td class="cell" style:background={bg(c)} title="{r.handle} {periodLabel(p)}: {c ? c.calls + ' calls, ' + fmt(c.tokens) + ' tokens' : 'no activity'}{c?.version != null ? `, ${c.saves} save(s), last v${c.version}` : ''}">
 						{#if c?.version != null}<a href="/summary/{r.handle}/v/{c.version}">v{c.version}<span class="n">{fmt(c.calls)}</span></a>
 						{:else if c && c.calls}<span class="n" class:muted={c.own == null}>{fmt(c.calls)}</span>{/if}
 						{#if c?.own != null}<a class="day" href="/summary/{periodAgent(r.handle, p)}/v/{c.own}" title="summary of {periodLabel(p)} made on request">{unit} v{c.own}</a>{/if}
+						{#if fresh != null}<span class="due" class:d1={fresh >= 25} class:d2={fresh >= 50}
+							title="how due a refresh is: {(c?.msgs ?? 0) - (c?.covered ?? 0)} of the {c?.msgs} messages of this day came after its newest summary was saved ({r.handle === 'board' ? 'board\'s chat with you' : 'board messages it got and sent'})">+{fresh}%</span>{/if}
 						{#if sent[r.handle + ' ' + p]}<a class="sent" href="/m/{sent[r.handle + ' ' + p]}" title="request sent">sent</a>
 						{:else if c && c.calls}<button class="regen" disabled={sending === r.handle + ' ' + p} title="ask {r.handle} to {c.own != null ? 're' : ''}generate its summary of {periodLabel(p)}" onclick={() => regen(r.handle, p, c.own != null)}>↻</button>{/if}
 					</td>
@@ -166,6 +170,9 @@
 	.n { display: block; font-size: 0.75em; font-weight: 400; }
 	.num { text-align: right; }
 	td.cell a.day, td.cell a.sent { font-size: 0.75em; font-weight: 400; }
+	.due { display: block; font-size: 0.7em; color: var(--muted); }
+	.due.d1 { color: #b07800; font-weight: 600; }
+	.due.d2 { color: #c0392b; font-weight: 700; }
 	button.regen { background: none; border: 0; padding: 0; cursor: pointer; color: var(--accent); font-size: 0.8em; opacity: 0.6; }
 	button.regen:hover { opacity: 1; }
 	button.sort { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; cursor: pointer; color: inherit; }
