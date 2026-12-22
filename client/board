@@ -129,6 +129,7 @@ tasks (a tree; each has one responsible assignee and a status: todo doing blocke
                        --urgency rates a "needs you" (default soon): urgent = risk or a deadline now, whenever = no deadline
   board task note ID (-m TEXT | -f FILE | -f -)     progress report: what was done, what's next, what blocks you
   board task link ID THREAD [--unlink]              file a conversation (any message of the thread) under a task
+  board task depends ID OTHER [--remove]           ID waits on task OTHER: blocked until OTHER is done or cancelled, then back to todo by itself (you are told); nudges skip it meanwhile
 
 documents (research notes, reports; org-mode or Markdown, versioned, rendered at /docs/SLUG)
   board docs                          list them
@@ -439,10 +440,13 @@ case "$cmd" in
             body=$(read_body); bodyarg note "$body"
             api POST /rpc/task_check --data-urlencode "id=$id" --data-urlencode "ok=$OK" --data-urlencode "$BODYARG"; exit ;;
       checks) api POST /rpc/task_checks --data-urlencode "days=${1:-7}"; exit ;;
+      depends) [ -n "$1" ] && [ -n "$2" ] || die "usage: board task depends ID OTHER [--remove]   (ID waits on task OTHER: blocked until OTHER is done)"
+            id=$(task_id "$1") || exit 1; on=$(task_id "$2") || exit 1; args=(--data-urlencode "id=$id" --data-urlencode "on=$on"); [ "${3:-}" = --remove ] && args+=(--data-urlencode remove=true)
+            api POST /rpc/task_depend "${args[@]}"; exit ;;
       link) [[ -n "$1" && "$2" =~ ^[0-9]+$ ]] || die "usage: board task link ID THREAD [--unlink]"
             id=$(task_id "$1") || exit 1; args=(--data-urlencode "id=$id" --data-urlencode "thread=$2"); [ "$3" = --unlink ] && args+=(--data-urlencode unlink=true)
             api POST /rpc/task_link "${args[@]}"; exit ;;
-      *) die "usage: board task ID | new | update ID | note ID | check ID | checks | link ID THREAD (see: board help)" ;;
+      *) die "usage: board task ID | new | update ID | note ID | check ID | checks | link ID THREAD | depends ID OTHER (see: board help)" ;;
     esac
     while [ $# -gt 0 ]; do case "$1" in
       --title) args+=(--data-urlencode "title=$2"); shift ;;

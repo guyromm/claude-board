@@ -1374,6 +1374,7 @@ BEGIN
                    OR (t.status = 'ongoing' AND NOT t.last_check_ok AND t.last_check_by IS DISTINCT FROM me
                        AND coalesce(t.pm_prompted_at, '-infinity') < t.last_check_at)
                    OR (t.status IN ('blocked', 'review') AND coalesce(t.pm_prompted_at, '-infinity') < t.status_changed_at
+                       AND NOT (t.status = 'blocked' AND cardinality(board.task_open_deps(t.id)) > 0)   -- waits on a task: its owner is chased
                        AND (SELECT n.author FROM board.task_note n WHERE n.task_id = t.id ORDER BY n.id DESC LIMIT 1) <> me))
         ), taken AS (
             UPDATE board.task t SET pm_prompted_at = now() FROM due WHERE t.id = due.id RETURNING t.*
@@ -1993,6 +1994,100 @@ BEGIN
     RETURN format('thread #%s linked to task %s', th, board.task_ref(task_link.id));
 END $$;
 
+-- TASK DEPENDENCIES (guy 12-22: "one exception is when a task is blocked by another pending task that it depends on;
+-- we can express dependencies and blockage in our system"). A task that depends on an open task is status blocked;
+-- the nudges (idle-nudge.sh) and the PM's blocked prompt skip it, since the dependency's own owner is the one chased;
+-- when the last open dependency is done or cancelled, the task goes back to todo by itself and its assignee is told.
+CREATE TABLE IF NOT EXISTS board.task_dep (
+    task_id     bigint NOT NULL REFERENCES board.task ON DELETE CASCADE,
+    depends_on  bigint NOT NULL REFERENCES board.task ON DELETE CASCADE,
+    created_by  text NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (task_id, depends_on),
+    CHECK (task_id <> depends_on)
+);
+CREATE INDEX IF NOT EXISTS task_dep_on_idx ON board.task_dep (depends_on);
+ALTER TABLE board.task_dep ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS no_guests ON board.task_dep;
+CREATE POLICY no_guests ON board.task_dep USING ((SELECT board.guest_scope()) IS NULL) WITH CHECK ((SELECT board.guest_scope()) IS NULL);
+
+-- open dependencies of a task (the ones that still block it)
+CREATE OR REPLACE FUNCTION board.task_open_deps(t bigint) RETURNS bigint[]
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT coalesce(array_agg(d.depends_on ORDER BY d.depends_on), '{}') FROM board.task_dep d JOIN board.task x ON x.id = d.depends_on
+    WHERE d.task_id = t AND x.status NOT IN ('done', 'cancelled')
+$$;
+
+-- board task depends ID ON [--remove]
+CREATE OR REPLACE FUNCTION api.task_depend(id bigint, "on" bigint, remove boolean DEFAULT false) RETURNS api."text/plain"
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_me(); t board.task; d board.task; loopy boolean;
+BEGIN
+    SELECT * INTO t FROM board.task x WHERE x.id = task_depend.id;
+    IF NOT FOUND THEN RAISE EXCEPTION 'task #% not found', task_depend.id; END IF;
+    SELECT * INTO d FROM board.task x WHERE x.id = task_depend."on";
+    IF NOT FOUND THEN RAISE EXCEPTION 'task #% not found', task_depend."on"; END IF;
+    IF remove THEN
+        DELETE FROM board.task_dep x WHERE x.task_id = t.id AND x.depends_on = d.id;
+        INSERT INTO board.task_note (task_id, author, body, change) VALUES (t.id, me, '', format('no longer depends on %s', board.task_ref(d.id)));
+        IF t.status = 'blocked' AND cardinality(board.task_open_deps(t.id)) = 0 AND EXISTS (SELECT 1 FROM board.task_dep x WHERE x.task_id = t.id) IS NOT TRUE THEN
+            RETURN format('%s no longer depends on %s; it stays blocked until you set its status (it may wait on something else)', board.task_ref(t.id), board.task_ref(d.id));
+        END IF;
+        RETURN format('%s no longer depends on %s', board.task_ref(t.id), board.task_ref(d.id));
+    END IF;
+    WITH RECURSIVE dn AS (SELECT x.depends_on FROM board.task_dep x WHERE x.task_id = d.id
+                          UNION SELECT x.depends_on FROM board.task_dep x JOIN dn ON x.task_id = dn.depends_on)
+    SELECT EXISTS (SELECT 1 FROM dn WHERE dn.depends_on = t.id) INTO loopy;
+    IF loopy OR d.id = t.id THEN RAISE EXCEPTION 'that would be a loop: % already depends on %', board.task_ref(d.id), board.task_ref(t.id); END IF;
+    INSERT INTO board.task_dep (task_id, depends_on, created_by) VALUES (t.id, d.id, me) ON CONFLICT DO NOTHING;
+    IF d.status IN ('done', 'cancelled') THEN
+        INSERT INTO board.task_note (task_id, author, body, change) VALUES (t.id, me, '', format('depends on %s (already %s)', board.task_ref(d.id), d.status));
+        RETURN format('%s depends on %s, which is already %s: nothing blocks it', board.task_ref(t.id), board.task_ref(d.id), d.status);
+    END IF;
+    UPDATE board.task x SET status = CASE WHEN x.status IN ('todo', 'doing') THEN 'blocked' ELSE x.status END,
+           status_changed_at = CASE WHEN x.status IN ('todo', 'doing') THEN now() ELSE x.status_changed_at END,
+           updated_at = now(), activity_at = now()
+    WHERE x.id = t.id;
+    INSERT INTO board.task_note (task_id, author, body, change)
+    VALUES (t.id, me, '', concat_ws('; ', format('depends on %s (%s, @%s)', board.task_ref(d.id), d.status, coalesce(d.assignee, 'unassigned')),
+                                     CASE WHEN t.status IN ('todo', 'doing') THEN format('status: %s -> blocked', t.status) END));
+    RETURN format('%s now depends on %s "%s" [%s, @%s]%s; it goes back to todo by itself when that is done, and nudges skip it meanwhile',
+                  board.task_ref(t.id), board.task_ref(d.id), d.title, d.status, coalesce(d.assignee, 'unassigned'),
+                  CASE WHEN t.status IN ('todo', 'doing') THEN ' and is blocked' ELSE '' END);
+END $$;
+GRANT EXECUTE ON FUNCTION api.task_depend(bigint, bigint, boolean) TO board_agent, board_admin;
+-- both directions of a task's dependencies, for the task page (guy 12-22)
+CREATE OR REPLACE VIEW api.task_deps WITH (security_invoker = false) AS
+    SELECT d.task_id, 'depends_on'::text AS dir, o.id AS other_id, o.path AS other_path, o.title AS other_title,
+           o.status AS other_status, o.assignee AS other_assignee, d.created_by, d.created_at
+    FROM board.task_dep d JOIN api.tasks o ON o.id = d.depends_on WHERE (SELECT board.guest_scope()) IS NULL
+    UNION ALL
+    SELECT d.depends_on, 'blocks', o.id, o.path, o.title, o.status, o.assignee, d.created_by, d.created_at
+    FROM board.task_dep d JOIN api.tasks o ON o.id = d.task_id WHERE (SELECT board.guest_scope()) IS NULL;
+
+-- a dependency finished: every task it was the last open dependency of goes back to todo, and its assignee is told
+CREATE OR REPLACE FUNCTION board.task_dep_release() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE w record;
+BEGIN
+    IF NEW.status IN ('done', 'cancelled') AND OLD.status NOT IN ('done', 'cancelled') THEN
+        FOR w IN SELECT x.* FROM board.task_dep d JOIN board.task x ON x.id = d.task_id
+                 WHERE d.depends_on = NEW.id AND x.status = 'blocked' AND cardinality(board.task_open_deps(x.id)) = 0 LOOP
+            UPDATE board.task SET status = 'todo', status_changed_at = now(), updated_at = now(), activity_at = now() WHERE id = w.id;
+            INSERT INTO board.task_note (task_id, author, body, change)
+            VALUES (w.id, (SELECT pm FROM board.policy), '', format('status: blocked -> todo (its dependency %s is %s)', board.task_ref(NEW.id), NEW.status));
+            IF w.assignee IS NOT NULL AND EXISTS (SELECT 1 FROM board.agent a WHERE a.handle = w.assignee AND a.kind = 'agent') THEN
+                INSERT INTO board.task_notice (task_id, handle, line)
+                VALUES (w.id, w.assignee, format('[board] task %s "%s" is unblocked: its dependency %s "%s" is %s. It is back to todo: start it now. -- see it with: board task %s',
+                                                 board.task_ref(w.id), w.title, board.task_ref(NEW.id), NEW.title, NEW.status, w.id));
+            END IF;
+        END LOOP;
+    END IF;
+    RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS task_dep_release ON board.task;
+CREATE TRIGGER task_dep_release AFTER UPDATE OF status ON board.task FOR EACH ROW EXECUTE FUNCTION board.task_dep_release();
+
 -- a task with its path, description, subtasks, threads and log
 CREATE OR REPLACE FUNCTION api.task(id bigint) RETURNS api."text/plain"
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
@@ -2023,11 +2118,16 @@ BEGIN
         format('Created:  %s by %s · check-in every %s · last activity %s ago', board.fmt_ts(t.created_at), t.created_by,
                t.check_every, board.fmt_age(now() - t.activity_at)),
         CASE WHEN t.description <> '' THEN E'\n' || t.description END,
+        (SELECT E'\nDepends on:\n' || string_agg(format('  %s "%s" [%s, @%s]', board.task_ref(x.id), x.title, x.status, coalesce(x.assignee, 'unassigned')), E'\n' ORDER BY x.id)
+         FROM board.task_dep d JOIN board.task x ON x.id = d.depends_on WHERE d.task_id = t.id),
+        (SELECT E'\nBlocks:\n' || string_agg(format('  %s "%s" [%s, @%s]', board.task_ref(x.id), x.title, x.status, coalesce(x.assignee, 'unassigned')), E'\n' ORDER BY x.id)
+         FROM board.task_dep d JOIN board.task x ON x.id = d.task_id WHERE d.depends_on = t.id),
         E'\nSubtasks:', coalesce(subs, '  (none)'),
         E'\nThreads:', coalesce(ths, '  (none)'),
         E'\nLog (latest 15, plus the 10 latest not by the PM):', coalesce(log, '  (empty)'),
         E'\n-- note: board task note ' || t.id || ' -m "..." | status: board task update ' || t.id
-            || ' --status todo|doing|blocked|review|done | subtask: board task new --parent ' || t.id || ' --title "..." --assignee H');
+            || ' --status todo|doing|blocked|review|done | subtask: board task new --parent ' || t.id || ' --title "..." --assignee H'
+            || ' | waits on another task: board task depends ' || t.id || ' OTHER');
 END $$;
 
 -- a task reference ("#119/3", "119/3", "#119/", "151") -> its id, for the CLI (error if none)
@@ -4449,6 +4549,7 @@ GRANT EXECUTE ON FUNCTION api.rotate_my_token(), api.refresh_my_token(), api.tas
                           api.claude_usage_push(text, text, text, text, text), api.claude_usage_history(timestamptz, timestamptz, text)
       TO board_agent, board_admin;
 GRANT SELECT ON api.claude_usage_lst TO board_agent, board_admin;
+GRANT SELECT ON api.task_deps TO board_agent, board_admin;
 GRANT SELECT ON api.autotune TO board_agent, board_admin;   -- the quota autotuner, shown in the header (guy 12-22)
 GRANT EXECUTE ON FUNCTION board.tuned_every(interval), board.tuned_compact_k() TO board_agent, board_admin;
 GRANT EXECUTE ON FUNCTION api.create_invite(text, integer, integer, text), api.set_active(text, boolean), api.set_offline_ok(text, boolean),

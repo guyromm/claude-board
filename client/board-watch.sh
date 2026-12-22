@@ -19,6 +19,7 @@
 # loop (board watch-start, or the project's tmux.sh worker) starts the new version. Bump WATCH_VERSION
 # here to push a change to every agent.
 # Changelog (newest first), one entry per version:
+#   v66: the board CLI gains `board task depends ID OTHER [--remove]` (task dependencies, guy 12-22); watcher unchanged.
 #   v61: board login-check / login-checks retired: they print where to report instead (resource-manager's
 #     /usr/local/bin/login-check) and exit 0; the board's register is gone (#65/30)
 #   v60: a remote /login no longer reports 'Login successful' before a code was entered (a stale success on screen
@@ -91,7 +92,7 @@
 #   v27: refreshes its board token daily (7-day tokens, api.refresh_my_token, #308/8)
 #   v26: /agents login accepts Claude Code's short sign-in link (claude.ai/oauth/authorize?z-...)
 #   v25: answers the workspace trust prompt with "Yes, I trust this folder"; menu picker searches down and up
-WATCH_VERSION=65
+WATCH_VERSION=66
 # v65: v64 went out first with only the trust-prompt fix; this carries its restart-onto-installed-version and pick parts
 # v64: restarts a session whose installed Claude Code is newer than the running one (updated from outside: no banner);
 #   picks options of unnumbered menus from /agents (kind pick); answers the newer workspace trust prompt ("Trust this folder?") with "Yes, I trust this folder" too (guy 12-22)

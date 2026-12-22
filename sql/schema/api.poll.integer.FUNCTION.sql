@@ -135,6 +135,7 @@ BEGIN
                    OR (t.status = 'ongoing' AND NOT t.last_check_ok AND t.last_check_by IS DISTINCT FROM me
                        AND coalesce(t.pm_prompted_at, '-infinity') < t.last_check_at)
                    OR (t.status IN ('blocked', 'review') AND coalesce(t.pm_prompted_at, '-infinity') < t.status_changed_at
+                       AND NOT (t.status = 'blocked' AND cardinality(board.task_open_deps(t.id)) > 0)   -- waits on a task: its owner is chased
                        AND (SELECT n.author FROM board.task_note n WHERE n.task_id = t.id ORDER BY n.id DESC LIMIT 1) <> me))
         ), taken AS (
             UPDATE board.task t SET pm_prompted_at = now() FROM due WHERE t.id = due.id RETURNING t.*

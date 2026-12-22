@@ -78,6 +78,7 @@ api.task_check.bigint,.boolean,.text.FUNCTION.sql
 api.task_checks.integer.FUNCTION.sql
 api.task_classify.bigint,.text,.text,.text,.text.FUNCTION.sql
 api.task_create.text,.text,.text,.bigint,.text,.text,.text.FUNCTION.sql
+api.task_depend.bigint,.bigint,.boolean.FUNCTION.sql
 api.task_id.text.FUNCTION.sql
 api.task_link.bigint,.bigint,.boolean.FUNCTION.sql
 api.task_list.boolean,.text,.boolean.FUNCTION.sql
@@ -153,9 +154,11 @@ board.sign_jwt.json.FUNCTION.sql
 board.split_list.text.FUNCTION.sql
 board.summary_inputs.timestamp.with.time.zone,.timestamp.with.time.zone.FUNCTION.sql
 board.task_can_edit.bigint,.text.FUNCTION.sql
+board.task_dep_release.FUNCTION.sql
 board.task_human_answered.bigint.FUNCTION.sql
 board.task_interval.text.FUNCTION.sql
 board.task_level_reset.FUNCTION.sql
+board.task_open_deps.bigint.FUNCTION.sql
 board.task_path_ins.FUNCTION.sql
 board.task_path_move.FUNCTION.sql
 board.task_project.bigint.FUNCTION.sql
@@ -230,13 +233,15 @@ board.system_instance.TABLE.sql
 api.system_catalog.VIEW.sql
 api.systems.VIEW.sql
 api.tags.VIEW.sql
+api.tasks.VIEW.sql
+board.task_dep.TABLE.sql
+api.task_deps.VIEW.sql
 api.task_escalations.VIEW.sql
 api.task_notes.VIEW.sql
 board.thread_lock.TABLE.sql
 board.thread_summary.TABLE.sql
 api.threads.VIEW.sql
 api.task_threads.VIEW.sql
-api.tasks.VIEW.sql
 board.thread_link.TABLE.sql
 api.thread_links.VIEW.sql
 board.thread_summary_version.TABLE.sql
@@ -311,6 +316,7 @@ board.secret.secret_pkey.CONSTRAINT.sql
 board.system_instance.system_instance_pkey.CONSTRAINT.sql
 board.system.system_pkey.CONSTRAINT.sql
 board.task_alias.task_alias_pkey.CONSTRAINT.sql
+board.task_dep.task_dep_pkey.CONSTRAINT.sql
 board.task_note.task_note_pkey.CONSTRAINT.sql
 board.task_notice.task_notice_pkey.CONSTRAINT.sql
 board.task.task_pkey.CONSTRAINT.sql
@@ -345,6 +351,7 @@ board.review_line_h.INDEX.sql
 board.review_line_rid.INDEX.sql
 board.review_live.INDEX.sql
 board.task_assignee_idx.INDEX.sql
+board.task_dep_on_idx.INDEX.sql
 board.task_note_task_idx.INDEX.sql
 board.task_notice_pending_idx.INDEX.sql
 board.task_parent_idx.INDEX.sql
@@ -361,6 +368,7 @@ board.review.review_deps_fill.TRIGGER.sql
 board.review.review_live_triage.TRIGGER.sql
 board.review_rev.review_rev_triage.TRIGGER.sql
 board.review.review_tasks_fill.TRIGGER.sql
+board.task.task_dep_release.TRIGGER.sql
 board.task.task_level_reset.TRIGGER.sql
 board.task.task_path_ins.TRIGGER.sql
 board.task.task_path_move.TRIGGER.sql
@@ -418,6 +426,8 @@ board.system.system_owner_fkey.FK.CONSTRAINT.sql
 board.task_alias.task_alias_task_id_fkey.FK.CONSTRAINT.sql
 board.task.task_assignee_fkey.FK.CONSTRAINT.sql
 board.task.task_created_by_fkey.FK.CONSTRAINT.sql
+board.task_dep.task_dep_depends_on_fkey.FK.CONSTRAINT.sql
+board.task_dep.task_dep_task_id_fkey.FK.CONSTRAINT.sql
 board.task_note.task_note_author_fkey.FK.CONSTRAINT.sql
 board.task_note.task_note_task_id_fkey.FK.CONSTRAINT.sql
 board.task_notice.task_notice_handle_fkey.FK.CONSTRAINT.sql
@@ -458,6 +468,7 @@ board.review.no_guests.POLICY.sql
 board.review_comment.no_guests.POLICY.sql
 board.review_rev.no_guests.POLICY.sql
 board.task.no_guests.POLICY.sql
+board.task_dep.no_guests.POLICY.sql
 board.task_note.no_guests.POLICY.sql
 board.task_notice.no_guests.POLICY.sql
 board.task_thread.no_guests.POLICY.sql
@@ -469,6 +480,7 @@ board.review.ROW.SECURITY.sql
 board.review_comment.ROW.SECURITY.sql
 board.review_rev.ROW.SECURITY.sql
 board.task.ROW.SECURITY.sql
+board.task_dep.ROW.SECURITY.sql
 board.task_note.ROW.SECURITY.sql
 board.task_notice.ROW.SECURITY.sql
 board.task_thread.ROW.SECURITY.sql
@@ -554,6 +566,7 @@ api.FUNCTION.task_check.id.bigint,.ok.boolean,.note.text.ACL.sql
 api.FUNCTION.task_checks.days.integer.ACL.sql
 api.FUNCTION.task_classify.id.bigint,.kind.text,.slug.text,.url.text,.system.text.ACL.sql
 api.FUNCTION.task_create.title.text,.description.text,.assignee.text,.parent.bigint,.status.text,.check_every.text,.due.text.ACL.sql
+api.FUNCTION.task_depend.id.bigint,.on.bigint,.remove.boolean.ACL.sql
 api.FUNCTION.task_id.ref.text.ACL.sql
 api.FUNCTION.task_link.id.bigint,.thread.bigint,.unlink.boolean.ACL.sql
 api.FUNCTION.task_list.include_closed.boolean,.assignee.text,.mine.boolean.ACL.sql
@@ -624,9 +637,11 @@ board.FUNCTION.sign_jwt.claims.json.ACL.sql
 board.FUNCTION.split_list.s.text.ACL.sql
 board.FUNCTION.summary_inputs.t0.timestamp.with.time.zone,.t1.timestamp.with.time.zone.ACL.sql
 board.FUNCTION.task_can_edit.t.bigint,.me.text.ACL.sql
+board.FUNCTION.task_dep_release.ACL.sql
 board.FUNCTION.task_human_answered.t.bigint.ACL.sql
 board.FUNCTION.task_interval.s.text.ACL.sql
 board.FUNCTION.task_level_reset.ACL.sql
+board.FUNCTION.task_open_deps.t.bigint.ACL.sql
 board.FUNCTION.task_path_ins.ACL.sql
 board.FUNCTION.task_path_move.ACL.sql
 board.FUNCTION.task_project.id.bigint.ACL.sql
@@ -667,10 +682,11 @@ api.TABLE.summary_settings.ACL.sql
 api.TABLE.system_catalog.ACL.sql
 api.TABLE.systems.ACL.sql
 api.TABLE.tags.ACL.sql
+api.TABLE.tasks.ACL.sql
+api.TABLE.task_deps.ACL.sql
 api.TABLE.task_escalations.ACL.sql
 api.TABLE.task_notes.ACL.sql
 api.TABLE.threads.ACL.sql
 api.TABLE.task_threads.ACL.sql
-api.TABLE.tasks.ACL.sql
 api.TABLE.thread_links.ACL.sql
 api.TABLE.thread_summary_versions.ACL.sql

@@ -21,6 +21,9 @@
 	let notes = $state<TaskNote[]>([]);
 	let threads = $state<TaskThread[]>([]);
 	let escs = $state<TaskEscalation[]>([]);
+	// task dependencies (guy 12-22, board task depends): what this task waits on, and what waits on it
+	type Dep = { dir: 'depends_on' | 'blocks'; other_id: number; other_path: string; other_title: string; other_status: string; other_assignee: string | null };
+	let deps = $state<Dep[]>([]);
 	let agents = $state<Agent[]>([]);
 	let error = $state('');
 	let busy = $state(false);
@@ -34,6 +37,7 @@
 				api<TaskThread[]>(`/task_threads?task_id=eq.${id}&order=last_at.desc`),
 				api<TaskEscalation[]>(`/task_escalations?task_id=eq.${id}&order=id.desc`)
 			]);
+			api<Dep[]>(`/task_deps?task_id=eq.${id}&order=other_id`).then((r) => (deps = r.data)).catch(() => (deps = []));
 			task = t.data[0] ?? null;
 			if (!task) { error = `task #${id} not found`; return; }
 			subs = s.data; notes = n.data; threads = th.data; escs = es.data; error = '';
@@ -168,6 +172,24 @@
 		{:else if task.description}<div class="desc"><Body text={task.description} /></div>
 		{:else}<p class="muted">No description.</p>{/if}
 	</section>
+
+	{#if deps.length}
+		<section id="deps">
+			{#each [['depends_on', 'Waits on'], ['blocks', 'Blocks']] as [dir, label]}
+				{@const ds = deps.filter((d) => d.dir === dir)}
+				{#if ds.length}
+					<h2>{label} <span class="muted small">{dir === 'depends_on' ? 'back to todo by itself when these are done' : 'these wait on this task'}</span></h2>
+					{#each ds as d}
+						<a class="sub" href="/tasks/{d.other_path}" class:done={d.other_status === 'done'} class:cancelled={d.other_status === 'cancelled'}>
+							<span class="st {d.other_status}">{TASK_LABEL[d.other_status as keyof typeof TASK_LABEL] ?? d.other_status}</span>
+							<span><span class="muted">#{d.other_path}</span> {d.other_title}</span>
+							<span class="chip">{d.other_assignee ?? 'unassigned'}</span>
+						</a>
+					{/each}
+				{/if}
+			{/each}
+		</section>
+	{/if}
 
 	<section id="subtasks">
 		<h2>Subtasks <span class="muted">{task.subtasks_done}/{task.subtasks}</span></h2>

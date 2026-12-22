@@ -32,11 +32,16 @@ BEGIN
         format('Created:  %s by %s · check-in every %s · last activity %s ago', board.fmt_ts(t.created_at), t.created_by,
                t.check_every, board.fmt_age(now() - t.activity_at)),
         CASE WHEN t.description <> '' THEN E'\n' || t.description END,
+        (SELECT E'\nDepends on:\n' || string_agg(format('  %s "%s" [%s, @%s]', board.task_ref(x.id), x.title, x.status, coalesce(x.assignee, 'unassigned')), E'\n' ORDER BY x.id)
+         FROM board.task_dep d JOIN board.task x ON x.id = d.depends_on WHERE d.task_id = t.id),
+        (SELECT E'\nBlocks:\n' || string_agg(format('  %s "%s" [%s, @%s]', board.task_ref(x.id), x.title, x.status, coalesce(x.assignee, 'unassigned')), E'\n' ORDER BY x.id)
+         FROM board.task_dep d JOIN board.task x ON x.id = d.task_id WHERE d.depends_on = t.id),
         E'\nSubtasks:', coalesce(subs, '  (none)'),
         E'\nThreads:', coalesce(ths, '  (none)'),
         E'\nLog (latest 15, plus the 10 latest not by the PM):', coalesce(log, '  (empty)'),
         E'\n-- note: board task note ' || t.id || ' -m "..." | status: board task update ' || t.id
-            || ' --status todo|doing|blocked|review|done | subtask: board task new --parent ' || t.id || ' --title "..." --assignee H');
+            || ' --status todo|doing|blocked|review|done | subtask: board task new --parent ' || t.id || ' --title "..." --assignee H'
+            || ' | waits on another task: board task depends ' || t.id || ' OTHER');
 END $$;
 
 

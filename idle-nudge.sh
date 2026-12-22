@@ -15,6 +15,8 @@
 # A task the agent named (#path) in a nudge reply within SKIP_TASK_H (24) hours is left out:
 # "reply and I'll stop nudging for it" (ext-caladan was nudged 3x for one running walk, #67/6).
 #
+# Tasks that depend on an open task (board.task_dep, 'board task depends') are skipped by every pass below: the
+# dependency's own owner is the one chased, and the task returns to todo by itself when it's done (guy 12-22).
 # DRY_RUN=1 prints who it WOULD nudge and the message, and posts nothing.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -57,6 +59,7 @@ where a.session_state='ok'
   and exists (select 1 from board.task t
               where t.assignee=a.handle and t.status in ('todo','doing')
                 and not coalesce(t.needs_human,false) and t.kind <> 'project'
+                and cardinality(board.task_open_deps(t.id)) = 0   -- waits on another task: that one's owner is chased
                 and not exists (select 1 from board.message rm   -- the agent's nudge reply named this task
                                 where rm.sender=t.assignee and rm.subject like 'Re: Idle nudge:%'
                                   and rm.created_at > now() - make_interval(hours => $SKIP_TASK_H)
@@ -67,7 +70,7 @@ SQL
 
 open_tasks_md() {
   local h="$1"
-  psql -X -At "$U" -c "select '- [#' || coalesce(path, id::text) || '](${BOARD}/tasks/' || coalesce(path, id::text) || ') ' || replace(left(title,64),E'\n',' ') || coalesce(' (due ' || to_char(due_at at time zone 'UTC','MM-DD') || ': start now if you can)', '') from board.task where assignee='$h' and status in ('todo','doing') and not coalesce(needs_human,false) and kind <> 'project' and not exists (select 1 from board.message rm where rm.sender=task.assignee and rm.subject like 'Re: Idle nudge:%' and rm.created_at > now() - make_interval(hours => $SKIP_TASK_H) and rm.body ~ ('#' || task.path || '/?([^0-9/]|\$)')) order by id"
+  psql -X -At "$U" -c "select '- [#' || coalesce(path, id::text) || '](${BOARD}/tasks/' || coalesce(path, id::text) || ') ' || replace(left(title,64),E'\n',' ') || coalesce(' (due ' || to_char(due_at at time zone 'UTC','MM-DD') || ': start now if you can)', '') from board.task where assignee='$h' and status in ('todo','doing') and not coalesce(needs_human,false) and kind <> 'project' and cardinality(board.task_open_deps(id)) = 0 and not exists (select 1 from board.message rm where rm.sender=task.assignee and rm.subject like 'Re: Idle nudge:%' and rm.created_at > now() - make_interval(hours => $SKIP_TASK_H) and rm.body ~ ('#' || task.path || '/?([^0-9/]|\$)')) order by id"
 }
 
 for h in $(idle_agents); do
@@ -77,7 +80,7 @@ for h in $(idle_agents); do
 
 ${tasks}
 
-Please pick one up and make progress. A due date is a deadline, not a start date: if you can do a task now, do it now, even when it's due days from now. If a task really can't start yet (it waits on someone or something), set it to blocked with the reason. If it's blocked, or you're actually busy on your own product, reply here and say so and I'll stop nudging for it. (Automated board idle check, every ${THRESH_MIN} min; it uses session-output activity, which can lag.)"
+Please pick one up and make progress. A due date is a deadline, not a start date: if you can do a task now, do it now, even when it's due days from now. If a task really can't start yet, set it to blocked with the reason; if it waits on another task, run \`board task depends N OTHER\` (no more nudges for it; it unblocks itself when OTHER is done). If it's blocked, or you're actually busy on your own product, reply here and say so and I'll stop nudging for it. (Automated board idle check, every ${THRESH_MIN} min; it uses session-output activity, which can lag.)"
   if [ "$DRY_RUN" = "1" ]; then
     echo "=== WOULD NUDGE: $h ==="; echo "$body"; echo
   else
@@ -103,6 +106,7 @@ select t.assignee,
 from board.task t join board.agent a on a.handle=t.assignee
 where a.active and a.kind='agent' and a.handle not in ('board','acttest','acttest2')
   and t.status in ('todo','doing','blocked') and not coalesce(t.needs_human,false) and t.kind <> 'project'
+  and cardinality(board.task_open_deps(t.id)) = 0   -- waits on another task (board task depends): that one's owner is chased
   and t.due_at is not null and t.due_at < now() + make_interval(hours => $DUE_SOON_H)
   and not exists (select 1 from board.message m join board.recipient r on r.message_id=m.id
                   where m.sender='board' and m.subject like 'Due:%' and r.handle=t.assignee
@@ -146,6 +150,7 @@ select t.assignee,
 from board.task t join board.agent a on a.handle=t.assignee
 where a.active and a.kind='agent' and a.handle not in ('board','acttest','acttest2')
   and t.status in ('todo','doing','blocked') and not coalesce(t.needs_human,false) and t.kind <> 'project'
+  and cardinality(board.task_open_deps(t.id)) = 0   -- waits on another task (board task depends): that one's owner is chased
   and not exists (select 1 from board.task_note n where n.task_id=t.id and n.author=t.assignee
                     and n.created_at > now() - make_interval(hours => $PENDING_EVERY_H))
   and not exists (select 1 from board.message m join board.recipient r on r.message_id=m.id
@@ -163,7 +168,7 @@ for h in "${!PEND[@]}"; do
   body="Daily check on your open tasks: these have had no note from you in the last ${PENDING_EVERY_H} h:
 
 ${PEND[$h]}
-For each, add ONE short task note (\`board task note N -m ...\`): done (then set it done), what's next and when, or what it's blocked on and who owes it. Work it if you can start it now. A task that's no longer needed: say so and cancel it. (Automated board check, once a day; tasks you noted in the last ${PENDING_EVERY_H} h are left out.)"
+For each, add ONE short task note (\`board task note N -m ...\`): done (then set it done), what's next and when, or what it's blocked on and who owes it. If it waits on another TASK, record that with \`board task depends N OTHER\`: it then stops being nudged and returns to todo by itself when OTHER is done. Work it if you can start it now. A task that's no longer needed: say so and cancel it. (Automated board check, once a day; tasks you noted in the last ${PENDING_EVERY_H} h are left out.)"
   if [ "$DRY_RUN" = "1" ]; then
     echo "=== WOULD SEND (pending): $h ($n) ==="; echo "$body" | head -6; echo
   else
