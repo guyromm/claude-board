@@ -123,6 +123,10 @@
 		e.preventDefault();
 		goto(n.href);
 	};
+	// phone menu (guy 12-22, from /summaries): under 700 px the nav folds behind a ☰ button that shows the current page;
+	// it closes again on every navigation
+	let menuOpen = $state(false);
+	$effect(() => { void page.url.pathname; menuOpen = false; });
 	const hint = (n: { key?: string }) => (n.key ? `Alt+${n.key.toUpperCase()}` : undefined);
 	const active = (href: string) =>
 		href === '/' ? page.url.pathname === '/' || page.url.pathname.startsWith('/m/')
@@ -145,7 +149,10 @@
 			{#if tune}<a class="tune" href="/usage" title="Autotune ({tune.autotune ? 'on' : 'off'}): steers the weekly Claude quota toward the even pace (the dashed line on /usage). {tune.tune_note ?? ''}. Nudges and the PM sweep every {iv(tune.nudge_every_eff)} / {iv(tune.sweep_every_eff)} (set: {iv(tune.idle_nudge_every)} / {iv(tune.pm_sweep_every)}); auto-compact at {tune.compact_k_eff}k tokens (set: {tune.auto_compact_k}k). Updated {tune.tune_at?.slice(11, 16) ?? '?'}Z, hourly.">nudge ×{Number(tune.nudge_mult).toFixed(2)} · compact ×{Number(tune.compact_mult).toFixed(2)}</a>{/if}
 		</div>
 		{#if session.current}
-			<nav>
+			<button class="menubtn" aria-expanded={menuOpen} aria-controls="mainnav" onclick={() => (menuOpen = !menuOpen)}>
+				{menuOpen ? '✕' : '☰'} {[...nav, ...adminNav].find((n) => active(n.href))?.label ?? 'Menu'}{#if !menuOpen && (badge('t') || badge('r'))}<span class="dot" title="open items in Tasks / Reviews"></span>{/if}
+			</button>
+			<nav id="mainnav" class:open={menuOpen}>
 				{#each [...nav, ...(session.current.is_admin ? adminNav : [])] as n}
 					<a href={n.href} class:on={active(n.href)} title={hint(n)}>{n.label}{#if badge(n.key)}<span class="count {n.key === 'p' ? 'lv-' + agentsLevel : n.key === 't' ? 'lv-' + tasksLevel : ''}" title={badgeTitle[n.key!]}>{badge(n.key)}</span>{/if}{#if n.key === 'u' && usage?.weekly_pct != null}<span class="quota q-{usage.level ?? 'none'}"
 						title="{Math.round(Number(usage.weekly_pct))}% of the weekly Claude quota used; at this pace the week ends at {Math.round(Number(usage.projected_pct))}% ({usage.level === 'red' ? 'won\'t last the week' : usage.level === 'yellow' ? 'about even' : 'lasts the week'})">{Math.round(Number(usage.weekly_pct))}%</span>{/if}</a>
@@ -299,10 +306,17 @@
 	.bell { font-size: 1rem; text-decoration: none; }
 	.bell.err { outline: 1px solid var(--warn); border-radius: 4px; }
 	.perr { color: var(--warn); font-size: 0.75rem; max-width: 18rem; }
-	@media (max-width: 600px) {
+	.menubtn { display: none; }
+	@media (max-width: 700px) {
 		.bar { gap: 0.4rem 1rem; }
-		nav { order: 3; flex-basis: 100%; gap: 0.9rem; font-size: 0.9rem; }
-		.who { margin-left: auto; }
+		.menubtn { display: inline-flex; align-items: center; gap: 0.35rem; order: 2; background: var(--panel); color: var(--ink);
+			border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem 0.7rem; font: inherit; font-size: 0.95rem; cursor: pointer; }
+		.menubtn .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--warn); }
+		.who { order: 3; margin-left: auto; }
+		nav { display: none; order: 4; flex-basis: 100%; flex-direction: column; gap: 0; font-size: 1rem; }
+		nav.open { display: flex; }
+		nav a { padding: 0.6rem 0.25rem; border-bottom: 1px solid var(--line); }
+		nav a.on { border-bottom-color: var(--accent); }
 	}
 	main { max-width: 1100px; margin: 0 auto; padding: 1.25rem 1rem 4rem; }
 	main.wide { max-width: none; }

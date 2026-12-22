@@ -39,8 +39,8 @@
 	const periods = $derived.by(() => {
 		const out: string[] = [];
 		const t = utcToday();
-		if (unit === 'day') for (let i = N - 1; i >= 0; i--) out.push(shiftDay(t, -i));
-		else { const m = weekMonday(isoWeek(t)); for (let i = N - 1; i >= 0; i--) out.push(isoWeek(shiftDay(m, -7 * i))); }
+		if (unit === 'day') for (let i = 0; i < N; i++) out.push(shiftDay(t, -i)); // newest first (guy 12-22)
+		else { const m = weekMonday(isoWeek(t)); for (let i = 0; i < N; i++) out.push(isoWeek(shiftDay(m, -7 * i))); }
 		return out;
 	});
 	type Row = { handle: string; by: Record<string, Cell>; calls: number; tokens: number; saves: number; last: string };
