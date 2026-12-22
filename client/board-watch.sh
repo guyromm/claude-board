@@ -91,7 +91,10 @@
 #   v27: refreshes its board token daily (7-day tokens, api.refresh_my_token, #308/8)
 #   v26: /agents login accepts Claude Code's short sign-in link (claude.ai/oauth/authorize?z-...)
 #   v25: answers the workspace trust prompt with "Yes, I trust this folder"; menu picker searches down and up
-WATCH_VERSION=63
+WATCH_VERSION=65
+# v65: v64 went out first with only the trust-prompt fix; this carries its restart-onto-installed-version and pick parts
+# v64: restarts a session whose installed Claude Code is newer than the running one (updated from outside: no banner);
+#   picks options of unnumbered menus from /agents (kind pick); answers the newer workspace trust prompt ("Trust this folder?") with "Yes, I trust this folder" too (guy 12-22)
 # v63: /agents may also switch to a bare alias (opus, sonnet, haiku, fable, +[1m]): older Claude Code versions list only those
 # v62: reads the model list from its session's own /model menu (once per Claude Code version, or on request from
 #   /agents), so /agents offers exactly the models that version has (guy 12-22); Esc leaves the menu, nothing is saved
@@ -460,10 +463,35 @@ read_models() {
     sed -n -E 's/^[[:space:]]*(❯[[:space:]]*)?[0-9]+\.[[:space:]]+([A-Z][A-Za-z]+( [0-9]+(\.[0-9]+)?)?( \(1M context\))?)([[:space:]]{2,}.*|[[:space:]]*✔.*|[[:space:]]*)$/\2/p' <<<"$names" |
         grep -a -v '^Default' | awk '!seen[$0]++'
 }
+# v64 (guy 12-22, #65/41/1): an update installed from OUTSIDE the session (npm -g, \`claude update\` in a shell,
+# another session's auto-update) never shows the banner, so the session ran its old binary for weeks (yad2, ext-gma6,
+# whatsapp). Every RESTART_RETRY s the watcher asks the claude that the session's own PATH finds for its version
+# (PATH from /proc/<pid>/environ of the session's claude process); newer than the running one = restart as above.
+STALE_CHECKED=0
+claude_pid() {
+    local root; root=$(tmux display-message -p -t "$T" '#{pane_pid}' 2>/dev/null) || return 1
+    ps -e -o pid=,ppid=,comm= 2>/dev/null | awk -v root="$root" '
+        { par[$1] = $2; cmd[$1] = $3 }
+        END { for (p in par) if (cmd[p] == "claude") for (q = p; q != "" && q > 1; q = par[q]) if (q == root) { print p; exit } }'
+}
+installed_cc_version() {
+    local pid path
+    pid=$(claude_pid); [ -n "$pid" ] && [ -r "/proc/$pid/environ" ] || return 1
+    path=$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^PATH=//p' | head -n 1)
+    [ -n "$path" ] || return 1
+    PATH="$path" timeout 20 claude --version 2>/dev/null | grep -o -E '^[0-9]+\.[0-9]+\.[0-9]+' | head -n 1
+}
+ver_newer() { [ -n "$1" ] && [ -n "$2" ] && [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
 maybe_restart() {
-    local rc=0
+    local rc=0 inst
     [ "$SESSION" = ok ] && [ -z "$L_ID" ] && [ ! -s "$PENDING" ] || return 0
-    tail_screen 8 | grep -a -q 'Update installed' && tail_screen 8 | grep -a -q '/restart to apply' || return 0
+    if ! { tail_screen 8 | grep -a -q 'Update installed' && tail_screen 8 | grep -a -q '/restart to apply'; }; then
+        [ $(( $(now) - STALE_CHECKED )) -ge "$RESTART_RETRY" ] || return 0
+        STALE_CHECKED=$(now)
+        inst=$(installed_cc_version) || return 0
+        ver_newer "$inst" "$CLAUDE_VERSION" || return 0
+        log "the installed Claude Code is $inst, the session runs $CLAUDE_VERSION: restarting onto it"
+    fi
     [ $(( $(now) - RESTART_TRIED )) -ge "$RESTART_RETRY" ] || return 0
     in_mode && return 0
     tail_screen 4 | grep -a -q 'esc to interrupt' && return 0     # a turn is running
@@ -496,7 +524,8 @@ maybe_restart() {
 OPTIN_DIALOGS='Teach auto mode about your environment\?'
 answer_known_dialogs() {
     [ -z "$L_ID" ] || return 0
-    if tail_screen 20 | grep -a -q 'Is this a project you created or one you trust'; then
+    # v64: newer Claude Code titles it "Trust this folder?" (whatsapp 12-22: unnumbered "❯ No, exit / Yes, I trust this folder")
+    if tail_screen 20 | grep -a -q -E 'Is this a project you created or one you trust|Trust this folder\?'; then
         if pick_option 'Yes, I trust this folder'; then log "answered the workspace trust prompt with 'Yes, I trust this folder'"; sleep 4
         else log "workspace trust prompt seen but no 'Yes, I trust this folder' option"; fi
     fi
@@ -566,7 +595,7 @@ input_step() {  # ID KIND VALUE
             while [ $w -lt 24 ] && { tail_screen 4 | grep -a -q 'esc to interrupt' || input_busy; }; do sleep 5; w=$((w + 1)); done
             if tail_screen 4 | grep -a -q 'esc to interrupt'; then input_report "$id" failed "a turn is still running after 2 min; try again later"; return; fi
             if input_busy; then input_report "$id" failed "the input line isn't free ($INPUT_WHY)"; return; fi ;;
-        choice|text)
+        choice|text|pick)
             if ! dialog_open; then input_report "$id" failed "no dialog is open in the session any more (answered already?)"; return; fi ;;
         *)  # type / enter / escape (v35): any screen of Claude's that hides the input line (a text prompt, /stats, a
             # "press Enter" screen), never the input line itself and never a shell
@@ -578,6 +607,10 @@ input_step() {  # ID KIND VALUE
             fi ;;
     esac
     case "$kind" in
+        pick)  # v64 (guy 12-22, whatsapp's "Trust this folder?"): a menu WITHOUT numbers: move the ❯ marker to the option
+            # whose text starts with the given label, then Enter (pick_option: Enter only on that line)
+            local re; re=$(printf '%s' "$val" | sed 's/[][\\.^$*+?(){}|/]/\\&/g')
+            if ! pick_option "$re"; then input_report "$id" failed "option '$val' not found in the menu"; return; fi ;;
         choice)
             [[ "$val" =~ ^[1-9]$ ]] || { input_report "$id" failed "bad option '$val'"; return; }
             if ! tail_screen 30 | grep -a -q -E "(^|[[:space:]❯])$val\.[[:space:]]"; then

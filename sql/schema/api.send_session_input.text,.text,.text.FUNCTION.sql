@@ -40,6 +40,13 @@ BEGIN
     ELSIF send_session_input.kind IN ('compact', 'models') THEN v := NULL;
     ELSIF send_session_input.kind = 'choice' THEN
         IF v IS NULL OR v !~ '^[1-9]$' THEN RAISE EXCEPTION 'choice must be one option number, 1-9'; END IF;
+    -- 'pick' (guy 12-22): an option of a menu WITHOUT numbers, by its text (watcher v64+ moves the marker to it)
+    ELSIF send_session_input.kind = 'pick' THEN
+        IF coalesce(a.watcher_version, 0) < 65 THEN
+            RAISE EXCEPTION '%''s watcher (v%) can''t pick unnumbered options yet (needs v65)', a.handle, coalesce(a.watcher_version, 0)
+                USING HINT = 'it self-upgrades within 5 minutes of a new version';
+        END IF;
+        IF v IS NULL OR length(v) > 200 OR v ~ '[[:cntrl:]]' THEN RAISE EXCEPTION 'pick needs the option''s text (one line, up to 200 characters)'; END IF;
     ELSIF send_session_input.kind = 'text' THEN
         IF v IS NULL THEN RAISE EXCEPTION 'empty text'; END IF;
         IF length(v) > 2000 THEN RAISE EXCEPTION 'text is longer than 2000 characters'; END IF;
@@ -57,7 +64,7 @@ BEGIN
             RAISE EXCEPTION '%''s watcher (v%) can''t press Enter in a prompt yet (needs v35)', a.handle, coalesce(a.watcher_version, 0);
         END IF;
         v := NULL;
-    ELSE RAISE EXCEPTION 'kind must be choice, text, type, enter, escape, model, compact or models';
+    ELSE RAISE EXCEPTION 'kind must be choice, pick, text, type, enter, escape, model, compact or models';
     END IF;
     UPDATE board.input_request x SET state = 'cancelled', updated_at = now(), message = 'replaced by a newer answer'
      WHERE x.handle = a.handle AND x.state = 'queued';

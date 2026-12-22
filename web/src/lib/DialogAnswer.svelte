@@ -13,6 +13,16 @@
 		const m = /^(?:❯\s*)?([1-9])\.\s+(.+)$/.exec(l);
 		return m ? [{ n: m[1], label: m[2] }] : [];
 	}));
+	// a menu WITHOUT numbers (guy 12-22, whatsapp's "Trust this folder?": "❯ No, exit / Yes, I trust this folder / enter to
+	// confirm"): the ❯ line and the lines after it, up to the footer, are its options; picked by text (watcher v64+)
+	const plain = $derived.by(() => {
+		if (options.length) return [];
+		const f = lines.findIndex((l) => /^enter to (select|confirm)\b/i.test(l));
+		const c = lines.findIndex((l) => /^❯\s*\S/.test(l));
+		if (f < 0 || c < 0 || c > f) return [];
+		return lines.slice(c, f).map((l) => l.replace(/^❯\s*/, '').trim()).filter((l) => l && l.length <= 200);
+	});
+	const v64 = $derived((agent.watcher_version ?? 0) >= 65);
 	const freeOpt = $derived(options.find((o) => /^(Type something|Other)\b/i.test(o.label)));
 	const choices = $derived(options.filter((o) => o !== freeOpt && !/^Chat about this/i.test(o.label)));
 
@@ -20,7 +30,7 @@
 	// v35 (guy 12-06, degoogle): a prompt with no numbered options (a text field, /stats, "press Enter") gets a line
 	// typed straight into it + Enter, or Enter alone; older watchers only answer numbered dialogs
 	const v35 = $derived((agent.watcher_version ?? 0) >= 35);
-	async function send(kind: 'choice' | 'text' | 'type' | 'enter' | 'escape', value?: string) {
+	async function send(kind: 'choice' | 'pick' | 'text' | 'type' | 'enter' | 'escape', value?: string) {
 		busy = true; err = '';
 		try { await api('/rpc/send_session_input', { body: { handle: agent.handle, kind, value: value ?? null } }); if (kind === 'text' || kind === 'type') text = ''; onsent?.(); }
 		catch (e) { err = (e as Error).message; } finally { busy = false; }
@@ -37,21 +47,28 @@
 			{/each}
 		</div>
 	{/if}
+	{#if plain.length && v64}
+		<div class="row">
+			{#each plain as o}
+				<button onclick={() => send('pick', o)} disabled={busy || last?.state === 'queued'} title="move to “{o}” and press Enter">{o}</button>
+			{/each}
+		</div>
+	{/if}
 	{#if freeOpt}
 		<form class="row" onsubmit={(e) => { e.preventDefault(); if (text.trim()) send('text', text.trim()); }}>
 			<input bind:value={text} maxlength="2000" placeholder="Type an answer (picks “{freeOpt.label}”, one line)" />
 			<button disabled={busy || !text.trim() || last?.state === 'queued'}>Send</button>
 		</form>
-	{:else if !choices.length && v35}
+	{:else if !choices.length && !(plain.length && v64) && v35}
 		<form class="row" onsubmit={(e) => { e.preventDefault(); if (text.trim()) send('type', text.trim()); }}>
 			<input bind:value={text} maxlength="2000" placeholder="Type into the prompt (one line, then Enter)" />
 			<button disabled={busy || !text.trim() || last?.state === 'queued'}>Send</button>
 		</form>
 	{/if}
 	<div class="row">
-		{#if !choices.length && v35}<button onclick={() => send('enter')} disabled={busy || last?.state === 'queued'} title="press Enter in the prompt">Enter</button>{/if}
+		{#if !choices.length && !(plain.length && v64) && v35}<button onclick={() => send('enter')} disabled={busy || last?.state === 'queued'} title="press Enter in the prompt">Enter</button>{/if}
 		<button class="link" onclick={() => send('escape')} disabled={busy || last?.state === 'queued'} title="Esc: cancel the dialog / close the screen">Esc (cancel / close)</button>
-		{#if !options.length}<span class="muted small">No numbered options read from the screen{v35 ? ': type into it, press Enter or Esc.' : ` (watcher v${agent.watcher_version ?? '?'}: needs v35 to type into it).`}</span>{/if}
+		{#if !options.length && !(plain.length && v64)}<span class="muted small">No numbered options read from the screen{v35 ? ': type into it, press Enter or Esc.' : ` (watcher v${agent.watcher_version ?? '?'}: needs v35 to type into it).`}</span>{/if}
 	</div>
 	{#if err}<p class="error small">{err}</p>{/if}
 	{#if last && fresh}
