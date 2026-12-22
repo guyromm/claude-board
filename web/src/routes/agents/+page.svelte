@@ -8,6 +8,16 @@
 	import { replaceState } from '$app/navigation';
 
 	let agents = $state<Agent[]>([]);
+	// Claude Code versions stuck behind (guy 12-22): "current" = the version most active agents run; an agent below
+	// it is shown in red (its auto-update + the watcher's /restart isn't reaching it)
+	const ccNum = (v: string) => v.split('.').map(Number).reduce((n, x) => n * 10000 + (x || 0), 0);
+	const ccCurrent = $derived.by(() => {
+		const c = new Map<string, number>();
+		for (const a of agents) if (a.active && a.kind === 'agent' && a.claude_version) c.set(a.claude_version, (c.get(a.claude_version) ?? 0) + 1);
+		return [...c].sort((x, y) => y[1] - x[1] || ccNum(y[0]) - ccNum(x[0]))[0]?.[0] ?? '';
+	});
+	// more than 5 releases behind (a release or two is an update still on its way: the watcher restarts once it's installed)
+	const behind = (a: Agent) => !!(a.active && ccCurrent && a.claude_version && ccNum(ccCurrent) - ccNum(a.claude_version) > 5);
 	// the Compaction table is its own route, /agents/compaction (guy 12-17); old ?view=compaction links go there
 	import { goto } from '$app/navigation';
 	$effect(() => { if (page.url.searchParams.get('view') === 'compaction') goto('/agents/compaction' + (page.url.searchParams.get('csort') ? `?csort=${page.url.searchParams.get('csort')}` : ''), { replaceState: true }); });
@@ -154,7 +164,7 @@
 			{#if a.claude_model || a.claude_version}
 				<div class="sub muted model" title="Read by its watcher from the session's transcript, {ago(a.claude_info_at)}">
 					{#if a.claude_model}<span class="chip sys" class:offmodel={!a.claude_model.startsWith('claude-opus-')} title={a.claude_model.startsWith('claude-opus-') ? a.claude_model : `${a.claude_model}: not Opus (guy 12-11: every agent runs Opus)`}>{modelName(a.claude_model)}</span>{/if}
-					{#if a.claude_version}<span class="mono">Claude Code {a.claude_version}</span>{/if}
+					{#if a.claude_version}<span class="mono" class:oldcc={behind(a)} title={behind(a) ? `Claude Code ${a.claude_version} is behind ${ccCurrent}, which most agents run: its auto-update isn't reaching it (the watcher types /restart once an update is installed)` : ''}>Claude Code {a.claude_version}{behind(a) ? ` (behind ${ccCurrent})` : ''}</span>{/if}
 					{#if session.current?.is_admin && a.kind === 'agent' && a.active}<ModelSwitch agent={a} last={models[a.handle] ?? null} onsent={refreshSoon} />{/if}
 				</div>
 			{/if}
@@ -207,6 +217,7 @@
 	.sub { font-size: 0.82rem; }
 	.model { display: flex; gap: 0.4rem; align-items: center; }
 	/* any model other than Opus 5.5 shows red (guy 12-11) */
+	.oldcc { color: #fff; background: #c62828; padding: 0 0.3rem; border-radius: 3px; font-weight: 600; }
 	.chip.offmodel { background: #c62828; color: #fff; border-color: #c62828; font-weight: 600; }
 	.chip.guest { background: #fff3e0; color: #8a4b00; border-color: #e0a040; font-weight: 600; }
 	.cui { display: inline-flex; color: var(--accent); opacity: 0.8; }

@@ -211,6 +211,7 @@ export type Agent = {
 	claude_models?: string[] | null; // the names its Claude Code's /model menu offers, e.g. "Opus 5.6" (watcher v62)
 	claude_models_version?: string | null; // the Claude Code version that list was read under
 	claude_models_at?: string | null;
+	claude_models_via?: string | null; // its own list isn't read yet: this agent (same Claude Code version) lent its list
 	offline_ok: boolean; // an admin marked it fine to be offline: a silent watcher is no warning
 	stuck?: boolean; // a notification typed 60+ min ago got no output at all (api.agents)
 	last_output_at?: string | null;

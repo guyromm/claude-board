@@ -13,6 +13,7 @@ BEGIN
         WHEN 'summary_delay'    THEN UPDATE board.policy SET summary_delay = value::interval;
         WHEN 'pm_notify_hourly' THEN UPDATE board.policy SET pm_notify_hourly = value::integer;
         WHEN 'auto_compact_k'   THEN UPDATE board.policy SET auto_compact_k = value::integer;
+        WHEN 'autotune'         THEN UPDATE board.policy SET autotune = value::boolean, tune_at = NULL;
         ELSE RAISE EXCEPTION 'unknown throttle %', set_throttle.name;
     END CASE;
     RETURN api.throttles();

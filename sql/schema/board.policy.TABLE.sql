@@ -22,6 +22,11 @@ CREATE TABLE board.policy (
     prereview_enabled boolean DEFAULT false NOT NULL,
     idle_nudge_every interval DEFAULT '01:30:00'::interval NOT NULL,
     auto_compact_k integer DEFAULT 250 NOT NULL,
+    autotune boolean DEFAULT true NOT NULL,
+    tune_h numeric DEFAULT 1 NOT NULL,
+    tune_at timestamp with time zone,
+    tune_gap numeric,
+    tune_note text,
     CONSTRAINT policy_singleton_check CHECK (singleton)
 );
 

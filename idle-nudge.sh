@@ -49,8 +49,9 @@ where a.session_state='ok'
   and coalesce(sent.t,'epoch')         < now() - make_interval(mins => $THRESH_MIN)
   and coalesce(recv.t,'epoch')         < now() - make_interval(mins => $THRESH_MIN)
   and coalesce(noted.t,'epoch')        < now() - make_interval(mins => $THRESH_MIN)
-  -- cooldown: the agent's own override, else board.policy.idle_nudge_every (both set on /admin; 'infinity' = never)
-  and coalesce(nudged.t,'epoch')       < now() - coalesce(a.idle_nudge_every, (select idle_nudge_every from board.policy), make_interval(mins => $COOLDOWN_MIN))
+  -- cooldown: the agent's own override, else board.policy.idle_nudge_every (both set on /admin; 'infinity' = never),
+  -- times the autotuner's nudge multiplier (board.tuned_every, guy 12-22: track the weekly quota's even pace)
+  and coalesce(nudged.t,'epoch')       < now() - coalesce(board.tuned_every(coalesce(a.idle_nudge_every, (select idle_nudge_every from board.policy))), make_interval(mins => $COOLDOWN_MIN))
   and coalesce(replied.t,'epoch')      < now() - make_interval(hours => $REPLIED_H)
   and exists (select 1 from board.task t
               where t.assignee=a.handle and t.status in ('todo','doing')

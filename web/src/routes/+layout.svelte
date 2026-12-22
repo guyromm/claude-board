@@ -56,6 +56,7 @@
 				.then((r) => { counts.t = r.data.length; tasksLevel = r.data.some((t) => t.human_level === 1) ? 'red' : r.data.some((t) => t.human_level === 2) ? 'yellow' : 'green'; })
 				.catch(() => {});
 			api<{ id: number }[]>('/reviews?select=id&status=eq.open').then((r) => (counts.r = r.data.length)).catch(() => {});
+			api<Tune[]>('/autotune').then((r) => (tune = r.data[0] ?? null)).catch(() => {});
 			// weekly quota used, the subscription with the worst pace first (guy 12-14, #897)
 			api<Usage[]>('/claude_usage_lst?select=weekly_pct,projected_pct,level,subscription&order=projected_pct.desc.nullslast&limit=1')
 				.then((r) => (usage = r.data[0] ?? null)).catch(() => {});
@@ -67,6 +68,12 @@
 	let counts = $state<{ t: number; r: number }>({ t: 0, r: 0 });
 	// Tasks (needs you) badge colour (guy 12-16): red = any urgent, yellow = any soon, else green (only 'whenever' asks)
 	let tasksLevel = $state<'red' | 'yellow' | 'green'>('green');
+	type Tune = { autotune: boolean; nudge_mult: number; compact_mult: number; tune_note: string | null; tune_at: string | null;
+		idle_nudge_every: string; nudge_every_eff: string; pm_sweep_every: string; sweep_every_eff: string; auto_compact_k: number; compact_k_eff: number };
+	let tune = $state<Tune | null>(null);
+	// "04:22:00.524" -> "4h22m"
+	const iv = (x: string | null) => { if (!x) return '?'; if (x === 'infinity') return 'never'; const m = /^(?:(\d+) days? )?(\d+):(\d+)/.exec(x); if (!m) return x;
+		const h = Number(m[1] ?? 0) * 24 + Number(m[2]); return `${h ? h + 'h' : ''}${Number(m[3]) ? Number(m[3]) + 'm' : h ? '' : '0m'}`; };
 	type Usage = { weekly_pct: number | null; projected_pct: number | null; level: string | null; subscription: string | null };
 	let usage = $state<Usage | null>(null);
 	const badge = (key?: string) => (key === 't' ? counts.t : key === 'r' ? counts.r : key === 'p' ? blocked.length + expiring.length : 0);
@@ -132,7 +139,11 @@
 
 <header>
 	<div class="bar">
-		<a class="mark" href="/"><img src={favicon} alt="" width="22" height="22" /><b>board<span>{brand}</span></b></a>
+		<div class="brandcol">
+			<a class="mark" href="/"><img src={favicon} alt="" width="22" height="22" /><b>board<span>{brand}</span></b></a>
+			<!-- the quota autotuner's multipliers (guy 12-22): nudge x (1/h) on idle nudges + PM sweep, compact x h on the auto-compact threshold -->
+			{#if tune}<a class="tune" href="/usage" title="Autotune ({tune.autotune ? 'on' : 'off'}): steers the weekly Claude quota toward the even pace (the dashed line on /usage). {tune.tune_note ?? ''}. Nudges and the PM sweep every {iv(tune.nudge_every_eff)} / {iv(tune.sweep_every_eff)} (set: {iv(tune.idle_nudge_every)} / {iv(tune.pm_sweep_every)}); auto-compact at {tune.compact_k_eff}k tokens (set: {tune.auto_compact_k}k). Updated {tune.tune_at?.slice(11, 16) ?? '?'}Z, hourly.">nudge ×{Number(tune.nudge_mult).toFixed(2)} · compact ×{Number(tune.compact_mult).toFixed(2)}</a>{/if}
+		</div>
 		{#if session.current}
 			<nav>
 				{#each [...nav, ...(session.current.is_admin ? adminNav : [])] as n}
@@ -267,6 +278,8 @@
 	}
 	.mark { font-family: var(--mono); font-weight: 700; color: var(--ink); font-size: 1.05rem; display: inline-flex; align-items: center; gap: 0.45rem; }
 	.mark:hover { text-decoration: none; }
+	.brandcol { display: flex; flex-direction: column; line-height: 1.1; }
+	.tune { font-family: var(--mono); font-size: 0.68rem; color: var(--muted); padding-left: calc(22px + 0.45rem); white-space: nowrap; }
 	.mark img { display: block; }
 	.mark span { color: var(--muted); font-weight: 400; }
 	.sessions-alert {

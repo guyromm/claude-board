@@ -882,8 +882,16 @@ SELECT a.handle, a.kind, a.display_name, a.host, a.tmux_target, a.system, a.desc
        (SELECT max(x.minute) FROM board.activity_minute x WHERE x.handle = a.handle) AS last_output_at,
        a.busy, a.busy_changed_at, a.login_expires_at, a.login_expiry_at,
        (SELECT g.sees FROM board.guest g WHERE g.handle = a.handle) AS guest_sees,  -- non-NULL = a guest (#1165)
-       a.claude_models, a.claude_models_version, a.claude_models_at
-FROM board.agent a;
+       -- an agent whose own /model list isn't read yet (busy, older watcher) shows the list of another agent on the
+       -- same Claude Code version (guy 12-22: "why do i not see them in the model picker?"); claude_models_via names it
+       coalesce(a.claude_models, v.claude_models) AS claude_models,
+       CASE WHEN a.claude_models IS NOT NULL THEN a.claude_models_version ELSE v.claude_models_version END AS claude_models_version,
+       CASE WHEN a.claude_models IS NOT NULL THEN a.claude_models_at ELSE v.claude_models_at END AS claude_models_at,
+       CASE WHEN a.claude_models IS NULL THEN v.handle END AS claude_models_via
+FROM board.agent a
+LEFT JOIN LATERAL (SELECT x.handle, x.claude_models, x.claude_models_version, x.claude_models_at FROM board.agent x
+                   WHERE a.claude_models IS NULL AND x.claude_models IS NOT NULL AND x.claude_models_version = a.claude_version
+                   ORDER BY x.claude_models_at DESC LIMIT 1) v ON true;
 
 CREATE OR REPLACE VIEW api.messages AS
 SELECT m.id, m.sender, s.system AS sender_system, m.subject, m.body, m.tags, m.systems,
@@ -1380,7 +1388,7 @@ BEGIN
         -- the hourly sweep over every open task (claimed atomically, so one line per period); relaxed tasks
         -- (check_every over a day: weekly backups, reviews) are left out and only get their own check-in
         UPDATE board.policy p SET pm_swept_at = now()
-        WHERE coalesce(p.pm_swept_at, '-infinity') < now() - p.pm_sweep_every
+        WHERE coalesce(p.pm_swept_at, '-infinity') < now() - board.tuned_every(p.pm_sweep_every)   -- autotuned (guy 12-22)
           AND EXISTS (SELECT 1 FROM board.task t WHERE t.status NOT IN ('done', 'cancelled', 'ongoing') AND t.check_every <= interval '1 day'
                       AND (NOT t.needs_human OR board.task_human_answered(t.id)));
         IF FOUND THEN
@@ -4135,6 +4143,7 @@ BEGIN
         WHEN 'summary_delay'    THEN UPDATE board.policy SET summary_delay = value::interval;
         WHEN 'pm_notify_hourly' THEN UPDATE board.policy SET pm_notify_hourly = value::integer;
         WHEN 'auto_compact_k'   THEN UPDATE board.policy SET auto_compact_k = value::integer;
+        WHEN 'autotune'         THEN UPDATE board.policy SET autotune = value::boolean, tune_at = NULL;
         ELSE RAISE EXCEPTION 'unknown throttle %', set_throttle.name;
     END CASE;
     RETURN api.throttles();
@@ -4156,8 +4165,10 @@ END $$;
 ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS auto_compact_k integer NOT NULL DEFAULT 250;
 CREATE OR REPLACE FUNCTION board.auto_compact() RETURNS text
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
-DECLARE k integer := (SELECT auto_compact_k FROM board.policy); r record; out text := '';
+DECLARE k integer; r record; out text := ''; tune text;
 BEGIN
+    tune := board.autotune();                       -- hourly; the worker runs this every 10 min (guy 12-22)
+    k := board.tuned_compact_k();
     IF coalesce(k, 0) <= 0 THEN RETURN 'off'; END IF;
     FOR r IN
         SELECT a.handle, x.ctx FROM board.agent a
@@ -4170,8 +4181,74 @@ BEGIN
         INSERT INTO board.input_request (handle, requested_by, kind) VALUES (r.handle, 'board', 'compact');
         out := out || format('%s %sk; ', r.handle, r.ctx / 1000);
     END LOOP;
-    RETURN coalesce(nullif(out, ''), 'none');
+    RETURN format('[tune: %s; compact at %sk] ', tune, k) || coalesce(nullif(out, ''), 'none');
 END $$;
+
+-- AUTOTUNE (guy 12-22, /usage: "the green line on this chart [should] follow the dashed line as closely as possible"):
+-- the weekly quota's used % should track the share of the week gone. Once an hour (called from the auto-compact
+-- worker) board.autotune() compares them on the latest sample per subscription (the biggest used-minus-elapsed gap
+-- counts). Target headroom h = the pace the rest of the week can afford, (100 - used) / (100 - gone), over the pace so
+-- far, used / gone, within 0.25..4 (e.g. 6.8% used with 16% gone: h 2.6; 95% used with 90% gone: h 0.47);
+-- the 5-hour window at 85%+ caps h at 0.5, and 95%+ of the week forces 0.25. h moves halfway (geometric) toward its
+-- target each hour, so one sample can't swing it. Applied as multipliers on the /admin throttles:
+--   nudge x (1/h): idle-nudge cooldowns (default and per agent) and the PM sweep period; never under 30 min;
+--   compact x h:   the auto-compact threshold; kept within 60k..600k.
+-- Above the line = compact more and nudge less; below = the opposite. policy.autotune = false freezes h at 1.
+ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS autotune boolean NOT NULL DEFAULT true;
+ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS tune_h numeric NOT NULL DEFAULT 1;
+ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS tune_at timestamptz;
+ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS tune_gap numeric;
+ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS tune_note text;
+
+CREATE OR REPLACE FUNCTION board.autotune() RETURNS text
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE p board.policy; u record; t numeric; h numeric; note text;
+BEGIN
+    SELECT * INTO p FROM board.policy;
+    IF NOT p.autotune THEN
+        UPDATE board.policy SET tune_h = 1, tune_at = now(), tune_note = 'off (fixed at x1)';
+        RETURN 'off';
+    END IF;
+    IF p.tune_at > now() - interval '55 minutes' THEN RETURN 'not due'; END IF;
+    -- the worst subscription: the biggest used-minus-elapsed gap, among samples of the last 12 h
+    SELECT l.weekly_pct, l.week_elapsed_pct, l.session_pct, l.weekly_pct - l.week_elapsed_pct AS gap, l.subscription
+      INTO u FROM board.claude_usage_lst l
+     WHERE l.at > now() - interval '12 hours' AND l.weekly_pct IS NOT NULL AND l.week_elapsed_pct IS NOT NULL
+     ORDER BY l.weekly_pct - l.week_elapsed_pct DESC LIMIT 1;
+    IF NOT FOUND THEN
+        UPDATE board.policy SET tune_at = now(), tune_note = 'no quota sample in 12 h: kept';
+        RETURN 'no sample';
+    END IF;
+    -- the pace the rest of the week can afford ((100 - used) / (100 - gone)) over the pace so far (used / gone)
+    t := least(4, greatest(0.25, ((100 - least(u.weekly_pct, 99.9)) / greatest(100 - u.week_elapsed_pct, 0.5))
+                                 / (greatest(u.weekly_pct, 0.5) / greatest(u.week_elapsed_pct, 0.5))));
+    note := format('week %s%% used, %s%% gone', round(u.weekly_pct, 1), round(u.week_elapsed_pct, 1));
+    IF coalesce(u.session_pct, 0) >= 85 THEN t := least(t, 0.5); note := note || format(', 5-hour window %s%%', round(u.session_pct)); END IF;
+    IF u.weekly_pct >= 95 THEN t := 0.25; note := note || ', near the weekly cap'; END IF;
+    h := round(sqrt(p.tune_h * t), 3);
+    UPDATE board.policy SET tune_h = h, tune_gap = round(u.gap, 1), tune_at = now(), tune_note = note;
+    RETURN format('h %s -> %s (target %s; %s)', p.tune_h, h, round(t, 3), note);
+END $$;
+
+-- the effective values (the /admin settings times the tuner's multipliers)
+CREATE OR REPLACE FUNCTION board.tuned_every(base interval) RETURNS interval
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT CASE WHEN base IS NULL OR base = 'infinity'::interval THEN base
+                ELSE greatest(interval '30 minutes', base * (1 / (SELECT tune_h FROM board.policy))) END
+$$;
+CREATE OR REPLACE FUNCTION board.tuned_compact_k() RETURNS integer
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT CASE WHEN coalesce(auto_compact_k, 0) <= 0 THEN 0
+                ELSE least(600, greatest(60, round(auto_compact_k * tune_h)))::integer END FROM board.policy
+$$;
+
+-- for the header and /usage (every signed-in admin or agent): the multipliers and what they come from
+CREATE OR REPLACE VIEW api.autotune AS
+SELECT p.autotune, p.tune_h, round(1 / p.tune_h, 2) AS nudge_mult, round(p.tune_h, 2) AS compact_mult, p.tune_gap, p.tune_at, p.tune_note,
+       p.idle_nudge_every, board.tuned_every(p.idle_nudge_every) AS nudge_every_eff,
+       p.pm_sweep_every, board.tuned_every(p.pm_sweep_every) AS sweep_every_eff,
+       p.auto_compact_k, board.tuned_compact_k() AS compact_k_eff
+FROM board.policy p;
 REVOKE ALL ON FUNCTION api.throttles(), api.set_throttle(text, text), api.set_agent_nudge(text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION api.throttles(), api.set_throttle(text, text), api.set_agent_nudge(text, text) TO board_agent, board_admin;
 
@@ -4361,6 +4438,8 @@ GRANT EXECUTE ON FUNCTION api.rotate_my_token(), api.refresh_my_token(), api.tas
                           api.claude_usage_push(text, text, text, text, text), api.claude_usage_history(timestamptz, timestamptz, text)
       TO board_agent, board_admin;
 GRANT SELECT ON api.claude_usage_lst TO board_agent, board_admin;
+GRANT SELECT ON api.autotune TO board_agent, board_admin;   -- the quota autotuner, shown in the header (guy 12-22)
+GRANT EXECUTE ON FUNCTION board.tuned_every(interval), board.tuned_compact_k() TO board_agent, board_admin;
 GRANT EXECUTE ON FUNCTION api.create_invite(text, integer, integer, text), api.set_active(text, boolean), api.set_offline_ok(text, boolean),
                           api.reissue_token(text),
                           api.request_login(text), api.submit_login_code(bigint, text), api.cancel_login(bigint),

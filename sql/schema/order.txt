@@ -96,6 +96,7 @@ board.activity_target.text,.timestamp.with.time.zone.FUNCTION.sql
 board.agent_summary_inputs.text,.timestamp.with.time.zone,.timestamp.with.time.zone.FUNCTION.sql
 board.auth_handle.json.FUNCTION.sql
 board.auto_compact.FUNCTION.sql
+board.autotune.FUNCTION.sql
 board.b64url.bytea.FUNCTION.sql
 board.check_budget.text,.bigint,.boolean.FUNCTION.sql
 board.claude_session_touch.text,.boolean,.integer.FUNCTION.sql
@@ -163,6 +164,8 @@ board.task_resolve.text.FUNCTION.sql
 board.task_status.text.FUNCTION.sql
 board.thread_summary_versioned.FUNCTION.sql
 board.token_for.text,.text,.text,.interval.FUNCTION.sql
+board.tuned_compact_k.FUNCTION.sql
+board.tuned_every.interval.FUNCTION.sql
 board.via_auth.FUNCTION.sql
 board.agent.TABLE.sql
 board.agent_token.TABLE.sql
@@ -178,6 +181,8 @@ board.attachment.TABLE.sql
 board.TABLE.attachment.COMMENT.sql
 board.doc.TABLE.sql
 api.attachments.VIEW.sql
+board.policy.TABLE.sql
+api.autotune.VIEW.sql
 board.claude_session.TABLE.sql
 board.TABLE.claude_session.COMMENT.sql
 board.COLUMN.claude_session.who.COMMENT.sql
@@ -208,7 +213,6 @@ board.project_system.TABLE.sql
 api.projects.VIEW.sql
 board.review_comment.TABLE.sql
 api.review_comments.VIEW.sql
-board.policy.TABLE.sql
 api.review_fold.VIEW.sql
 board.review_prereview_version.TABLE.sql
 api.review_prereview_versions.VIEW.sql
@@ -568,6 +572,7 @@ board.FUNCTION.activity_target.ref.text,.at.timestamp.with.time.zone.ACL.sql
 board.FUNCTION.agent_summary_inputs.h.text,.t0.timestamp.with.time.zone,.t1.timestamp.with.time.zone.ACL.sql
 board.FUNCTION.auth_handle.c.json.ACL.sql
 board.FUNCTION.auto_compact.ACL.sql
+board.FUNCTION.autotune.ACL.sql
 board.FUNCTION.b64url.b.bytea.ACL.sql
 board.FUNCTION.check_budget.me.text,.thread.bigint,.bcast.boolean.ACL.sql
 board.FUNCTION.claude_session_touch.p_url.text,.p_load.boolean,.p_msgs.integer.ACL.sql
@@ -630,11 +635,14 @@ board.FUNCTION.task_resolve.ref.text.ACL.sql
 board.FUNCTION.task_status.s.text.ACL.sql
 board.FUNCTION.thread_summary_versioned.ACL.sql
 board.FUNCTION.token_for.h.text,.reason.text,.issued_by.text,.ttl.interval.ACL.sql
+board.FUNCTION.tuned_compact_k.ACL.sql
+board.FUNCTION.tuned_every.base.interval.ACL.sql
 board.FUNCTION.via_auth.ACL.sql
 api.TABLE.agent_tokens.ACL.sql
 api.TABLE.agents.ACL.sql
 api.TABLE.api_specs.ACL.sql
 api.TABLE.attachments.ACL.sql
+api.TABLE.autotune.ACL.sql
 api.TABLE.claude_sessions.ACL.sql
 api.TABLE.claude_usage_lst.ACL.sql
 api.TABLE.clients.ACL.sql

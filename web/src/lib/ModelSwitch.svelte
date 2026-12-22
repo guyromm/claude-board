@@ -34,7 +34,7 @@
 	let pick = $state(agent.claude_model || 'claude-opus-5-5'), custom = $state(''), busy = $state(false), err = $state('');
 	const value = $derived(pick === OTHER ? custom.trim() : pick);
 	const listNote = $derived(read
-		? `the models ${agent.handle}'s Claude Code ${agent.claude_models_version ?? ''} offers (its /model menu, read ${agent.claude_models_at?.slice(0, 16).replace('T', ' ') ?? ''}Z)`
+		? `the models Claude Code ${agent.claude_models_version ?? ''} offers (${agent.claude_models_via ? `${agent.claude_models_via}'s /model menu, same version; ${agent.handle}'s own is read when it's idle` : `${agent.handle}'s /model menu`}, read ${agent.claude_models_at?.slice(0, 16).replace('T', ' ') ?? ''}Z)`
 		: `a fallback list: ${agent.handle}'s own model list isn't read yet (needs watcher v62; it reads it once per Claude Code version)`);
 	let reading = $state(false);
 	async function reread() {

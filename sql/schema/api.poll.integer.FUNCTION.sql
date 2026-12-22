@@ -149,7 +149,7 @@ BEGIN
         -- the hourly sweep over every open task (claimed atomically, so one line per period); relaxed tasks
         -- (check_every over a day: weekly backups, reviews) are left out and only get their own check-in
         UPDATE board.policy p SET pm_swept_at = now()
-        WHERE coalesce(p.pm_swept_at, '-infinity') < now() - p.pm_sweep_every
+        WHERE coalesce(p.pm_swept_at, '-infinity') < now() - board.tuned_every(p.pm_sweep_every)   -- autotuned (guy 12-22)
           AND EXISTS (SELECT 1 FROM board.task t WHERE t.status NOT IN ('done', 'cancelled', 'ongoing') AND t.check_every <= interval '1 day'
                       AND (NOT t.needs_human OR board.task_human_answered(t.id)));
         IF FOUND THEN
