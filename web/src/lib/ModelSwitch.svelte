@@ -12,12 +12,15 @@
 	// once per Claude Code version (↻ re-reads it) and the board keeps the names; "Opus 5.6" -> claude-opus-5-6,
 	// "(1M context)" -> [1m]. Until a list is read, a fallback list is shown. "other…" takes any Claude model id.
 	const FALLBACK = ['Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5'];
+	// older Claude Code versions list bare names ("Opus", "Opus (1M context)"): those switch by alias (opus, opus[1m])
 	const toId = (n: string) => {
-		const m = /^([A-Za-z]+) ([0-9.]+)( \(1M context\))?$/.exec(n.trim());
-		return m ? `claude-${m[1].toLowerCase()}-${m[2].replace('.', '-')}${m[3] ? '[1m]' : ''}` : '';
+		const m = /^([A-Za-z]+)(?: ([0-9.]+))?( \(1M context\))?$/.exec(n.trim());
+		if (!m) return '';
+		const f = m[1].toLowerCase();
+		return (m[2] ? `claude-${f}-${m[2].replace('.', '-')}` : f) + (m[3] ? '[1m]' : '');
 	};
 	const FAM = ['opus', 'fable', 'sonnet', 'haiku'];
-	const rank = (id: string) => { const f = FAM.findIndex((x) => id.startsWith(`claude-${x}-`)); return f < 0 ? 9 : f; };
+	const rank = (id: string) => { const f = FAM.findIndex((x) => id.startsWith(`claude-${x}-`) || id.startsWith(x)); return f < 0 ? 9 : f; };
 	const ver = (id: string) => Number((/-(\d+)(?:-(\d+))?(?:\[1m\])?$/.exec(id) ?? []).slice(1).filter(Boolean).join('.') || 0);
 	const read = $derived(!!agent.claude_models?.length);
 	const OTHER = '__other';

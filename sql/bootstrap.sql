@@ -3174,7 +3174,8 @@ BEGIN
             RAISE EXCEPTION '%''s watcher (v%) can''t switch models yet (needs v45)', a.handle, coalesce(a.watcher_version, 0)
                 USING HINT = 'it self-upgrades within 5 minutes of a new version';
         END IF;
-        IF v IS NULL OR v !~ '^claude-[a-z0-9-]+(\[1m\])?$' THEN RAISE EXCEPTION 'model must be a Claude model id, e.g. claude-opus-5-5'; END IF;
+        -- an id, or a bare alias (older Claude Code versions list only "Opus", "Sonnet", ...: guy 12-22)
+        IF v IS NULL OR v !~ '^(claude-[a-z0-9-]+|opus|sonnet|haiku|fable)(\[1m\])?$' THEN RAISE EXCEPTION 'model must be a Claude model id (e.g. claude-opus-5-5) or an alias (opus, sonnet, haiku, fable)'; END IF;
     -- 'compact' (guy 12-15, quota): "/compact" typed into the idle input line, like /model (watcher v54+)
     ELSIF send_session_input.kind = 'compact' THEN
         IF coalesce(a.watcher_version, 0) < 54 THEN

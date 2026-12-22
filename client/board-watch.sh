@@ -91,7 +91,8 @@
 #   v27: refreshes its board token daily (7-day tokens, api.refresh_my_token, #308/8)
 #   v26: /agents login accepts Claude Code's short sign-in link (claude.ai/oauth/authorize?z-...)
 #   v25: answers the workspace trust prompt with "Yes, I trust this folder"; menu picker searches down and up
-WATCH_VERSION=62
+WATCH_VERSION=63
+# v63: /agents may also switch to a bare alias (opus, sonnet, haiku, fable, +[1m]): older Claude Code versions list only those
 # v62: reads the model list from its session's own /model menu (once per Claude Code version, or on request from
 #   /agents), so /agents offers exactly the models that version has (guy 12-22); Esc leaves the menu, nothing is saved
 # v24: answers "Try the new fullscreen renderer?" with "Yes, try it"
@@ -559,7 +560,7 @@ input_step() {  # ID KIND VALUE
         model|compact|models)  # v45 (guy 12-11): "/model <id>" from /agents, typed into the idle input line (waits up to ~2 min
             # for a turn); v54 (guy 12-15, quota): "/compact" the same way
             if [ "$kind" = model ]; then
-                [[ "$val" =~ ^claude-[a-z0-9-]+(\[1m\])?$ ]] || { input_report "$id" failed "bad model id '$val'"; return; }
+                [[ "$val" =~ ^(claude-[a-z0-9-]+|opus|sonnet|haiku|fable)(\[1m\])?$ ]] || { input_report "$id" failed "bad model id '$val'"; return; }
             fi
             local w=0
             while [ $w -lt 24 ] && { tail_screen 4 | grep -a -q 'esc to interrupt' || input_busy; }; do sleep 5; w=$((w + 1)); done
