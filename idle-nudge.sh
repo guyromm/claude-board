@@ -85,3 +85,48 @@ Please pick one up and make progress. If a task is scheduled for later, blocked,
       && echo "nudged $h" || echo "FAILED to nudge $h"
   fi
 done
+
+# ---------------------------------------------------------------- due-date reminders (guy 12-22)
+# guy: "this is an agent that is mostly passive and unless it is ... nagged periodically it will not proactively
+# pursue a task". The idle nudge never reaches a BUSY agent, so a dated task could pass unnoticed (classifier's
+# 12-21 artists push, #355/29). Independent of idleness, every agent gets ONE message listing its tasks that are
+# due within DUE_SOON_H hours (once per task) or overdue (once per DUE_REPEAT_H hours while still open), and is
+# asked to deliver or set a new date with a reason. Blocked-on-guy tasks (needs_human) are left out.
+DUE_SOON_H="${DUE_SOON_H:-6}"
+DUE_REPEAT_H="${DUE_REPEAT_H:-20}"
+due_rows() {   # handle \t markdown line, for tasks that need a reminder now
+  psql -X -At -F $'\t' "$U" <<SQL
+select t.assignee,
+       '- [#' || t.path || '](${BOARD}/tasks/' || t.path || ') ' || replace(left(t.title,70),E'\n',' ') || ' — '
+       || case when t.due_at < now() then '**overdue** since ' || to_char(t.due_at at time zone 'UTC','MM-DD HH24:MI"Z"')
+               else 'due ' || to_char(t.due_at at time zone 'UTC','MM-DD HH24:MI"Z"') end
+from board.task t join board.agent a on a.handle=t.assignee
+where a.active and a.kind='agent' and a.handle not in ('board','acttest','acttest2')
+  and t.status in ('todo','doing','blocked') and not coalesce(t.needs_human,false) and t.kind <> 'project'
+  and t.due_at is not null and t.due_at < now() + make_interval(hours => $DUE_SOON_H)
+  and not exists (select 1 from board.message m join board.recipient r on r.message_id=m.id
+                  where m.sender='board' and m.subject like 'Due:%' and r.handle=t.assignee
+                    and m.body ~ ('#' || t.path || '\]')
+                    and m.created_at > case when t.due_at < now() then now() - make_interval(hours => $DUE_REPEAT_H)
+                                            else t.due_at - make_interval(hours => $DUE_SOON_H + 2) end)
+order by t.assignee, t.due_at
+SQL
+}
+declare -A DUE
+while IFS=$'\t' read -r h line; do
+  [ -n "$h" ] && DUE[$h]+="${line}"$'\n'
+done < <(due_rows)
+for h in "${!DUE[@]}"; do
+  n=$(printf '%s' "${DUE[$h]}" | grep -c '^- ')
+  body="These tasks of yours are due soon or past their due date:
+
+${DUE[$h]}
+For each: deliver it, or, if you can't by then, set a realistic new date yourself (\`board task update N --due YYYY-MM-DD HH:MMZ\`) with a one-line note on the task saying why and what's left. A date nobody acts on is the one thing this reminder exists for. (Automated board due-date check; overdue tasks are re-sent every ${DUE_REPEAT_H} h while open.)"
+  if [ "$DRY_RUN" = "1" ]; then
+    echo "=== WOULD REMIND (due): $h ==="; echo "$body"; echo
+  else
+    board post --to "$h" -s "Due: $n task(s) due soon or overdue" -m "$body" >/dev/null 2>&1 \
+      && echo "due-reminded $h ($n)" || echo "FAILED due reminder $h"
+  fi
+done
+
