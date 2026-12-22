@@ -34,6 +34,15 @@ BEGIN
         -- a queued dialog answer from /agents (10 min to live)
         UPDATE board.input_request x SET state = 'expired', updated_at = now(), message = 'not picked up within 10 min'
          WHERE x.handle = me AND x.state = 'queued' AND x.created_at < now() - interval '10 minutes';
+        -- v62 (guy 12-22): read the session's model list once per Claude Code version (retried at most every 6 h)
+        IF NOT EXISTS (SELECT 1 FROM board.input_request x WHERE x.handle = me AND x.state = 'queued')
+           AND NOT EXISTS (SELECT 1 FROM board.input_request x WHERE x.handle = me AND x.kind = 'models'
+                           AND x.created_at > now() - interval '6 hours') THEN
+            INSERT INTO board.input_request (handle, requested_by, kind)
+            SELECT a.handle, 'board', 'models' FROM board.agent a
+             WHERE a.handle = me AND coalesce(a.watcher_version, 0) >= 62 AND a.claude_version IS NOT NULL
+               AND a.claude_models_version IS DISTINCT FROM a.claude_version;
+        END IF;
         SELECT * INTO i FROM board.input_request x WHERE x.handle = me AND x.state = 'queued' ORDER BY x.id DESC LIMIT 1;
         IF NOT FOUND THEN RETURN ''; END IF;
         RETURN format(E'input\t%s\t%s\t%s', i.id, i.kind, coalesce(i.value, ''));

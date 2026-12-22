@@ -91,7 +91,9 @@
 #   v27: refreshes its board token daily (7-day tokens, api.refresh_my_token, #308/8)
 #   v26: /agents login accepts Claude Code's short sign-in link (claude.ai/oauth/authorize?z-...)
 #   v25: answers the workspace trust prompt with "Yes, I trust this folder"; menu picker searches down and up
-WATCH_VERSION=61
+WATCH_VERSION=62
+# v62: reads the model list from its session's own /model menu (once per Claude Code version, or on request from
+#   /agents), so /agents offers exactly the models that version has (guy 12-22); Esc leaves the menu, nothing is saved
 # v24: answers "Try the new fullscreen renderer?" with "Yes, try it"
 # v23: types /restart when Claude Code shows "Update installed · /restart to apply" and the session is idle (Remote Control: off for the restart, back on after)
 # v22: a draft left in the input line holds delivery at most 10 min, then it is set aside and typed back
@@ -424,6 +426,39 @@ pick_option() {
     done
     return 1
 }
+# v62 (guy 12-22: "why is it not presenting the models available to that particular version of claude code?"): read
+# the model list from Claude Code's own /model menu, so /agents offers exactly what this session's version (and
+# account) has. Opens /model, expands "More models" (Enter ONLY while the ❯ marker is on that line: Enter on a model
+# would save it as the default), pages through the list, then Esc (cancel: nothing is saved). Prints the names,
+# one per line ("Opus 5.6"); 1 = no model menu.
+read_models() {
+    local i s names=""
+    type_cmd "/model"; sleep 3
+    if ! tail_screen 40 | grep -a -q 'Select model'; then
+        tail_screen 6 | grep -a -q -i 'esc to cancel' && tmux send-keys -t "$T" Escape
+        return 1
+    fi
+    for i in $(seq 1 30); do
+        s=$(tail_screen 40)
+        names+=$'\n'"$s"
+        grep -a -q -E '▾[[:space:]]+More models' <<<"$s" && break                     # already expanded
+        if grep -a -q -E '❯[[:space:]]+▸[[:space:]]+More models' <<<"$s"; then        # the marker is on it
+            tmux send-keys -t "$T" Enter; sleep 1; break
+        fi
+        grep -a -q 'More models' <<<"$s" || break                                     # an older version: one list
+        tmux send-keys -t "$T" Down; sleep 0.3
+    done
+    for i in $(seq 1 30); do                                                          # page down to the last one
+        names+=$'\n'"$(tail_screen 40)"
+        tmux send-keys -t "$T" Down; sleep 0.2
+    done
+    names+=$'\n'"$(tail_screen 40)"
+    tmux send-keys -t "$T" Escape; sleep 1
+    tail_screen 40 | grep -a -q 'Select model' && { tmux send-keys -t "$T" Escape; sleep 0.5; }
+    # "  ❯ 2.  Opus 5.6     For complex work" -> "Opus 5.6"; "Default (recommended)" is not a model
+    sed -n -E 's/^[[:space:]]*(❯[[:space:]]*)?[0-9]+\.[[:space:]]+([A-Z][A-Za-z]+( [0-9]+(\.[0-9]+)?)?( \(1M context\))?)([[:space:]]{2,}.*|[[:space:]]*✔.*|[[:space:]]*)$/\2/p' <<<"$names" |
+        grep -a -v '^Default' | awk '!seen[$0]++'
+}
 maybe_restart() {
     local rc=0
     [ "$SESSION" = ok ] && [ -z "$L_ID" ] && [ ! -s "$PENDING" ] || return 0
@@ -521,7 +556,7 @@ input_step() {  # ID KIND VALUE
     if ! pane_ok; then input_report "$id" failed "the Claude pane $T does not exist"; return; fi
     in_mode && tmux send-keys -t "$T" -X cancel
     case "$kind" in
-        model|compact)  # v45 (guy 12-11): "/model <id>" from /agents, typed into the idle input line (waits up to ~2 min
+        model|compact|models)  # v45 (guy 12-11): "/model <id>" from /agents, typed into the idle input line (waits up to ~2 min
             # for a turn); v54 (guy 12-15, quota): "/compact" the same way
             if [ "$kind" = model ]; then
                 [[ "$val" =~ ^claude-[a-z0-9-]+(\[1m\])?$ ]] || { input_report "$id" failed "bad model id '$val'"; return; }
@@ -568,6 +603,14 @@ input_step() {  # ID KIND VALUE
             fi
             L_INFO=0      # re-read the transcript soon (the new model shows after the next reply)
             input_report "$id" done "typed /model $val: $(tail_screen 3 | tr '\n' ' ')"; return ;;   # no cut -c: it splits UTF-8 (v47)
+        models)  # v62: the model names this session's Claude Code offers, for /agents
+            local list
+            if list=$(read_models) && [ -n "$list" ]; then
+                input_report "$id" done "models: $(paste -sd'|' <<<"$list")"
+            else
+                input_report "$id" failed "no model list read from /model"
+            fi
+            return ;;
         compact)
             type_cmd "/compact"; sleep 5
             L_INFO=0      # re-read the transcript soon: the context size drops after the summary

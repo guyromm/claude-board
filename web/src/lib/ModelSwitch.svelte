@@ -8,20 +8,38 @@
 	// display only: /agents fetches every agent's latest request in one batch and hands it in (guy 12-16, no per-card polling)
 	let { agent, last = null, onsent }: { agent: Agent; last?: Req | null; onsent?: () => void } = $props();
 
-	// The list is a starting point, not a limit (guy 12-22: "are the choices hardcoded? opus 5.6 is out"): the agent's own
-	// current model is always offered, and "other…" takes any Claude model id (the DB checks its form: claude-…).
-	const KNOWN = [
-		{ id: 'claude-opus-5-6', label: 'Opus 5.6' },
-		{ id: 'claude-opus-5-5', label: 'Opus 5.5' },
-		{ id: 'claude-fable-5-2', label: 'Fable 5.2' },
-		{ id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
-		{ id: 'claude-haiku-5-5', label: 'Haiku 5.5' }
-	];
+	// The models THIS agent's Claude Code offers (guy 12-22): its watcher (v62+) reads the session's own /model menu
+	// once per Claude Code version (↻ re-reads it) and the board keeps the names; "Opus 5.6" -> claude-opus-5-6,
+	// "(1M context)" -> [1m]. Until a list is read, a fallback list is shown. "other…" takes any Claude model id.
+	const FALLBACK = ['Opus 5.5', 'Fable 5.2', 'Sonnet 5.5', 'Haiku 5.5'];
+	const toId = (n: string) => {
+		const m = /^([A-Za-z]+) ([0-9.]+)( \(1M context\))?$/.exec(n.trim());
+		return m ? `claude-${m[1].toLowerCase()}-${m[2].replace('.', '-')}${m[3] ? '[1m]' : ''}` : '';
+	};
+	const FAM = ['opus', 'fable', 'sonnet', 'haiku'];
+	const rank = (id: string) => { const f = FAM.findIndex((x) => id.startsWith(`claude-${x}-`)); return f < 0 ? 9 : f; };
+	const ver = (id: string) => Number((/-(\d+)(?:-(\d+))?(?:\[1m\])?$/.exec(id) ?? []).slice(1).filter(Boolean).join('.') || 0);
+	const read = $derived(!!agent.claude_models?.length);
 	const OTHER = '__other';
-	const MODELS = $derived(agent.claude_model && !KNOWN.some((m) => m.id === agent.claude_model)
-		? [...KNOWN, { id: agent.claude_model, label: modelName(agent.claude_model) }] : KNOWN);
+	const MODELS = $derived.by(() => {
+		const names = read ? agent.claude_models! : FALLBACK;
+		const list = names.map((n) => ({ id: toId(n), label: n })).filter((m) => m.id);
+		if (agent.claude_model && !list.some((m) => m.id === agent.claude_model)) list.push({ id: agent.claude_model, label: modelName(agent.claude_model) });
+		// newest first within each family, families in a fixed order
+		return list.sort((x, y) => rank(x.id) - rank(y.id) || ver(y.id) - ver(x.id) || x.id.localeCompare(y.id));
+	});
 	let pick = $state(agent.claude_model || 'claude-opus-5-5'), custom = $state(''), busy = $state(false), err = $state('');
 	const value = $derived(pick === OTHER ? custom.trim() : pick);
+	const listNote = $derived(read
+		? `the models ${agent.handle}'s Claude Code ${agent.claude_models_version ?? ''} offers (its /model menu, read ${agent.claude_models_at?.slice(0, 16).replace('T', ' ') ?? ''}Z)`
+		: `a fallback list: ${agent.handle}'s own model list isn't read yet (needs watcher v62; it reads it once per Claude Code version)`);
+	let reading = $state(false);
+	async function reread() {
+		reading = true; err = '';
+		try { await api('/rpc/send_session_input', { body: { handle: agent.handle, kind: 'models' } }); onsent?.(); }
+		catch (e) { err = e instanceof Error ? e.message : String(e); }
+		reading = false;
+	}
 	const tooOld = $derived((agent.watcher_version ?? 0) < 45);
 
 	async function send() {
@@ -36,12 +54,14 @@
 	{#if tooOld}
 		<span class="muted small" title="Its watcher upgrades itself within 5 minutes">switch needs watcher v45 (v{agent.watcher_version ?? '?'})</span>
 	{:else}
-		<select bind:value={pick} disabled={busy} aria-label="Model">
+		<select bind:value={pick} disabled={busy} aria-label="Model" title={listNote}>
 			{#each MODELS as m}<option value={m.id}>{m.label}</option>{/each}
 			<option value={OTHER}>other…</option>
 		</select>
 		{#if pick === OTHER}<input class="mid" bind:value={custom} placeholder="claude-…" aria-label="Model id" />{/if}
 		<button class="small" onclick={send} disabled={busy || !value}>switch</button>
+		{#if !read}<span class="muted small" title={listNote}>(fallback list)</span>{/if}
+		{#if (agent.watcher_version ?? 0) >= 62}<button class="small" onclick={reread} disabled={reading} title="re-read the model list from {agent.handle}'s /model menu">↻</button>{/if}
 		{#if last}<span class="muted small" title={last.message ?? ''}>{last.value}: {last.state}{last.state === 'failed' && last.message ? ` (${last.message})` : ''}</span>{/if}
 		{#if err}<span class="err small">{err}</span>{/if}
 	{/if}

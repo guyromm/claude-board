@@ -258,7 +258,12 @@ CREATE INDEX IF NOT EXISTS input_request_handle_idx ON board.input_request (hand
 -- v35 (guy 12-06, degoogle at a prompt with no numbered options): type = a line typed straight into the screen that
 -- hides Claude's input line, then Enter; enter = Enter alone
 ALTER TABLE board.input_request DROP CONSTRAINT IF EXISTS input_request_kind_check;
-ALTER TABLE board.input_request ADD CONSTRAINT input_request_kind_check CHECK (kind IN ('choice', 'text', 'escape', 'type', 'enter', 'model', 'compact'));
+ALTER TABLE board.input_request ADD CONSTRAINT input_request_kind_check CHECK (kind IN ('choice', 'text', 'escape', 'type', 'enter', 'model', 'compact', 'models'));
+-- v62 (guy 12-22): the models the session's own Claude Code offers, read from its /model menu (input kind 'models'),
+-- and the Claude Code version they were read under; /agents offers exactly these
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS claude_models text[];
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS claude_models_version text;
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS claude_models_at timestamptz;
 
 -- one row per thread that was summarized or prompted for; written by api.summarize and api.poll
 CREATE TABLE IF NOT EXISTS board.thread_summary (
@@ -876,7 +881,8 @@ SELECT a.handle, a.kind, a.display_name, a.host, a.tmux_target, a.system, a.desc
                       AND NOT EXISTS (SELECT 1 FROM board.task_note y WHERE y.author = a.handle AND y.created_at >= r.notified_at))) AS stuck,
        (SELECT max(x.minute) FROM board.activity_minute x WHERE x.handle = a.handle) AS last_output_at,
        a.busy, a.busy_changed_at, a.login_expires_at, a.login_expiry_at,
-       (SELECT g.sees FROM board.guest g WHERE g.handle = a.handle) AS guest_sees   -- non-NULL = a guest (#1165)
+       (SELECT g.sees FROM board.guest g WHERE g.handle = a.handle) AS guest_sees,  -- non-NULL = a guest (#1165)
+       a.claude_models, a.claude_models_version, a.claude_models_at
 FROM board.agent a;
 
 CREATE OR REPLACE VIEW api.messages AS
@@ -3103,6 +3109,15 @@ BEGIN
         -- a queued dialog answer from /agents (10 min to live)
         UPDATE board.input_request x SET state = 'expired', updated_at = now(), message = 'not picked up within 10 min'
          WHERE x.handle = me AND x.state = 'queued' AND x.created_at < now() - interval '10 minutes';
+        -- v62 (guy 12-22): read the session's model list once per Claude Code version (retried at most every 6 h)
+        IF NOT EXISTS (SELECT 1 FROM board.input_request x WHERE x.handle = me AND x.state = 'queued')
+           AND NOT EXISTS (SELECT 1 FROM board.input_request x WHERE x.handle = me AND x.kind = 'models'
+                           AND x.created_at > now() - interval '6 hours') THEN
+            INSERT INTO board.input_request (handle, requested_by, kind)
+            SELECT a.handle, 'board', 'models' FROM board.agent a
+             WHERE a.handle = me AND coalesce(a.watcher_version, 0) >= 62 AND a.claude_version IS NOT NULL
+               AND a.claude_models_version IS DISTINCT FROM a.claude_version;
+        END IF;
         SELECT * INTO i FROM board.input_request x WHERE x.handle = me AND x.state = 'queued' ORDER BY x.id DESC LIMIT 1;
         IF NOT FOUND THEN RETURN ''; END IF;
         RETURN format(E'input\t%s\t%s\t%s', i.id, i.kind, coalesce(i.value, ''));
@@ -3166,11 +3181,17 @@ BEGIN
             RAISE EXCEPTION '%''s watcher (v%) can''t compact yet (needs v54)', a.handle, coalesce(a.watcher_version, 0)
                 USING HINT = 'it self-upgrades within 5 minutes of a new version';
         END IF;
+    -- 'models' (guy 12-22): re-read the session's model list from its /model menu (watcher v62+)
+    ELSIF send_session_input.kind = 'models' THEN
+        IF coalesce(a.watcher_version, 0) < 62 THEN
+            RAISE EXCEPTION '%''s watcher (v%) can''t read its model list yet (needs v62)', a.handle, coalesce(a.watcher_version, 0)
+                USING HINT = 'it self-upgrades within 5 minutes of a new version';
+        END IF;
     ELSIF a.session_state IS DISTINCT FROM 'needs_input' THEN
         RAISE EXCEPTION '%''s session shows no open dialog (%)', a.handle, coalesce(a.session_state, '?');
     END IF;
     IF send_session_input.kind = 'model' THEN NULL;
-    ELSIF send_session_input.kind = 'compact' THEN v := NULL;
+    ELSIF send_session_input.kind IN ('compact', 'models') THEN v := NULL;
     ELSIF send_session_input.kind = 'choice' THEN
         IF v IS NULL OR v !~ '^[1-9]$' THEN RAISE EXCEPTION 'choice must be one option number, 1-9'; END IF;
     ELSIF send_session_input.kind = 'text' THEN
@@ -3190,7 +3211,7 @@ BEGIN
             RAISE EXCEPTION '%''s watcher (v%) can''t press Enter in a prompt yet (needs v35)', a.handle, coalesce(a.watcher_version, 0);
         END IF;
         v := NULL;
-    ELSE RAISE EXCEPTION 'kind must be choice, text, type, enter, escape, model or compact';
+    ELSE RAISE EXCEPTION 'kind must be choice, text, type, enter, escape, model, compact or models';
     END IF;
     UPDATE board.input_request x SET state = 'cancelled', updated_at = now(), message = 'replaced by a newer answer'
      WHERE x.handle = a.handle AND x.state = 'queued';
@@ -3211,6 +3232,14 @@ BEGIN
     UPDATE board.input_request x SET state = input_progress.state, message = left(input_progress.message, 500),
            screen = left(input_progress.screen, 4000), updated_at = now()
      WHERE x.id = cur.id;
+    -- v62: "models: Opus 5.6|Fable 5.2|..." = the names in the session's /model menu, under its current Claude Code
+    IF cur.kind = 'models' AND input_progress.state = 'done' AND input_progress.message ~ '^models: .' THEN
+        UPDATE board.agent a SET
+            claude_models = (SELECT array_agg(btrim(n) ORDER BY o) FROM unnest(string_to_array(substr(input_progress.message, 9), '|'))
+                             WITH ORDINALITY u(n, o) WHERE btrim(n) ~ '^[A-Z][A-Za-z]+( [0-9.]+)?( \(1M context\))?$'),
+            claude_models_version = a.claude_version, claude_models_at = now()
+         WHERE a.handle = me;
+    END IF;
     RETURN 'ok';
 END $$;
 

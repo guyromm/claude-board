@@ -57,7 +57,10 @@ CREATE OR REPLACE VIEW api.agents AS
     login_expiry_at,
     ( SELECT g.sees
            FROM board.guest g
-          WHERE (g.handle = a.handle)) AS guest_sees
+          WHERE (g.handle = a.handle)) AS guest_sees,
+    claude_models,
+    claude_models_version,
+    claude_models_at
    FROM board.agent a;
 
 
