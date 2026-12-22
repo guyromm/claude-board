@@ -8,6 +8,7 @@
 !/prereview.sh
 !/backup.sh
 !/idle-nudge.sh
+!/check-runner.sh
 !/pgrst-jwks.sh
 !/infra-recovery-sync.sh
 !/nginx.conf.in
