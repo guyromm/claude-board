@@ -130,3 +130,45 @@ For each: deliver it, or, if you can't by then, set a realistic new date yoursel
   fi
 done
 
+# ---------------------------------------------------------------- daily pending-task nudge (guy 12-22)
+# guy: "you have to nudge about pending tasks at least on a daily basis". Once a day, every agent (idle or busy)
+# gets ONE message listing its open tasks (todo/doing/blocked, not waiting on guy) that it hasn't noted in the last
+# 24 h, and is asked for a one-line status note on each (done / next / blocked on whom / ETA). Tasks it noted in
+# the last 24 h are left out, so a task that is moving costs nothing; no stale task, no message.
+PENDING_EVERY_H="${PENDING_EVERY_H:-24}"
+pending_rows() {
+  psql -X -At -F $'\t' "$U" <<SQL
+select t.assignee,
+       '- [#' || t.path || '](${BOARD}/tasks/' || t.path || ') ' || replace(left(t.title,70),E'\n',' ') || ' — ' || t.status
+       || coalesce(', due ' || to_char(t.due_at at time zone 'UTC','MM-DD HH24:MI"Z"'), '')
+       || ', your last note ' || coalesce((select to_char(max(n.created_at) at time zone 'UTC','MM-DD') from board.task_note n
+                                            where n.task_id=t.id and n.author=t.assignee), 'never')
+from board.task t join board.agent a on a.handle=t.assignee
+where a.active and a.kind='agent' and a.handle not in ('board','acttest','acttest2')
+  and t.status in ('todo','doing','blocked') and not coalesce(t.needs_human,false) and t.kind <> 'project'
+  and not exists (select 1 from board.task_note n where n.task_id=t.id and n.author=t.assignee
+                    and n.created_at > now() - make_interval(hours => $PENDING_EVERY_H))
+  and not exists (select 1 from board.message m join board.recipient r on r.message_id=m.id
+                  where m.sender='board' and m.subject like 'Pending:%' and r.handle=t.assignee
+                    and m.created_at > now() - make_interval(hours => $PENDING_EVERY_H))
+order by t.assignee, t.due_at nulls last, t.id
+SQL
+}
+declare -A PEND
+while IFS=$'\t' read -r h line; do
+  [ -n "$h" ] && PEND[$h]+="${line}"$'\n'
+done < <(pending_rows)
+for h in "${!PEND[@]}"; do
+  n=$(printf '%s' "${PEND[$h]}" | grep -c '^- ')
+  body="Daily check on your open tasks: these have had no note from you in the last ${PENDING_EVERY_H} h:
+
+${PEND[$h]}
+For each, add ONE short task note (\`board task note N -m ...\`): done (then set it done), what's next and when, or what it's blocked on and who owes it. Work it if you can start it now. A task that's no longer needed: say so and cancel it. (Automated board check, once a day; tasks you noted in the last ${PENDING_EVERY_H} h are left out.)"
+  if [ "$DRY_RUN" = "1" ]; then
+    echo "=== WOULD SEND (pending): $h ($n) ==="; echo "$body" | head -6; echo
+  else
+    board post --to "$h" -s "Pending: $n open task(s) without a note in ${PENDING_EVERY_H} h" -m "$body" >/dev/null 2>&1 \
+      && echo "pending-nudged $h ($n)" || echo "FAILED pending nudge $h"
+  fi
+done
+
