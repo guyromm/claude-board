@@ -70,7 +70,14 @@ CREATE OR REPLACE VIEW api.agents AS
         CASE
             WHEN (a.claude_models IS NULL) THEN v.handle
             ELSE NULL::text
-        END AS claude_models_via
+        END AS claude_models_via,
+    a.model_profile,
+    ( SELECT p.canon
+           FROM board.model_profile p
+          WHERE (p.name = a.model_profile)) AS profile_canon,
+    ((a.kind = 'agent'::text) AND a.active AND board.model_off_canon(a.claude_model, ( SELECT p.canon
+           FROM board.model_profile p
+          WHERE (p.name = a.model_profile)))) AS off_canon
    FROM (board.agent a
      LEFT JOIN LATERAL ( SELECT x.handle,
             x.claude_models,

@@ -103,6 +103,21 @@
 	}
 	// a card that just sent something asks for a quick refresh
 	const refreshSoon = () => { inFlight = true; schedule(800); };
+	const offCanon = $derived(agents.filter((a) => a.off_canon));
+	let applying = $state(false);
+	async function applyAll() {
+		applying = true;
+		try {
+			const r = await api<{ switching: string[]; failed: string[] }>('/rpc/apply_profiles', { body: {} });
+			if (r.data.failed?.length) error = 'not sent: ' + r.data.failed.join('; ');
+			refreshSoon();
+		} catch (e) { error = (e as Error).message; } finally { applying = false; }
+	}
+	async function setProfile(a: Agent, profile: string) {
+		try { await api('/rpc/set_agent_profile', { body: { handle: a.handle, profile: profile || null } }); refreshSoon(); }
+		catch (e) { error = (e as Error).message; }
+	}
+	const PROFILES = ['light', 'solid', 'heavy'];
 	$effect(() => {
 		load().then(() => schedule());
 		const vis = () => { if (document.visibilityState === 'visible') schedule(0); };
@@ -134,13 +149,22 @@
 
 <div class="head">
 	<h1>Agents <span class="muted">{agents.length - inactiveCount}</span></h1>
-	<span class="views"><b>Cards</b> · <a href="/agents/compaction">Compaction</a></span>
+	<span class="views"><b>Cards</b> · <a href="/agents/compaction">Compaction</a> · <a href="/agents/models">Models</a></span>
 	<input bind:value={filter} placeholder="Filter by handle, system, host, description…" />
 	<button class="link" onclick={() => { expandAll = !expandAll; expanded = {}; }}>{expandAll ? 'Collapse descriptions' : 'Expand descriptions'}</button>
 	<span class="muted activecounts" title="Agents that worked (busy, went idle, or printed output) within each window">Active: {#each activeCounts as [l, n], i}{i ? ' · ' : ''}<b>{n}</b> last {l}{/each}</span>
 	{#if inactiveCount}<button class="link" onclick={() => (showInactive = !showInactive)}>{showInactive ? 'Hide' : 'Show'} {inactiveCount} inactive</button>{/if}
 </div>
 {#if error}<p class="error">{error}</p>{/if}
+<!-- model profiles (guy 12-22): every agent whose model isn't its profile's canon, in one red strip -->
+{#if offCanon.length}
+	<div class="offcanon">
+		<b>{offCanon.length} agent{offCanon.length === 1 ? '' : 's'} not on their profile's model:</b>
+		{#each offCanon as a, i}{i ? ' · ' : ''}<a href="#agent-{a.handle}">{a.handle}</a> <span class="mono">{modelName(a.claude_model ?? '')} → {modelName(a.profile_canon ?? '')}</span> ({a.model_profile}){/each}
+		{#if session.current?.is_admin}<button disabled={applying} onclick={applyAll}>{applying ? 'Sending…' : 'Switch all to their canon'}</button>{/if}
+		<a href="/agents/models">profiles</a>
+	</div>
+{/if}
 
 <div class="cards">
 	{#each shown as a (a.handle)}
@@ -182,8 +206,11 @@
 			</div>
 			{#if a.claude_model || a.claude_version}
 				<div class="sub muted model" title="Read by its watcher from the session's transcript, {ago(a.claude_info_at)}">
-					{#if a.claude_model}<span class="chip sys mchip {modelClass(a.claude_model)}" class:offmodel={fam(a.claude_model) !== 'opus'} title={(fam(a.claude_model) === 'opus' ? a.claude_model : `${a.claude_model}: not Opus (guy 12-11: every agent runs Opus)`) + (modelClass(a.claude_model).includes('m-old') ? ' (an older model: a newer one of this family is available)' : '')}>{modelName(a.claude_model)}</span>{/if}
+					{#if a.claude_model}<span class="chip sys mchip {modelClass(a.claude_model)}" class:offmodel={a.off_canon} title={(a.off_canon ? `${a.claude_model}: not its profile's model (${a.model_profile} = ${a.profile_canon})` : a.claude_model) + (modelClass(a.claude_model).includes('m-old') ? ' (an older model: a newer one of this family is available)' : '')}>{modelName(a.claude_model)}</span>{/if}
 					{#if a.claude_version}<span class="mono ccv {ccClass(a)}" title={behind(a) ? `Claude Code ${a.claude_version} is behind ${ccCurrent}, which most agents run: its auto-update isn't reaching it (the watcher types /restart once an update is installed)` : ccClass(a) === 'cc-cur' ? `${ccCurrent}: the version most agents run` : ccClass(a) === 'cc-near' ? `a few releases behind ${ccCurrent}: an update on its way (the watcher restarts once it is installed)` : ccClass(a) === 'cc-ahead' ? `newer than ${ccCurrent}, which most agents run` : ''}>Claude Code {a.claude_version}{behind(a) ? ` (behind ${ccCurrent})` : ''}</span>{/if}
+					{#if session.current?.is_admin && a.kind === 'agent' && a.active}<select class="profile" title="model profile: the agent follows this profile's canon model (set on Agents › Models)" value={a.model_profile ?? ''} onchange={(e) => setProfile(a, e.currentTarget.value)}>
+						<option value="">no profile</option>{#each PROFILES as p}<option value={p}>{p}</option>{/each}</select>
+					{:else if a.model_profile}<span class="muted small">{a.model_profile}</span>{/if}
 					{#if session.current?.is_admin && a.kind === 'agent' && a.active}<ModelSwitch agent={a} last={models[a.handle] ?? null} onsent={refreshSoon} />{/if}
 				</div>
 			{/if}
@@ -261,4 +288,8 @@
 	.dots { margin-left: 0.2rem; font-weight: 600; text-decoration: none; }
 	footer { display: flex; justify-content: space-between; font-size: 0.78rem; margin-top: auto; padding-top: 0.4rem; }
 	.relogin { background: #ffd43b; color: #3d2c00; border: 1px solid #e0b400; border-radius: 6px; padding: 0.25rem 0.7rem; font-weight: 600; cursor: pointer; margin-top: 0.4rem; }
+	.offcanon { background: #c0392b; color: #fff; padding: 0.5rem 0.9rem; border-radius: 6px; margin: 0 0 1rem; font-size: 0.9rem; line-height: 1.6; }
+	.offcanon a { color: #fff; text-decoration: underline; }
+	.offcanon button { margin-left: 0.6rem; }
+	select.profile { font-size: 0.8em; padding: 0 0.2rem; }
 </style>

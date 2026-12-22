@@ -212,6 +212,9 @@ export type Agent = {
 	claude_models_version?: string | null; // the Claude Code version that list was read under
 	claude_models_at?: string | null;
 	claude_models_via?: string | null; // its own list isn't read yet: this agent (same Claude Code version) lent its list
+	model_profile?: string | null; // light / solid / heavy (guy 12-22): the agent follows its profile's canon model
+	profile_canon?: string | null;
+	off_canon?: boolean; // runs a model other than its profile's canon: red strip on /agents
 	offline_ok: boolean; // an admin marked it fine to be offline: a silent watcher is no warning
 	stuck?: boolean; // a notification typed 60+ min ago got no output at all (api.agents)
 	last_output_at?: string | null;

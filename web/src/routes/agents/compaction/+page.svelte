@@ -4,7 +4,7 @@
 </script>
 
 <svelte:head><title>Compaction · board</title></svelte:head>
-<div class="head"><h1>Agents</h1><span class="views"><a href="/agents">Cards</a> · <b>Compaction</b></span></div>
+<div class="head"><h1>Agents</h1><span class="views"><a href="/agents">Cards</a> · <b>Compaction</b> · <a href="/agents/models">Models</a></span></div>
 <CompactionTable />
 
 <style>

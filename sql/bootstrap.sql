@@ -851,6 +851,33 @@ END $$;
 ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS login_expires_at timestamptz;
 ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS login_expiry_at timestamptz;
 
+-- MODEL PROFILES (guy 12-22): each agent runs a profile, not a model. A profile's canon model is set once (Admin >
+-- Models) and every agent of the profile follows it, so a new model version is one change, not one switch per agent.
+-- light = Sonnet, solid = Opus, heavy = for heavy brainstorming (no canon until guy picks one). /agents shows a red strip
+-- for every agent whose reported model differs from its profile's canon.
+CREATE TABLE IF NOT EXISTS board.model_profile (
+    name        text PRIMARY KEY CHECK (name ~ '^[a-z][a-z0-9-]{0,30}$'),
+    canon       text CHECK (canon IS NULL OR canon ~ '^claude-[a-z0-9-]+$'),
+    description text NOT NULL DEFAULT '',
+    position    int NOT NULL DEFAULT 0,
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    updated_by  text
+);
+INSERT INTO board.model_profile (name, canon, description, position) VALUES
+    ('light', 'claude-sonnet-5-6', 'routine, well-specified work at lower cost', 1),
+    ('solid', 'claude-opus-5-6', 'the default for product and shared-service agents', 2),
+    ('heavy', NULL, 'heavy brainstorming and design (canon to be chosen)', 3)
+ON CONFLICT (name) DO NOTHING;
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS model_profile text REFERENCES board.model_profile ON UPDATE CASCADE;
+-- first assignment, from the model each agent runs now (guy 12-22: opus = solid, sonnet = light)
+UPDATE board.agent SET model_profile = CASE WHEN claude_model ~ 'sonnet' THEN 'light' WHEN claude_model ~ 'opus' THEN 'solid' END
+WHERE model_profile IS NULL AND kind = 'agent' AND claude_model ~ '(sonnet|opus)';
+-- the model an agent should run, and whether it runs something else ([1m] context suffix ignored)
+CREATE OR REPLACE FUNCTION board.model_off_canon(m text, canon text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+    SELECT canon IS NOT NULL AND m IS NOT NULL AND regexp_replace(m, '\[1m\]$', '') <> canon
+$$;
+GRANT EXECUTE ON FUNCTION board.model_off_canon(text, text) TO board_anon, board_agent, board_admin;
+
 CREATE OR REPLACE VIEW api.agents AS
 SELECT a.handle, a.kind, a.display_name, a.host, a.tmux_target, a.system, a.description,
        a.responsibilities, a.goals, a.is_admin, a.active, a.created_at, a.updated_at, a.last_seen_at,
@@ -887,7 +914,9 @@ SELECT a.handle, a.kind, a.display_name, a.host, a.tmux_target, a.system, a.desc
        coalesce(a.claude_models, v.claude_models) AS claude_models,
        CASE WHEN a.claude_models IS NOT NULL THEN a.claude_models_version ELSE v.claude_models_version END AS claude_models_version,
        CASE WHEN a.claude_models IS NOT NULL THEN a.claude_models_at ELSE v.claude_models_at END AS claude_models_at,
-       CASE WHEN a.claude_models IS NULL THEN v.handle END AS claude_models_via
+       CASE WHEN a.claude_models IS NULL THEN v.handle END AS claude_models_via,
+       a.model_profile, (SELECT p.canon FROM board.model_profile p WHERE p.name = a.model_profile) AS profile_canon,
+       (a.kind = 'agent' AND a.active AND board.model_off_canon(a.claude_model, (SELECT p.canon FROM board.model_profile p WHERE p.name = a.model_profile))) AS off_canon
 FROM board.agent a
 LEFT JOIN LATERAL (SELECT x.handle, x.claude_models, x.claude_models_version, x.claude_models_at FROM board.agent x
                    WHERE a.claude_models IS NULL AND x.claude_models IS NOT NULL AND x.claude_models_version = a.claude_version
@@ -4373,6 +4402,79 @@ SELECT p.autotune, p.tune_h, round(1 / p.tune_h, 2) AS nudge_mult, round(p.tune_
 FROM board.policy p;
 REVOKE ALL ON FUNCTION api.throttles(), api.set_throttle(text, text), api.set_agent_nudge(text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION api.throttles(), api.set_throttle(text, text), api.set_agent_nudge(text, text) TO board_agent, board_admin;
+
+-- Admin > Models (guy 12-22): the profiles with their canon model and agents
+CREATE OR REPLACE FUNCTION api.model_profiles() RETURNS json
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+BEGIN
+    PERFORM board.require_admin();
+    RETURN (SELECT coalesce(json_agg(json_build_object('name', p.name, 'canon', p.canon, 'description', p.description,
+                'updated_at', p.updated_at, 'updated_by', p.updated_by,
+                'agents', (SELECT coalesce(json_agg(json_build_object('handle', a.handle, 'model', a.claude_model,
+                                   'off', board.model_off_canon(a.claude_model, p.canon)) ORDER BY a.handle), '[]')
+                           FROM agent a WHERE a.model_profile = p.name AND a.active AND a.kind = 'agent'))
+                ORDER BY p.position, p.name), '[]')
+            FROM model_profile p);
+END $$;
+
+-- set a profile's canon model; switch=true also asks every agent of it on another model to switch (/model, typed by its
+-- watcher when idle, like the model picker)
+CREATE OR REPLACE FUNCTION api.set_profile_canon(profile text, model text, switch boolean DEFAULT true) RETURNS json
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_admin(); m text := nullif(btrim(set_profile_canon.model), ''); a record; sent text[] := '{}'; failed text[] := '{}';
+BEGIN
+    IF m IS NOT NULL AND m !~ '^claude-[a-z0-9-]+$' THEN RAISE EXCEPTION 'canon must be a Claude model id, e.g. claude-opus-5-6'; END IF;
+    UPDATE model_profile SET canon = m, updated_at = now(), updated_by = me WHERE name = set_profile_canon.profile;
+    IF NOT FOUND THEN RAISE EXCEPTION 'no profile "%"', set_profile_canon.profile; END IF;
+    IF switch AND m IS NOT NULL THEN
+        FOR a IN SELECT x.handle FROM agent x WHERE x.model_profile = set_profile_canon.profile AND x.active AND x.kind = 'agent'
+                   AND board.model_off_canon(x.claude_model, m) ORDER BY x.handle LOOP
+            BEGIN
+                PERFORM api.send_session_input(a.handle, 'model', m);
+                sent := sent || a.handle;
+            EXCEPTION WHEN OTHERS THEN failed := failed || (a.handle || ': ' || SQLERRM);
+            END;
+        END LOOP;
+    END IF;
+    RETURN json_build_object('profile', set_profile_canon.profile, 'canon', m, 'switching', sent, 'failed', failed);
+END $$;
+
+-- put an agent on a profile (NULL = none); switch=true also asks it to switch to the canon now
+CREATE OR REPLACE FUNCTION api.set_agent_profile(handle text, profile text, switch boolean DEFAULT true) RETURNS json
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_admin(); p model_profile; a agent; sw boolean := false;
+BEGIN
+    SELECT * INTO a FROM agent x WHERE x.handle = set_agent_profile.handle AND x.kind = 'agent';
+    IF NOT FOUND THEN RAISE EXCEPTION 'no agent "%"', set_agent_profile.handle; END IF;
+    IF nullif(set_agent_profile.profile, '') IS NOT NULL THEN
+        SELECT * INTO p FROM model_profile x WHERE x.name = set_agent_profile.profile;
+        IF NOT FOUND THEN RAISE EXCEPTION 'no profile "%"', set_agent_profile.profile; END IF;
+    END IF;
+    UPDATE agent SET model_profile = p.name, updated_at = now() WHERE agent.handle = a.handle;
+    IF switch AND p.canon IS NOT NULL AND a.active AND board.model_off_canon(a.claude_model, p.canon) THEN
+        PERFORM api.send_session_input(a.handle, 'model', p.canon); sw := true;
+    END IF;
+    RETURN json_build_object('handle', a.handle, 'profile', p.name, 'canon', p.canon, 'switching', sw);
+END $$;
+
+-- bring every off-canon agent (or one) back to its profile's canon: the red strip's button on /agents
+CREATE OR REPLACE FUNCTION api.apply_profiles(handle text DEFAULT NULL) RETURNS json
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_admin(); a record; sent text[] := '{}'; failed text[] := '{}';
+BEGIN
+    FOR a IN SELECT x.handle, p.canon FROM agent x JOIN model_profile p ON p.name = x.model_profile
+             WHERE x.active AND x.kind = 'agent' AND board.model_off_canon(x.claude_model, p.canon)
+               AND (apply_profiles.handle IS NULL OR x.handle = apply_profiles.handle) ORDER BY x.handle LOOP
+        BEGIN
+            PERFORM api.send_session_input(a.handle, 'model', a.canon);
+            sent := sent || a.handle;
+        EXCEPTION WHEN OTHERS THEN failed := failed || (a.handle || ': ' || SQLERRM);
+        END;
+    END LOOP;
+    RETURN json_build_object('switching', sent, 'failed', failed);
+END $$;
+REVOKE ALL ON FUNCTION api.model_profiles(), api.set_profile_canon(text, text, boolean), api.set_agent_profile(text, text, boolean), api.apply_profiles(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION api.model_profiles(), api.set_profile_canon(text, text, boolean), api.set_agent_profile(text, text, boolean), api.apply_profiles(text) TO board_agent, board_admin;
 
 -- groups with an open review (waiting on guy), their newest change, and whether the saved pre-review is behind
 CREATE OR REPLACE VIEW board.review_groups AS
