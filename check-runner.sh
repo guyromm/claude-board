@@ -3,7 +3,9 @@
 # non-interactive Claude run instead of the agent's long main session, which re-reads its whole context
 # (200-700k) for each check (guy 12-15, #65/28). Pilot on board itself; the watcher takes it over later.
 #
-#   check-runner.sh [--dry-run] [--wake TMUX_TARGET] < prompt.txt
+#   check-runner.sh [--dry-run] [--wake TMUX_TARGET | --pending FILE] < prompt.txt
+#   --pending FILE: on PROBLEM, append the hand-over line to the watcher's pending file (the watcher delivers it
+#   with its draft handling) instead of typing into the pane (watcher v67 routes check prompts here, #65/28).
 #
 # - The run starts in $HOME, so it loads the agent's own CLAUDE.md files and nothing of the main session.
 # - --no-session-persistence: it writes no transcript, so the watcher's "newest transcript" reads (model,
@@ -15,11 +17,12 @@
 # CHECK_MODEL: the model (default opus, the latest Opus: guy 12-11, every agent runs Opus; plain claude -p took Opus 4.7).
 # Logs: logs/check-runner/<UTC stamp>.{prompt,json,log}; tokens and cost are in the .json (usage, total_cost_usd).
 set -u
-DRY=0; WAKE=""
+DRY=0; WAKE=""; PEND=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --wake) WAKE="$2"; shift ;;
+    --pending) PEND="$2"; shift ;;
     *) echo "usage: $0 [--dry-run] [--wake TMUX_TARGET] < prompt" >&2; exit 2 ;;
   esac; shift
 done
@@ -60,8 +63,10 @@ case "$VERDICT" in
   "VERDICT: OK") exit 0 ;;
 esac
 # PROBLEM, no verdict, or a failed run: hand it to the main session
-if [ -n "$WAKE" ]; then
-  MSG="[check-runner] ${VERDICT:-no verdict (rc=$RC)} -- a fresh check run found something; its report: $D/$TS.log. Original prompt: $(printf '%s' "$PROMPT" | tr '\n' ' ' | cut -c1-600)"
+MSG="[check-runner] ${VERDICT:-no verdict (rc=$RC)} -- a fresh check run found something; its report: $D/$TS.log. Original prompt: $(printf '%s' "$PROMPT" | tr '\n' ' ' | cut -c1-600)"
+if [ -n "$PEND" ]; then
+  printf '%s\n' "$MSG" >> "$PEND"
+elif [ -n "$WAKE" ]; then
   tmux send-keys -t "$WAKE" -l "$MSG" && sleep 0.5 && tmux send-keys -t "$WAKE" Enter
 fi
 exit 1

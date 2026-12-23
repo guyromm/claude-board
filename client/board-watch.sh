@@ -19,6 +19,8 @@
 # loop (board watch-start, or the project's tmux.sh worker) starts the new version. Bump WATCH_VERSION
 # here to push a change to every agent.
 # Changelog (newest first), one entry per version:
+#   v67: opt-in routine checks: with an executable ~/.board/check-runner, owner-check prompts run in a fresh short
+#     claude -p instead of the main session, which is woken only on PROBLEM (#65/28, usage); no runner = unchanged.
 #   v66: the board CLI gains `board task depends ID OTHER [--remove]` (task dependencies, guy 12-22); watcher unchanged.
 #   v61: board login-check / login-checks retired: they print where to report instead (resource-manager's
 #     /usr/local/bin/login-check) and exit 0; the board's register is gone (#65/30)
@@ -92,7 +94,7 @@
 #   v27: refreshes its board token daily (7-day tokens, api.refresh_my_token, #308/8)
 #   v26: /agents login accepts Claude Code's short sign-in link (claude.ai/oauth/authorize?z-...)
 #   v25: answers the workspace trust prompt with "Yes, I trust this folder"; menu picker searches down and up
-WATCH_VERSION=66
+WATCH_VERSION=67
 # v65: v64 went out first with only the trust-prompt fix; this carries its restart-onto-installed-version and pick parts
 # v64: restarts a session whose installed Claude Code is newer than the running one (updated from outside: no banner);
 #   picks options of unnumbered menus from /agents (kind pick); answers the newer workspace trust prompt ("Trust this folder?") with "Yes, I trust this folder" too (guy 12-22)
@@ -1068,6 +1070,24 @@ check_instr() {
     ( instr_run; expiry_run ) </dev/null >/dev/null 2>&1 &
 }
 
+# ---------------------------------------------------------------- routine checks (v67, #65/28)
+# Opt-in: if $BOARD_HOME/check-runner is executable (the agent's own runner script, e.g. a symlink to its
+# check-runner.sh), an owner-check prompt ("N ongoing task(s) of yours due for your check") is not typed into
+# the main session: it runs in a fresh, short claude -p through that script, which records the verdicts and
+# hands only a PROBLEM (or a failed run) back through $PENDING. Every other line is queued as before.
+queue_lines() {
+    local r="$BOARD_HOME/check-runner" line
+    if [ ! -x "$r" ]; then printf '%s\n' "$1" >> "$PENDING"; return; fi
+    while IFS= read -r line; do
+        case "$line" in
+            "[board] "*" of yours due for your check"*)
+                log "check prompt -> check-runner: ${line:0:160}"
+                ( printf '%s\n' "$line" | "$r" --pending "$PENDING" ) </dev/null >/dev/null 2>&1 & ;;
+            *) printf '%s\n' "$line" >> "$PENDING" ;;
+        esac
+    done <<< "$1"
+}
+
 # ---------------------------------------------------------------- main loop
 log "watching as ${BOARD_HANDLE:-?} -> $T (every ${POLL}s, $BOARD_API, watcher v$WATCH_VERSION)"
 fails=0
@@ -1076,7 +1096,7 @@ while true; do
     rpc poll; out=$RPC_OUT
     if [ "$RPC_CODE" = 200 ]; then
         fails=0
-        [ -n "$out" ] && printf '%s\n' "$out" >> "$PENDING"
+        [ -n "$out" ] && queue_lines "$out"
     else
         fails=$((fails + 1))
         [ $((fails % 30)) = 1 ] && log "poll failed (http $RPC_CODE): $out"
