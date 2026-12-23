@@ -104,12 +104,36 @@
 	// a card that just sent something asks for a quick refresh
 	const refreshSoon = () => { inFlight = true; schedule(800); };
 	const offCanon = $derived(agents.filter((a) => a.off_canon));
+	// grouped by "from model -> to model" (guy 12-23): one group per pattern, biggest first
+	const offGroups = $derived.by(() => {
+		const m = new Map<string, { from: string; to: string; agents: Agent[] }>();
+		for (const a of offCanon) {
+			const from = modelName(a.claude_model ?? '') || '(unknown)', to = modelName(a.profile_canon ?? '');
+			const k = from + ' → ' + to;
+			if (!m.has(k)) m.set(k, { from, to, agents: [] });
+			m.get(k)!.agents.push(a);
+		}
+		return [...m.values()].sort((x, y) => y.agents.length - x.agents.length || x.from.localeCompare(y.from));
+	});
 	let applying = $state(false);
-	async function applyAll() {
+	let switched = $state<Record<string, boolean>>({});
+	// handles: null = every off-canon agent; else just these
+	async function applyProfiles(handles: string[] | null) {
 		applying = true;
+		const failed: string[] = [];
 		try {
-			const r = await api<{ switching: string[]; failed: string[] }>('/rpc/apply_profiles', { body: {} });
-			if (r.data.failed?.length) error = 'not sent: ' + r.data.failed.join('; ');
+			if (handles === null) {
+				const r = await api<{ switching: string[]; failed: string[] }>('/rpc/apply_profiles', { body: {} });
+				for (const h of r.data.switching ?? []) switched[h] = true;
+				failed.push(...(r.data.failed ?? []));
+			} else {
+				for (const h of handles) {
+					const r = await api<{ switching: string[]; failed: string[] }>('/rpc/apply_profiles', { body: { handle: h } });
+					for (const x of r.data.switching ?? []) switched[x] = true;
+					failed.push(...(r.data.failed ?? []));
+				}
+			}
+			if (failed.length) error = 'not sent: ' + failed.join('; ');
 			refreshSoon();
 		} catch (e) { error = (e as Error).message; } finally { applying = false; }
 	}
@@ -158,12 +182,22 @@
 {#if error}<p class="error">{error}</p>{/if}
 <!-- model profiles (guy 12-22): every agent whose model isn't its profile's canon, in one red strip -->
 {#if offCanon.length}
-	<div class="offcanon">
-		<b>{offCanon.length} agent{offCanon.length === 1 ? '' : 's'} not on their profile's model:</b>
-		{#each offCanon as a, i}{i ? ' · ' : ''}<a href="#agent-{a.handle}">{a.handle}</a> <span class="mono">{modelName(a.claude_model ?? '')} → {modelName(a.profile_canon ?? '')}</span> ({a.model_profile}){/each}
-		{#if session.current?.is_admin}<button disabled={applying} onclick={applyAll}>{applying ? 'Sending…' : 'Switch all to their canon'}</button>{/if}
-		<a href="/agents/models">profiles</a>
-	</div>
+	<details class="offcanon">
+		<summary><b>{offCanon.length} agent{offCanon.length === 1 ? '' : 's'} not on their profile's model</b>
+			<span class="ocsum">{offGroups.map((g) => `${g.agents.length}: ${g.from} → ${g.to}`).join(' · ')}</span></summary>
+		{#if session.current?.is_admin}<p class="ocbar"><button disabled={applying} onclick={() => applyProfiles(null)}>{applying ? 'Sending…' : `Switch all ${offCanon.length} to their canon`}</button> <a href="/agents/models" target="_blank" rel="noopener">profiles</a></p>{/if}
+		{#each offGroups as g (g.from + g.to)}
+			<div class="ocgroup">
+				<div class="ochead"><span class="mono">{g.from} → {g.to}</span> ({g.agents.length})
+					{#if session.current?.is_admin}<button disabled={applying} onclick={() => applyProfiles(g.agents.map((a) => a.handle))}>Switch these {g.agents.length}</button>{/if}</div>
+				{#each g.agents as a (a.handle)}
+					<div class="ocrow"><a href="#agent-{a.handle}">{a.handle}</a> <span class="dim">({a.model_profile})</span>
+						{#if session.current?.is_admin}{#if switched[a.handle]}<span class="dim">switch sent</span>{:else}<button disabled={applying} onclick={() => applyProfiles([a.handle])}>Switch</button>{/if}{/if}</div>
+				{/each}
+			</div>
+		{/each}
+		{#if session.current?.is_admin && offCanon.length > 8}<p class="ocbar"><button disabled={applying} onclick={() => applyProfiles(null)}>{applying ? 'Sending…' : `Switch all ${offCanon.length} to their canon`}</button></p>{/if}
+	</details>
 {/if}
 
 <div class="cards">
@@ -290,6 +324,14 @@
 	.relogin { background: #ffd43b; color: #3d2c00; border: 1px solid #e0b400; border-radius: 6px; padding: 0.25rem 0.7rem; font-weight: 600; cursor: pointer; margin-top: 0.4rem; }
 	.offcanon { background: #c0392b; color: #fff; padding: 0.5rem 0.9rem; border-radius: 6px; margin: 0 0 1rem; font-size: 0.9rem; line-height: 1.6; }
 	.offcanon a { color: #fff; text-decoration: underline; }
-	.offcanon button { margin-left: 0.6rem; }
+	.offcanon summary { cursor: pointer; }
+	.offcanon .ocsum { opacity: 0.85; margin-left: 0.5rem; font-size: 0.85rem; }
+	.offcanon .ocbar { margin: 0.5rem 0; }
+	.offcanon .ocgroup { margin: 0.6rem 0 0.2rem; }
+	.offcanon .ochead { font-weight: 600; border-bottom: 1px solid rgba(255,255,255,0.35); padding-bottom: 0.15rem; }
+	.offcanon .ochead button { margin-left: 0.6rem; }
+	.offcanon .ocrow { padding: 0.1rem 0 0.1rem 1rem; }
+	.offcanon .ocrow button { margin-left: 0.6rem; font-size: 0.8rem; padding: 0 0.5rem; }
+	.offcanon .dim { opacity: 0.8; }
 	select.profile { font-size: 0.8em; padding: 0 0.2rem; }
 </style>
