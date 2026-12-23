@@ -98,6 +98,14 @@
 			const c = cur.data[0];
 			vers = [...old.data.map((x) => ({ version: x.version, body: x.body, at: x.saved_at, by: x.saved_by })),
 				{ version: c.version, body: c.body, at: c.updated_at, by: c.updated_by }];
+			// FOLLOW THE LATEST (guy 12-23): a page on /v/<N> that was the newest version moves to the new one, address too;
+			// an older version stays put
+			if (loadedFor === SLUG && pick != null && pick === curVersion && c.version > curVersion) {
+				pick = c.version;
+				const u = new URL(location.href);
+				u.searchParams.delete('v'); u.pathname = `/summary/${agent}/v/${c.version}`;
+				replaceState(u.pathname + u.search, {});
+			}
 			loadedFor = SLUG; curVersion = c.version; error = '';
 		} catch (e) { error = (e as Error).message; }
 	}

@@ -6,6 +6,7 @@
 	// last 7 days, so it never stands in for a day (guy 12-21).
 	import { api } from '#lib/api.svelte.ts';
 	import { goto } from '$app/navigation';
+	import { every } from '#lib/poll.ts';
 	import { requestSummary, periodDoc, periodAgent, shiftDay, shiftWeek, utcToday, thisWeek, periodLabel } from '#lib/summaryRequest.ts';
 
 	let { h, p, unit }: { h: string; p: string; unit: 'day' | 'week' } = $props();
@@ -44,6 +45,17 @@
 			} catch (e) { phase = 'error'; error = (e as Error).message; }
 		})();
 	});
+	// a page without a summary opens it by itself once it is saved (guy 12-23)
+	$effect(() => {
+		if (phase !== 'none') return;
+		const a = h, d = p;
+		let on = true;
+		const stop = every(10_000, () => {
+			api<{ version: number }[]>(`/docs?slug=eq.${periodDoc(a, d)}&select=version`)
+				.then((x) => { if (on && x.data.length) goto(`/summary/${periodAgent(a, d)}${location.search}`, { replaceState: true }); }).catch(() => {});
+		});
+		return () => { on = false; stop(); };
+	});
 	async function regen() {
 		busy = true;
 		try { sent = await requestSummary(h, p, false); } catch (e) { error = (e as Error).message; }
@@ -66,7 +78,7 @@
 {:else if phase === 'error'}<p class="error">{error}</p>
 {:else}
 	<p>{h} has no summary of {unit === 'week' ? 'the week ' : ''}{periodLabel(p)}.</p>
-	{#if sent}<p>Asked {h} for it: <a href="/m/{sent}">the request</a>. This page shows it once {h} saves it (reload).</p>
+	{#if sent}<p>Asked {h} for it: <a href="/m/{sent}">the request</a>. This page opens it by itself once {h} saves it.</p>
 	{:else}<p><button onclick={regen} disabled={busy}>↻ ask {h} to make it</button> <span class="muted small">costs {h} a model run</span></p>{/if}
 	{#if error}<p class="error">{error}</p>{/if}
 {/if}
