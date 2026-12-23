@@ -4,6 +4,7 @@
 	import { every, REFRESH_MS } from '#lib/poll.ts';
 	import { head } from '#lib/title.svelte.ts';
 	import Body from '#lib/Body.svelte';
+	import Text from '#lib/Text.svelte';
 	import Md from '#lib/Md.svelte';
 
 	// /tasks/151 (the id) or /tasks/119/3 (the semantic path; old paths of moved tasks resolve too)
@@ -104,7 +105,7 @@
 		<details class="was">
 			<summary><b>Last needs-you</b> <span class="muted">· {OUTCOME[lastEnded.outcome]} by {lastEnded.ended_by}
 				<span title={fmtTime(lastEnded.ended_at ?? '')}>{ago(lastEnded.ended_at ?? '')}</span></span>
-				{#if lastEnded.answer}<span class="ans"><b>{lastEnded.ended_by}:</b> <Body text={lastEnded.answer} inline /></span>{/if}</summary>
+				{#if lastEnded.answer}<span class="ans"><b>{lastEnded.ended_by}:</b> <Text text={lastEnded.answer} inline /></span>{/if}</summary>
 			<div class="why"><Md text={lastEnded.reason} /></div>
 			<div class="muted small">raised by {lastEnded.raised_by} <span title={fmtTime(lastEnded.raised_at)}>{ago(lastEnded.raised_at)}</span>
 				· <a href="#escalations">all escalations ({escs.length})</a></div>
@@ -169,7 +170,7 @@
 		{#if editing}
 			<textarea bind:value={desc} rows="8"></textarea>
 			<button disabled={busy} onclick={async () => { if (await update({ description: desc })) editing = false; }}>Save</button>
-		{:else if task.description}<div class="desc"><Body text={task.description} /></div>
+		{:else if task.description}<div class="desc"><Text text={task.description} /></div>
 		{:else}<p class="muted">No description.</p>{/if}
 	</section>
 
@@ -228,10 +229,10 @@
 		{#each timeline as e (e.key)}
 			<div class="entry" class:esc={e.esc}>
 				<div class="muted small"><b>{e.author}</b> · <span title={fmtTime(e.at)}>{ago(e.at)}</span>
-					{#if e.note?.change}<span class="change"><Body text={e.note.change} inline /></span>
+					{#if e.note?.change}<span class="change"><Text text={e.note.change} inline /></span>
 					{:else if e.sub}<span class="change">created subtask <a href="/tasks/{e.sub.id}">#{e.sub.id} {e.sub.title}</a>{e.sub.assignee ? ` @${e.sub.assignee}` : ''}</span>
 					{:else if e.th}<span class="change">filed conversation <a href="/m/{e.th.thread_id}">#{e.th.thread_id} {e.th.subject}</a></span>{/if}</div>
-				{#if e.note?.body}<div class="body"><Body text={e.note.body} inline /></div>{/if}
+				{#if e.note?.body}<div class="body"><Text text={e.note.body} inline /></div>{/if}
 			</div>
 		{:else}<p class="muted">Nothing in this view.</p>{/each}
 	</section>
@@ -245,7 +246,7 @@
 						raised by <b>{e.raised_by}</b> <span title={fmtTime(e.raised_at)}>{ago(e.raised_at)}</span>
 						{#if e.ended_at}<span class="muted">· {e.outcome} by {e.ended_by} {ago(e.ended_at)}</span>{/if}</summary>
 					<div class="why"><Md text={e.reason} /></div>
-					{#if e.answer}<div class="ans"><b>{e.ended_by}:</b> <Body text={e.answer} inline /></div>{/if}
+					{#if e.answer}<div class="ans"><b>{e.ended_by}:</b> <Text text={e.answer} inline /></div>{/if}
 				</details>
 			{/each}
 		</section>

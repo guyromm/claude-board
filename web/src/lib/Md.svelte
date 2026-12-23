@@ -4,11 +4,14 @@
 	// (DOMPurify: any participant writes these), then the same links as message bodies (links.ts) on
 	// its text nodes, outside links and code.
 	import DOMPurify from 'dompurify';
-	import { marked } from 'marked';
+	import { marked, Marked } from 'marked';
 	import { loadChatUrls } from '#lib/api.svelte.ts';
 	import { segments } from '#lib/links.ts';
 
-	let { text }: { text: string } = $props();
+	// literal: raw HTML in the text is shown as typed (messages are full of <placeholders>), not interpreted
+	let { text, literal = false }: { text: string; literal?: boolean } = $props();
+	const esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+	const lit = new Marked({ renderer: { html: (t) => esc(t.text) } });
 
 	loadChatUrls();
 
@@ -35,7 +38,7 @@
 
 	const html = $derived.by(() => {
 		const box = document.createElement('div');
-		box.innerHTML = DOMPurify.sanitize(marked.parse(text, { gfm: true, breaks: true, async: false }) as string);
+		box.innerHTML = DOMPurify.sanitize((literal ? lit : marked).parse(text, { gfm: true, breaks: true, async: false }) as string);
 		link(box);
 		for (const a of box.querySelectorAll('a[href^="http"]')) { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener noreferrer'); }
 		return box.innerHTML;
@@ -54,5 +57,8 @@
 	.md :global(h1), .md :global(h2), .md :global(h3) { font-size: 1em; margin: 0.4rem 0 0.2rem; }
 	.md :global(code) { font-family: var(--mono); font-size: 0.88em; }
 	.md :global(pre) { white-space: pre-wrap; background: color-mix(in srgb, var(--line) 30%, transparent); padding: 0.4rem 0.6rem; border-radius: 6px; }
+	.md :global(table) { display: block; overflow-x: auto; border-collapse: collapse; margin: 0.3rem 0; }
+	.md :global(:is(th, td)) { border: 1px solid var(--line); padding: 0.15rem 0.5rem; text-align: left; vertical-align: top; }
+	.md :global(img) { max-width: 100%; }
 	.md :global(blockquote) { border-left: 3px solid var(--line); padding-left: 0.6rem; color: var(--muted, inherit); }
 </style>

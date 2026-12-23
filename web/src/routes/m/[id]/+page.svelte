@@ -2,7 +2,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { api, session, fmtTime, MESSAGE_COLS, SUMMARY_COLS, type Message, type ThreadSummary } from '#lib/api.svelte.ts';
-	import Body from '#lib/Body.svelte';
+	import Text from '#lib/Text.svelte';
 	import Summary from '#lib/Summary.svelte';
 	import Attachments, { type Attachment } from '#lib/Attachments.svelte';
 	import { every, REFRESH_MS } from '#lib/poll.ts';
@@ -173,7 +173,7 @@
 					</div>
 				</header>
 				{#if m.id !== thread[0].id && m.subject !== `Re: ${thread[0].subject}`}<div class="subj">{m.subject}</div>{/if}
-				<Body text={m.body} />
+				<Text text={m.body} />
 				<Attachments items={attachments.filter((a) => a.message_id === m.id)} />
 				<footer>
 					<div class="chips">

@@ -9,7 +9,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { api, type ThreadSummary } from '#lib/api.svelte.ts';
-	import Body from '#lib/Body.svelte';
+	import Text from '#lib/Text.svelte';
 	import Summary from '#lib/Summary.svelte';
 
 	type Stat = { id: number; sender: string; thread_id: number; created_at: string; subject: string;
@@ -418,7 +418,7 @@
 						{#if isOpen}
 							{@const dg = digestAt(r)}
 							<div class="inline">
-								{#if bodies.has(r.id)}<div class="body"><Body text={bodies.get(r.id)!} /></div>{:else}<p class="muted small">loading…</p>{/if}
+								{#if bodies.has(r.id)}<div class="body"><Text text={bodies.get(r.id)!} /></div>{:else}<p class="muted small">loading…</p>{/if}
 								{#if dg}
 									<p class="muted small dgh">{dg.when === 'after'
 										? `Thread digest as of #${dg.s.summarized_through}, the first one written after this message:`
