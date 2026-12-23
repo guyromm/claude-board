@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { api, ago, fmtTime } from '#lib/api.svelte.ts';
+	import { api, apiAll, ago, fmtTime } from '#lib/api.svelte.ts';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
 	import ReviewGraph from '#lib/ReviewGraph.svelte';
@@ -46,10 +46,10 @@
 	function showPicked(p: number[]) { ids = [...p].sort((a, b) => a - b); graph = false; byTask = false; grouped = false; q = ''; }
 	$effect(() => {
 		const f = ids.length ? `&id=in.(${ids.join(',')})` : showClosed ? '' : '&status=in.(open,approved,changes)';
-		api<R[]>(`/reviews?select=id,agent,repo,repo_name,branch,base,title,status,rev,adds,dels,files,open_comments,created_at,updated_at,rev_at,task_path,decided_by,deploy_state,deploy_env,deployed_at,task_paths,depends_on,needed_by,facts,risk,superseded_by,superseded_share${f}`)
+		apiAll<R>(`/reviews?select=id,agent,repo,repo_name,branch,base,title,status,rev,adds,dels,files,open_comments,created_at,updated_at,rev_at,task_path,decided_by,deploy_state,deploy_env,deployed_at,task_paths,depends_on,needed_by,facts,risk,superseded_by,superseded_share${f}&order=id`)
 			.then((r) => (rows = r.data)).catch((e) => (error = e.message));
 		// board's pre-reviews (guy 12-08): its verdict + note per review, for the Pre-review column
-		api<P[]>('/review_prereviews?select=review_id,grp,verdict,note,saved_at,stale')
+		apiAll<P>('/review_prereviews?select=review_id,grp,verdict,note,saved_at,stale&order=review_id')
 			.then((r) => (pre = Object.fromEntries(r.data.map((x) => [x.review_id, x])))).catch(() => {});
 	});
 

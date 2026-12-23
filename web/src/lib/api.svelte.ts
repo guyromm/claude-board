@@ -141,6 +141,20 @@ export async function api<T = any>(
 	return { data, total: Number.isFinite(total) ? total : null };
 }
 
+/** Every row of a list, however long: PostgREST cuts each answer at db-max-rows (1000) without an error, so a plain api()
+ *  call silently loses the rest (12-23: /tasks missed its newest 138 tasks). The path needs a total order (end it with id). */
+export async function apiAll<T>(path: string): Promise<{ data: T[] }> {
+	const PAGE = 1000, out: T[] = [], seen = new Set<number>();
+	for (let offset = 0; ; offset += PAGE) {
+		const { data } = await api<T[]>(`${path}${path.includes('?') ? '&' : '?'}limit=${PAGE}&offset=${offset}`);
+		for (const r of data as (T & { id?: number })[]) {   // a row that moved between two pages must not come twice (keyed lists refuse that)
+			if (r.id != null) { if (seen.has(r.id)) continue; seen.add(r.id); }
+			out.push(r);
+		}
+		if (data.length < PAGE) return { data: out };
+	}
+}
+
 // handle -> claude-ui chat URL (board.agent.claude_ui_url), loaded once: Body links "<handle>'s session"
 // and "<handle>'s chat" in escalations and summaries to the agent's chat
 export const chatUrls = $state<{ map: Map<string, string> }>({ map: new Map() });

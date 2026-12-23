@@ -8,7 +8,7 @@
 	// State lives in the query string (?metric=bytes&by=recipient|task|project|state&range=90&day=...&agent=...&order=attention).
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { api, type ThreadSummary } from '#lib/api.svelte.ts';
+	import { api, apiAll, type ThreadSummary } from '#lib/api.svelte.ts';
 	import Text from '#lib/Text.svelte';
 	import Summary from '#lib/Summary.svelte';
 
@@ -34,7 +34,7 @@
 			last = r.data[r.data.length - 1].id;
 		}
 		rows = all;
-		const t = await api<Task[]>('/tasks?select=id,path,title,status,needs_human,kind,slug,project_id');
+		const t = await apiAll<Task>('/tasks?select=id,path,title,status,needs_human,kind,slug,project_id&order=id');
 		tasks = new Map(t.data.map((x) => [x.id, x]));
 	}
 	load().catch((e) => (error = e.message)).finally(() => (loading = false));

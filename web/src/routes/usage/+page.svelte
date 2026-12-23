@@ -6,7 +6,7 @@
 	// pace and as a table that sorts by every column (multi-key, kept in the URL: ?sort=at.d,agent.a).
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { api } from '#lib/api.svelte.ts';
+	import { api, apiAll } from '#lib/api.svelte.ts';
 
 	type Sub = { account_uuid: string; org_uuid: string | null; subscription: string | null; tier: string | null; at: string;
 		reported_by: string; weekly_pct: number | null; weekly_resets: string | null; session_pct: number | null; session_resets: string | null;
@@ -36,7 +36,7 @@
 	$effect(() => {
 		if (!sel) return;
 		const since = new Date(Math.min(+weekStart, Date.now() - 864e5)).toISOString();
-		api<Pt[]>(`/rpc/claude_usage_history?since=${since}&account=${sel.account_uuid}&order=at&limit=5000`)
+		apiAll<Pt>(`/rpc/claude_usage_history?since=${since}&account=${sel.account_uuid}&order=at`)
 			.then((r) => (pts = r.data.map((p) => ({ ...p, weekly_pct: N(p.weekly_pct), session_pct: N(p.session_pct) }))))
 			.catch((e) => (error = e.message));
 	});

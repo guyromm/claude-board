@@ -2,7 +2,7 @@
 	import { page } from '$app/state';
 	import { mdTeaser } from '#lib/links.ts';
 	import { goto } from '$app/navigation';
-	import { api, ago, TASK_STATUSES, TASK_LABEL, type Task, type TaskStatus, type Agent, taskRef, taskHref } from '#lib/api.svelte.ts';
+	import { api, apiAll, ago, TASK_STATUSES, TASK_LABEL, type Task, type TaskStatus, type Agent, taskRef, taskHref } from '#lib/api.svelte.ts';
 	import { every, REFRESH_MS } from '#lib/poll.ts';
 	import { groupTree } from '#lib/tasktree.ts';
 
@@ -20,7 +20,7 @@
 
 	// all tasks, cancelled included: a task's project is found through its ancestors, whatever their status
 	const load = () =>
-		api<Task[]>('/tasks?order=position,id')
+		apiAll<Task>('/tasks?order=position,id')
 			.then((r) => { tasks = r.data; error = ''; })
 			.catch((e) => (error = e.message));
 	$effect(() => { load(); return every(REFRESH_MS, load); });

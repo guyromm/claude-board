@@ -9,7 +9,7 @@
 	// this page, board updates the live doc after every decision or new fact; the page re-reads it every 10 s.
 	// Versions (guy 12-15): ◀ ▶ step through the doc's saved versions (?v=N); what changed against the version before is
 	// highlighted: changed graph nodes get a thick dashed border, changed lines of the text a yellow mark.
-	import { api, ago, session } from '#lib/api.svelte.ts';
+	import { api, apiAll, ago, session } from '#lib/api.svelte.ts';
 	import Md from '#lib/Md.svelte';
 	import DocComments from '#lib/DocComments.svelte';
 	import type { DocComment } from '#lib/anchor.ts';
@@ -196,8 +196,10 @@
 	let allTasks = $state<Task[]>([]);
 	let systems = $state<SystemInfo[]>([]);
 	$effect(() => {
-		api<Task[]>('/tasks?order=id').then((r) => (allTasks = r.data)).catch(() => {});
+		const readTasks = () => apiAll<Task>('/tasks?order=id').then((r) => (allTasks = r.data)).catch(() => {});
+		readTasks();
 		api<SystemInfo[]>('/system_catalog?select=slug,owner,instances,projects&order=slug').then((r) => (systems = r.data)).catch(() => {});
+		return every(60_000, readTasks);
 	});
 	const labeler = $derived(makeLabeler(allTasks, systems));
 	const byPath = $derived(new Map(allTasks.map((t) => [t.path, t])));
@@ -272,6 +274,23 @@
 		return new Set(parts.text.split('\n').map((l) => l.trim()).filter((l) => l && !old.has(l)).map(plain).filter(Boolean));
 	});
 	let textBox = $state<HTMLDivElement>();
+	// ALREADY SETTLED (guy 12-23, after answering one question three times): an item under "Needs you" whose linked tasks
+	// no longer wait for the human gets a mark, whatever the agent's text still says
+	$effect(() => {
+		const el = textBox, tasks = byPath; void blocks;
+		if (!el || !tasks.size) return;
+		queueMicrotask(() => {
+			for (const x of el.querySelectorAll('.settled')) x.classList.remove('settled');
+			let needs = false;
+			for (const x of el.querySelectorAll<HTMLElement>('h1, h2, h3, li')) {
+				if (x.tagName !== 'LI') { needs = /needs you/i.test(x.textContent ?? ''); continue; }
+				if (!needs) continue;
+				const linked = [...x.querySelectorAll<HTMLAnchorElement>('a[href*="/tasks/"]')]
+					.map((a) => tasks.get(new URL(a.href).pathname.replace(/^\/tasks\//, '').replace(/\/$/, ''))).filter((t) => !!t);
+				if (linked.length && linked.every((t) => !t.needs_human)) x.classList.add('settled');
+			}
+		});
+	});
 	$effect(() => {
 		const el = textBox, ch = changedLines; void parts.text; void blocks;
 		if (!el) return;
@@ -386,6 +405,8 @@
 	.text { margin-top: 0.5rem; }
 	.dropped { opacity: 0.75; text-decoration: line-through; text-decoration-color: #999; }
 	.text :global(.changed) { background: #fff3a8; outline: 2px dashed #b80; outline-offset: 1px; }
+	.text :global(li.settled) { opacity: 0.6; }
+	.text :global(li.settled)::after { content: ' ✓ no longer waiting for you'; font-size: 0.85em; font-weight: 600; color: #2a7d3a; }
 	.cover { font-size: 0.85em; color: var(--muted); white-space: nowrap; }
 	.cover.d1 { color: #b07800; font-weight: 600; }
 	.cover.d2 { color: #c0392b; font-weight: 700; }

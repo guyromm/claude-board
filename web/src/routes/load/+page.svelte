@@ -7,7 +7,7 @@
 	// State lives in the query string (?range=7|30|90|all|today|yesterday|custom&from=&to=&by=root|task&agent=).
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { api } from '#lib/api.svelte.ts';
+	import { api, apiAll } from '#lib/api.svelte.ts';
 	import LoadContext from '#lib/LoadContext.svelte';
 
 	type Row = { handle: string; day: string | null; target: string; minutes: number; periods: number };
@@ -68,7 +68,7 @@
 	});
 	// colours follow the task (or agent), ranked by all-time load, not by the current view
 	all<Row>(`/rpc/activity_load?since=2026-01-01T00:00:00Z&bucket=total`, 'handle,target').then((r) => (allTime = r.map((x) => ({ ...x, minutes: Number(x.minutes) })))).catch(() => {});
-	api<Task[]>('/tasks?select=id,path,title,status,parent_id').then((r) => (tasks = new Map(r.data.map((t) => [t.id, t])))).catch(() => {});
+	apiAll<Task>('/tasks?select=id,path,title,status,parent_id&order=id').then((r) => (tasks = new Map(r.data.map((t) => [t.id, t])))).catch(() => {});
 	$effect(() => {
 		const need = [...new Set([...rows, ...periods.flatMap((p) => p.targets.map((t) => ({ target: t.target })))]
 			.map((r) => r.target).filter((t) => t.startsWith('h')).map((t) => Number(t.slice(1))))].filter((id) => !threads.has(id));

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { api, ago, TASK_STATUSES, TASK_LABEL, HUMAN_LEVEL, type Task, type TaskStatus, type Agent, type SystemInfo, taskRef, taskHref } from '#lib/api.svelte.ts';
+	import { api, apiAll, ago, TASK_STATUSES, TASK_LABEL, HUMAN_LEVEL, type Task, type TaskStatus, type Agent, type SystemInfo, taskRef, taskHref } from '#lib/api.svelte.ts';
 	import { every, REFRESH_MS } from '#lib/poll.ts';
 	import { groupTree } from '#lib/tasktree.ts';
 	import Md from '#lib/Md.svelte';
@@ -26,7 +26,7 @@
 
 	// (guy 12-10: no "Answered recently" list here; answers stay on each task's page)
 	const load = () =>
-		api<Task[]>('/tasks?status=neq.cancelled&order=position,id')
+		apiAll<Task>('/tasks?status=neq.cancelled&order=position,id')
 			.then((r) => { tasks = r.data; error = ''; })
 			.catch((e) => (error = e.message));
 	$effect(() => { load(); return every(REFRESH_MS, load); });

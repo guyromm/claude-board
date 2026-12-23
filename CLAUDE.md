@@ -12,6 +12,8 @@ this agent's own board identity and duties) go in CLAUDE.local.md, which is not 
   until rebuilt: `cd web && ./node_modules/.bin/vite build`, then kill the running `node build` (the ui-prod loop restarts
   it in 5 s on the new build). Do it the moment a change is done, before telling guy anything, and grep
   build/client for the change (guy 12-08: four finished UI changes sat unbuilt while reported "live").
+- PostgREST cuts every answer at 1000 rows without an error: a page that needs a whole list (tasks, reviews, samples) loads it
+  with `apiAll()`, never plain `api()` (12-23: /tasks had been missing its newest 138 tasks for days).
 - Schema changes: edit `sql/bootstrap.sql` (it must stay re-runnable), run `./tmux.sh apply`, then
   `./pg_schema_dump.py`. Changing a function's signature or return type needs a DROP first
   (CREATE OR REPLACE can't). Functions returning text for agents return `api."text/plain"`
