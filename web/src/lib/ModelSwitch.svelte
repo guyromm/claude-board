@@ -57,22 +57,30 @@
 	{#if tooOld}
 		<span class="muted small" title="Its watcher upgrades itself within 5 minutes">switch needs watcher v45 (v{agent.watcher_version ?? '?'})</span>
 	{:else}
-		<select bind:value={pick} disabled={busy} aria-label="Model" title={listNote}>
-			{#each MODELS as m}<option value={m.id}>{m.label}</option>{/each}
-			<option value={OTHER}>other…</option>
-		</select>
-		{#if pick === OTHER}<input class="mid" bind:value={custom} placeholder="claude-…" aria-label="Model id" />{/if}
-		<button class="small" onclick={send} disabled={busy || !value}>switch</button>
-		{#if !read}<span class="muted small" title={listNote}>(fallback list)</span>{/if}
-		{#if (agent.watcher_version ?? 0) >= 62}<button class="small" onclick={reread} disabled={reading} title="re-read the model list from {agent.handle}'s /model menu">↻</button>{/if}
-		{#if last}<span class="muted small" title={last.message ?? ''}>{last.value}: {last.state}{last.state === 'failed' && last.message ? ` (${last.message})` : ''}</span>{/if}
+		<!-- one row: picker, switch, ↻, short status; only a failure's reason gets a line of its own (guy 12-23) -->
+		<span class="row">
+			<select bind:value={pick} disabled={busy} aria-label="Model" title={listNote}>
+				{#each MODELS as m}<option value={m.id}>{m.label}</option>{/each}
+				<option value={OTHER}>other…</option>
+			</select>
+			{#if pick === OTHER}<input class="mid" bind:value={custom} placeholder="claude-…" aria-label="Model id" />{/if}
+			<button onclick={send} disabled={busy || !value}>switch</button>
+			{#if (agent.watcher_version ?? 0) >= 62}<button onclick={reread} disabled={reading} title="re-read the model list from {agent.handle}'s /model menu">↻</button>{/if}
+			{#if last}<span class="st" title="{last.value ?? last.kind}: {last.state}{last.message ? ` (${last.message})` : ''}">{last.value ? modelName(last.value) || last.value : last.kind}: {last.state}</span>
+			{:else if !read}<span class="st" title={listNote}>(fallback list)</span>{/if}
+		</span>
+		{#if last?.state === 'failed' && last.message}<span class="why">{last.message}</span>{/if}
 		{#if err}<span class="err small">{err}</span>{/if}
 	{/if}
 </span>
 
 <style>
-	.ms { display: inline-flex; gap: 0.3rem; align-items: center; flex-wrap: wrap; }
-	.ms select { font-size: 0.8rem; padding: 0 0.2rem; }
-	.ms .mid { font-size: 0.8rem; width: 11rem; }
+	.ms { display: block; flex: 1 1 100%; min-width: 0; }
+	.row { display: flex; gap: 0.35rem; align-items: center; min-width: 0; }
+	.row select { font-size: 0.8rem; padding: 0 0.2rem; flex: 0 1 auto; min-width: 0; width: auto; }
+	.row button { font-size: 0.78rem; padding: 0.05rem 0.5rem; line-height: 1.5; flex: none; }
+	.row .mid { font-size: 0.8rem; flex: 1 1 5rem; min-width: 0; }
+	.st { flex: 1 1 0; min-width: 0; font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.why { display: block; font-size: 0.75rem; line-height: 1.3; }
 	.err { color: #c62828; }
 </style>

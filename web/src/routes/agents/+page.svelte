@@ -295,7 +295,10 @@
 	@keyframes pulse { 50% { opacity: 0.25; } }
 	@media (prefers-color-scheme: dark) { .work.busy { color: #6ee7a8; } }
 	.sub { font-size: 0.82rem; }
-	.model { display: flex; gap: 0.4rem; align-items: center; }
+	.model { display: flex; flex-wrap: wrap; gap: 0.3rem 0.4rem; align-items: center; }
+	.model .ccv, .model .mchip { white-space: nowrap; }
+	.model .ccv { font-size: 0.92em; }
+	.model select.profile { width: 4.6rem; }
 	/* any model other than Opus 5.5 shows red (guy 12-11) */
 	.ccv { padding: 0 0.3rem; border-radius: 3px; }
 	.ccv.cc-cur { background: #e8f5e9; color: #1b5e20; }
