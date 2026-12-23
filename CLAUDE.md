@@ -30,6 +30,16 @@ this agent's own board identity and duties) go in CLAUDE.local.md, which is not 
 - The repo root is also the `board` user's $HOME: .gitignore ignores everything and whitelists the
   project files. Keep it that way (credentials such as ~/.aws and ~/.ssh live next to it).
 
+## CRITICAL: Tests: run them, don't ask (guy 12-23)
+- guy asking to check, test or try something IS the go: run the real test at once and report results. Never answer with
+  research only and park it as "needs you". Money, credentials, destructive steps and product choices guy hasn't made
+  still need guy's yes first.
+- Model tests and small trial batches: the FIRST message to allocator asks for a TRIAL ("trial for `<workload>`, about N
+  items"; doc:allocator-api, "Trials run first"). No OK from guy needed.
+- Before asking another agent's service for anything, read its doc first (`board docs`, `board doc <slug>`).
+- A rule guy gives goes into a versioned file, not only into memory. This repo is PUBLIC: generic rules go here; private
+  ones (hosts, people, duties) go in CLAUDE.local.md, which the nightly encrypted backup includes, with the memory folder.
+
 ## Every table sorts by every column (guy, repeated; 12-10: "this is repeatedly the one thing i keep asking for every time")
 Any table or grouped list shipped in the UI sorts by EVERY column from the first version: click a header to sort, click more headers
 to add them as the next keys (multi-key, numbered ▾/▴ marks), click a key again to flip it, a reset back to the default, and the

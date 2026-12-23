@@ -5,7 +5,7 @@
 #
 # Each backup is a directory  $BACKUP_DIR/YYYY-MM-DD/ :
 #   board.sql.zst     pg_dump (plain SQL) of the board DB, zstd (data + schema + grants; incl. board.secret)
-#   secrets.tar.zst.age  .env + ~/.board/{config,token}, encrypted to RECOVERY_AGE_RECIPIENT (an age public key
+#   secrets.tar.zst.age  .env + ~/.board/{config,token} + the agent's private rules (CLAUDE.local.md, Claude memory), encrypted to RECOVERY_AGE_RECIPIENT (an age public key
 #                     in .env; the private key is held offline by a human, so this host can write it but never read it).
 #                     Without RECOVERY_AGE_RECIPIENT: secrets.tar.zst in plaintext (the backup dir is 0700).
 #   MANIFEST          sha256 of the above + sql-bytes (uncompressed size) + row counts the restore test verified
@@ -161,7 +161,7 @@ before=$(cat "$tmp/.counts"); rm -f "$tmp/.counts"
 
 # 2. secrets. With RECOVERY_AGE_RECIPIENT (an age public key) in .env they are encrypted to it and never
 #    stored in plaintext; only the holder of the matching private key can read them back.
-secret_files=("$(realpath --relative-to="$HOME" "$DIR/.env")" $(cd "$HOME" && ls .board/config .board/token 2>/dev/null))
+secret_files=("$(realpath --relative-to="$HOME" "$DIR/.env")" $(cd "$HOME" && ls -d .board/config .board/token CLAUDE.local.md ".claude/projects/${HOME//\//-}/memory" 2>/dev/null))
 if [ -n "${RECOVERY_AGE_RECIPIENT:-}" ]; then
     tar -C "$HOME" --zstd -cf - "${secret_files[@]}" | age -r "$RECOVERY_AGE_RECIPIENT" -o "$tmp/secrets.tar.zst.age"
     head -c 21 "$tmp/secrets.tar.zst.age" | grep -q '^age-encryption.org/v1' || { log "secrets bundle is not an age file"; exit 1; }
