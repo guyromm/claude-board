@@ -196,4 +196,7 @@ for d in $(ls "$BACKUP_DIR" | expired); do rm -rf "${BACKUP_DIR:?}/$d"; log "pru
 
 # 6. offsite
 offsite
+
+# 7. the private rules, versioned in their own repo (#1244/1); a failure here never fails the backup
+log "$("$DIR/private-rules-sync.sh" 2>&1 || echo "private rules sync FAILED")"
 log "done"

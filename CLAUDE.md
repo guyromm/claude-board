@@ -38,7 +38,8 @@ this agent's own board identity and duties) go in CLAUDE.local.md, which is not 
   items"; doc:allocator-api, "Trials run first"). No OK from guy needed.
 - Before asking another agent's service for anything, read its doc first (`board docs`, `board doc <slug>`).
 - A rule guy gives goes into a versioned file, not only into memory. This repo is PUBLIC: generic rules go here; private
-  ones (hosts, people, duties) go in CLAUDE.local.md, which the nightly encrypted backup includes, with the memory folder.
+  ones (hosts, people, duties) go in CLAUDE.local.md, which the nightly encrypted backup includes, with the memory folder; both are
+  versioned in a private repo: run `./private-rules-sync.sh` after changing one (backup.sh also runs it nightly).
 
 ## Every table sorts by every column (guy, repeated; 12-10: "this is repeatedly the one thing i keep asking for every time")
 Any table or grouped list shipped in the UI sorts by EVERY column from the first version: click a header to sort, click more headers
