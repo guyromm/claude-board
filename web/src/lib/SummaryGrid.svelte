@@ -19,8 +19,9 @@
 	// live: re-read every 30 s while the tab is visible (and at once on return to it), so newly saved summaries
 	// (e.g. the answer to a ↻ request) appear without a reload (guy 12-21)
 	let updated = $state('');
+	let today = $state(utcToday()); // re-read on every refresh, so an open page rolls over at UTC midnight
 	function load(u: 'day' | 'week') {
-		const done = () => { updated = new Date().toISOString().slice(11, 19) + 'Z'; error = ''; };
+		const done = () => { updated = new Date().toISOString().slice(11, 19) + 'Z'; error = ''; today = utcToday(); if (!touched) sorts = defaults(); };
 		if (u === 'day')
 			api<{ handle: string; day: string; calls: number; tokens: number; version: number | null; saves: number; day_version: number | null; msgs: number | null; covered: number | null }[]>('/rpc/summary_grid', { body: { days: 14 } })
 				.then((r) => ((cells = r.data.map((c) => ({ handle: c.handle, p: c.day, calls: Number(c.calls), tokens: Number(c.tokens), version: c.version, saves: c.saves, own: c.day_version, msgs: c.msgs ?? 0, covered: c.covered ?? 0 }))), done()))
@@ -38,7 +39,7 @@
 
 	const periods = $derived.by(() => {
 		const out: string[] = [];
-		const t = utcToday();
+		const t = today;
 		if (unit === 'day') for (let i = 0; i < N; i++) out.push(shiftDay(t, -i)); // newest first (guy 12-22)
 		else { const m = weekMonday(isoWeek(t)); for (let i = 0; i < N; i++) out.push(isoWeek(shiftDay(m, -7 * i))); }
 		return out;
@@ -61,9 +62,10 @@
 
 	// sorting: keys = agent, calls, tokens, saves, last, or a period (p:<period>, by that period's calls)
 	type S = { k: string; desc: boolean };
-	const DEFAULT: S[] = [{ k: 'calls', desc: true }];
+	// by day: today's column first, then the total (guy 12-23); by week: the total
+	const defaults = (): S[] => [...(unit === 'day' ? [{ k: 'p:' + today, desc: true }] : []), { k: 'calls', desc: true }];
 	const parse = (x: string | null): S[] | null => x ? x.split(',').map((q) => { const i = q.lastIndexOf('.'); return { k: q.slice(0, i).replace(/^d:/, 'p:'), desc: q.slice(i + 1) === 'd' }; }) : null;
-	let sorts = $state<S[]>(parse(page.url.searchParams.get('sort')) ?? DEFAULT);
+	let sorts = $state<S[]>(parse(page.url.searchParams.get('sort')) ?? defaults());
 	let touched = $state(!!page.url.searchParams.get('sort'));
 	$effect(() => {
 		const u = new URL(location.href);
@@ -87,7 +89,7 @@
 		else if (i >= 0) sorts = sorts.map((x) => (x.k === k ? { ...x, desc: !x.desc } : x));
 		else sorts = [...sorts, { k, desc: natural(k) }];
 	}
-	function reset() { sorts = DEFAULT; touched = false; }
+	function reset() { sorts = defaults(); touched = false; }
 	const mark = (k: string) => { const i = sorts.findIndex((x) => x.k === k); return i < 0 ? '' : ` ${sorts.length > 1 ? i + 1 : ''}${sorts[i].desc ? '▾' : '▴'}`; };
 	// the current week has only the days so far (W52 began Monday 12-21: on that day its cell equals the day's)
 	const head = (p: string) => (unit === 'week' && p === isoWeek(utcToday()) ? `${p.slice(5)} so far` : p.slice(5));
