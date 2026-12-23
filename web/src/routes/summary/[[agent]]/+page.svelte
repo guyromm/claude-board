@@ -17,7 +17,7 @@
 	import { marked } from 'marked';
 	import { makeLabeler, groupByProject, groupGraph, graphReviews } from '#lib/taskLabel.ts';
 	import type { Task, SystemInfo } from '#lib/api.svelte.ts';
-	import { requestSummary, shiftDay, shiftWeek, splitPeriodAgent, utcToday, thisWeek, periodLabel } from '#lib/summaryRequest.ts';
+	import { requestSummary, shiftDay, shiftWeek, splitPeriodAgent, utcToday, thisWeek, weekMonday, periodLabel } from '#lib/summaryRequest.ts';
 
 	type Sess = { slug: string; title: string; created_at: string; updated_at: string };
 	type Ver = { version: number; body: string; at: string; by: string };
@@ -136,6 +136,22 @@
 	const pNext = $derived(dayOf.unit === 'week' ? shiftWeek(dayOf.p, 1) : dayOf.unit === 'day' ? shiftDay(dayOf.p, 1) : '');
 	const pLast = $derived(dayOf.unit === 'week' ? thisWeek() : utcToday());
 	const pSeg = $derived(dayOf.unit === 'week' ? 'w' : 'd');
+	// MESSAGE COVER (guy 12-23: the +N% of /summaries here too): the share of the period's messages that came before the
+	// shown version was saved; re-read every 30 s
+	let cover = $state<{ msgs: number; covered: number } | null>(null);
+	const newPct = $derived(cover?.msgs ? Math.round((100 * (cover.msgs - cover.covered)) / cover.msgs) : 0);
+	$effect(() => {
+		const { h, unit, p } = dayOf, at = shown?.at;
+		cover = null;
+		if (!unit || !at || !session.current?.is_admin) return;
+		const day_from = unit === 'week' ? weekMonday(p) : p, day_to = unit === 'week' ? shiftDay(day_from, 6) : p;
+		let on = true;
+		const read = () => api<{ msgs: number; covered: number }[]>('/rpc/summary_cover', { body: { handle: h, day_from, day_to, saved_at: at } })
+			.then((r) => { if (on) cover = r.data[0] ?? null; }).catch(() => {});
+		read();
+		const stop = every(30_000, read);
+		return () => { on = false; stop(); };
+	});
 	let regenSent = $state<number | null>(null);
 	let regenBusy = $state(false);
 	$effect(() => { void dayOf.p; void dayOf.h; regenSent = null; });
@@ -285,6 +301,8 @@
 				<a href="/summary/{dayOf.h}/{pSeg}/{pPrev}">◀ {pPrev.slice(5)}</a>
 				<b title={periodLabel(dayOf.p)}>{dayOf.p}</b>
 				{#if dayOf.p < pLast}<a href="/summary/{dayOf.h}/{pSeg}/{pNext}">{pNext.slice(5)} ▶</a>{/if}
+				{#if cover?.msgs}<span class="cover" class:d1={newPct >= 25} class:d2={newPct >= 50}
+					title="{cover.covered} of the {cover.msgs} messages of {periodLabel(dayOf.p)} came before v{shown.version} was saved ({dayOf.h === 'board' ? "board's chat with you, and the board messages it got and sent" : 'board messages it got and sent'}); {cover.msgs - cover.covered} came after">covers {100 - newPct}%{newPct ? ` · +${newPct}% new` : ''}</span>{/if}
 				{#if session.current?.is_admin}
 					{#if regenSent}<a href="/m/{regenSent}" title="request sent">asked</a>
 					{:else}<button onclick={regen} disabled={regenBusy} title="ask {dayOf.h} to regenerate its summary of {periodLabel(dayOf.p)}">↻</button>{/if}
@@ -351,4 +369,7 @@
 	.text { margin-top: 0.5rem; }
 	.dropped { opacity: 0.75; text-decoration: line-through; text-decoration-color: #999; }
 	.text :global(.changed) { background: #fff3a8; outline: 2px dashed #b80; outline-offset: 1px; }
+	.cover { font-size: 0.85em; color: var(--muted); white-space: nowrap; }
+	.cover.d1 { color: #b07800; font-weight: 600; }
+	.cover.d2 { color: #c0392b; font-weight: 700; }
 </style>

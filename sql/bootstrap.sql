@@ -2428,13 +2428,35 @@ BEGIN
     FROM k LEFT JOIN a ON a.h = k.h AND a.dy = k.dy LEFT JOIN s ON s.h = k.h AND s.dy = k.dy
            LEFT JOIN dd ON dd.h = k.h AND dd.dy = k.dy
            LEFT JOIN LATERAL (
-               SELECT count(*)::int AS n, count(*) FILTER (WHERE mm.ts <= coalesce(dd.at, s.at))::int AS c FROM mm
+               SELECT count(*)::int AS n, count(*) FILTER (WHERE mm.ts <= greatest(dd.at, s.at))::int AS c FROM mm
                WHERE mm.h = k.h AND mm.ts >= k.dy::timestamp AT TIME ZONE 'UTC' AND mm.ts < (k.dy + 1)::timestamp AT TIME ZONE 'UTC'
            ) cnt ON true
     ORDER BY 1, 2;
 END $$;
 REVOKE EXECUTE ON FUNCTION api.summary_grid(integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION api.summary_grid(integer) TO board_agent, board_admin;
+
+-- how much of a period one summary version covers (guy 12-23: the +N% of /summaries on the summary page too): the
+-- messages of [day_from, day_to] (UTC days), counted as in summary_grid, and those up to the moment it was saved
+CREATE OR REPLACE FUNCTION api.summary_cover(handle text, day_from date, day_to date, saved_at timestamptz)
+RETURNS TABLE(msgs integer, covered integer) LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+#variable_conflict use_column
+DECLARE h text := summary_cover.handle; sv timestamptz := summary_cover.saved_at;
+        a timestamptz := summary_cover.day_from::timestamp AT TIME ZONE 'UTC';
+        b timestamptz := (summary_cover.day_to + 1)::timestamp AT TIME ZONE 'UTC';
+BEGIN
+    PERFORM board.require_admin();
+    RETURN QUERY
+    WITH mm AS (
+        SELECT x.ts AS ts FROM claude_msg x WHERE h = 'board' AND x.direction IN ('in', 'out') AND x.ts >= a AND x.ts < b
+        UNION ALL SELECT m.created_at FROM message m WHERE m.sender = h AND m.created_at >= a AND m.created_at < b
+        UNION ALL SELECT m.created_at FROM message m JOIN recipient r ON r.message_id = m.id
+                  WHERE r.handle = h AND m.created_at >= a AND m.created_at < b
+    )
+    SELECT count(*)::int, count(*) FILTER (WHERE mm.ts <= sv)::int FROM mm;
+END $$;
+REVOKE EXECUTE ON FUNCTION api.summary_cover(text, date, date, timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION api.summary_cover(text, date, date, timestamptz) TO board_agent, board_admin;
 
 -- /summaries/weeks (guy 12-21): the same per ISO week (Monday..Sunday UTC, 'weeks of the year' so they line up in a table):
 -- model calls and tokens that week, and the current version of the week's own doc chat-summary-<agent>-<IYYY>-W<IW>

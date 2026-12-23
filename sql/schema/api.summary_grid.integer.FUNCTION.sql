@@ -42,7 +42,7 @@ BEGIN
     FROM k LEFT JOIN a ON a.h = k.h AND a.dy = k.dy LEFT JOIN s ON s.h = k.h AND s.dy = k.dy
            LEFT JOIN dd ON dd.h = k.h AND dd.dy = k.dy
            LEFT JOIN LATERAL (
-               SELECT count(*)::int AS n, count(*) FILTER (WHERE mm.ts <= coalesce(dd.at, s.at))::int AS c FROM mm
+               SELECT count(*)::int AS n, count(*) FILTER (WHERE mm.ts <= greatest(dd.at, s.at))::int AS c FROM mm
                WHERE mm.h = k.h AND mm.ts >= k.dy::timestamp AT TIME ZONE 'UTC' AND mm.ts < (k.dy + 1)::timestamp AT TIME ZONE 'UTC'
            ) cnt ON true
     ORDER BY 1, 2;

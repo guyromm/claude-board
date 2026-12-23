@@ -70,6 +70,7 @@ api.set_throttle.text,.text.FUNCTION.sql
 api.submit_login_code.bigint,.text.FUNCTION.sql
 api.summaries.boolean,.integer.FUNCTION.sql
 api.summarize.bigint,.text,.text,.boolean,.text,.bigint.FUNCTION.sql
+api.summary_cover.text,.date,.date,.timestamp.with.time.zone.FUNCTION.sql
 api.summary_grid.integer.FUNCTION.sql
 api.summary_span.text,.integer.FUNCTION.sql
 api.summary_weeks.integer.FUNCTION.sql
@@ -566,6 +567,7 @@ api.FUNCTION.set_throttle.name.text,.value.text.ACL.sql
 api.FUNCTION.submit_login_code.id.bigint,.code.text.ACL.sql
 api.FUNCTION.summaries.pending.boolean,.lim.integer.ACL.sql
 api.FUNCTION.summarize.id.bigint,.status.text,.summary.text,.needs_human.boolean,.human_reason.text,.through.bigint.ACL.sql
+api.FUNCTION.summary_cover.handle.text,.day_from.date,.day_to.date,.saved_at.timestamp.with.time.zone.ACL.sql
 api.FUNCTION.summary_grid.days.integer.ACL.sql
 api.FUNCTION.summary_span.slug.text,.version.integer.ACL.sql
 api.FUNCTION.summary_weeks.weeks.integer.ACL.sql
