@@ -62,7 +62,7 @@
 		</div>
 		<div class="agents">
 			<b>{p.agents.length}</b> agent{p.agents.length === 1 ? '' : 's'}{#if p.agents.some((a) => a.off)}, <span class="offc">{p.agents.filter((a) => a.off).length} on another model</span>{/if}:
-			{#each p.agents as a (a.handle)}<a class="chip" class:off={a.off} href="/agents#agent-{a.handle}" title="{a.handle}: {a.model ?? 'model unknown'}">{a.handle}{#if a.off} <span class="mono">{modelName(a.model ?? '')}</span>{/if}</a>{/each}
+			{#each p.agents as a (a.handle)}<a class="chip" class:off={a.off} href="/agents#agent-{a.handle}" title="{a.handle}: {a.model ?? 'model unknown'}">{a.handle}{#if a.off}{" "}<span class="mono ver">{modelName(a.model ?? '')}</span>{/if}</a>{/each}
 		</div>
 	</section>
 {/each}
@@ -77,6 +77,7 @@
 	.agents { line-height: 2; }
 	.agents .chip { margin: 0 0.25rem; text-decoration: none; }
 	.agents .chip.off { background: #c0392b; color: #fff; }
+	.agents .chip .ver { margin-left: 0.4em; opacity: 0.85; }
 	.offc { color: #c0392b; font-weight: 600; }
 	.sw { display: block; margin: 0.4rem 0 0.8rem; font-size: 0.9rem; }
 	.ok { color: var(--accent); }
