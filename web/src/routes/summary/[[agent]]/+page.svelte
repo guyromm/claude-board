@@ -11,6 +11,8 @@
 	// highlighted: changed graph nodes get a thick dashed border, changed lines of the text a yellow mark.
 	import { api, ago, session } from '#lib/api.svelte.ts';
 	import Md from '#lib/Md.svelte';
+	import DocComments from '#lib/DocComments.svelte';
+	import type { DocComment } from '#lib/anchor.ts';
 	import { every } from '#lib/poll.ts';
 	import { page } from '$app/state';
 	import { replaceState, goto } from '$app/navigation';
@@ -84,8 +86,13 @@
 	let pick = $state<number | null>(page.params.version ? Number(page.params.version) : page.url.searchParams.get('v') ? Number(page.url.searchParams.get('v')) : null);
 	let loadedFor = '';
 	let curVersion = 0;
+	// comments on a passage, the same ones as on the doc's own page (guy 12-23)
+	let comments = $state<DocComment[]>([]);
+	let composing = $state(false);
+	const openComments = $derived(comments.filter((c) => !c.resolved_at).length);
 	async function load() {
 		if (!SLUG) { await loadSessions(); return; }
+		if (composing) return; // never swap the text under a comment being written
 		try {
 			const head = await api<{ version: number }[]>(`/docs?slug=eq.${SLUG}&select=version`);
 			const v = head.data[0]?.version;
@@ -345,7 +352,9 @@
 			<div class="pgroup" style:--ph={b.group.hue == null ? null : `hsl(${b.group.hue} 65% 50%)`}><div class="pname">{b.group.name}</div><Md text={b.md} /></div>
 		{:else}<Md text={b.md} />{/if}
 	{/each}
-</div>{/if}
+</div>
+<p class="muted small">Select any passage of the text to comment on it; {agent} gets it as a board message.{#if openComments} <a href="#comments">{openComments} open comment{openComments === 1 ? '' : 's'}</a>{/if}</p>
+<DocComments slug={SLUG} version={shown.version} current={vers[vers.length - 1].version} root={textBox} rendered={blocks} bind:comments bind:composing />{/if}
 {#if dropped.length}
 	<h2>Left the summary {win ? `in the last ${win === 1 ? 'day' : win + ' days'}` : 'since the save before'} <span class="muted small">({dropped.length})</span></h2>
 	<div class="text panel dropped"><Md text={dropped.join('\n')} /></div>

@@ -4,8 +4,9 @@
 	import { api, ago, fmtTime, session } from '#lib/api.svelte.ts';
 	import { renderDoc } from '#lib/render.ts';
 	import { head } from '#lib/title.svelte.ts';
-	import { tick } from 'svelte';
-	import { highlight, context, idsAt, norm } from '#lib/anchor.ts';
+	import { tick, untrack } from 'svelte';
+	import { norm, type DocComment as Cmt } from '#lib/anchor.ts';
+	import DocComments from '#lib/DocComments.svelte';
 	import Attachments, { type Attachment } from '#lib/Attachments.svelte';
 
 	type Doc = { slug: string; title: string; format: 'org' | 'md'; body: string; version: number;
@@ -31,23 +32,13 @@
 	let html = $state('');
 	let error = $state('');
 
-	// comments on a selected passage (guy, 11-13): select text -> "Comment"; hover a highlight to read
-	type Cmt = { id: number; slug: string; version: number; quote: string; prefix: string; suffix: string; body: string;
-		author: string; created_at: string; resolved_at: string | null; resolved_by: string | null };
+	// comments on a selected passage: lib/DocComments.svelte (shared with the summary pages)
 	let comments = $state<Cmt[]>([]);
 	let article = $state<HTMLElement | null>(null);
-	let placed = $state<Set<number>>(new Set()); // comments anchored in the shown text
-	let sel = $state<{ quote: string; prefix: string; suffix: string; x: number; y: number } | null>(null);
 	let composing = $state(false);
-	let draft = $state('');
-	let saving = $state(false);
-	let cerr = $state('');
-	let hover = $state<{ ids: number[]; x: number; y: number; pinned: boolean } | null>(null);
-	let showResolved = $state(false);
-	const loadComments = (s: string) =>
-		api<Cmt[]>(`/doc_comments?slug=eq.${encodeURIComponent(s)}&order=created_at`).then((r) => (comments = r.data)).catch(() => {});
+	let rendered = $state(0); // bumped each time the article's HTML is rendered anew
+	let cbox = $state<DocComments>();
 	const open = $derived(comments.filter((c) => !c.resolved_at));
-	const byId = (id: number) => comments.find((c) => c.id === id);
 
 	$effect(() => {
 		const s = slug;
@@ -58,8 +49,6 @@
 		loadVersions(s);
 		attachments = [];
 		api<Attachment[]>(`/attachments?doc_slug=eq.${encodeURIComponent(s)}&order=id`).then((r) => (attachments = r.data)).catch(() => {});
-		comments = []; sel = null; composing = false; hover = null;
-		loadComments(s);
 	});
 	const loadVersions = (s: string) =>
 		api<Ver[]>(`/doc_versions?slug=eq.${encodeURIComponent(s)}&order=version.desc`).then((r) => (versions = r.data)).catch(() => {});
@@ -73,7 +62,7 @@
 				const v = r.data[0]?.version;
 				if (!v || !doc || doc.slug !== s || v === doc.version) return;
 				api<Doc[]>(`/docs?slug=eq.${encodeURIComponent(s)}`).then((d) => { if (d.data.length) doc = d.data[0]; });
-				loadVersions(s); loadComments(s);
+				loadVersions(s);
 			}).catch(() => {});
 		};
 		const t = setInterval(check, 30_000);
@@ -84,7 +73,7 @@
 	// stay right, and no server-side renderer runs on posted HTML. The title names the saved file.
 	async function savePdf() {
 		if (!doc) return;
-		raw = false; hover = null; sel = null; composing = false;
+		raw = false; composing = false;
 		await tick();
 		const was = document.title;
 		document.title = `${doc.slug}-v${pick ?? doc.version}`;
@@ -114,19 +103,15 @@
 			} catch { /* leave the source visible */ }
 		}
 	}
-	// render the HTML ourselves (not {@html}) so the comment highlights can be re-applied on a clean copy
+	// render the HTML ourselves (not {@html}): diagrams, ticks and comment highlights work on the live nodes
 	$effect(() => {
-		const el = article, h = html, cs = open;
+		const el = article, h = html;
 		if (!el) return;
 		el.innerHTML = h;
 		drawMermaid(el);
-		const got = new Set<number>();
-		for (const c of cs) if (highlight(el, c.quote, c.prefix, c.id)) got.add(c.id);
-		placed = got;
-		wireTicks(el, cs);
-		const m = /^#comment-(\d+)$/.exec(location.hash);
-		if (m) tick().then(() => document.getElementById(`comment-${m[1]}`)?.scrollIntoView({ block: 'center' }));
+		untrack(() => rendered++);
 	});
+	$effect(() => { void rendered; const el = article, cs = open; if (el) wireTicks(el, cs); });
 
 	// Tick boxes (guy 11-30): a Markdown task-list box ("- [ ] item"), and, in docs whose body has the marker
 	// <!-- ticks -->, a box at the start of every table row. Ticking leaves a doc comment "✓ ticked" on the item's
@@ -135,6 +120,7 @@
 	const tickOf = (cs: Cmt[], key: string) => cs.find((c) => c.body === TICK && norm(c.quote).trim() === key);
 	function wireTicks(el: HTMLElement, cs: Cmt[]) {
 		if (!session.current || !doc) return;
+		for (const b of el.querySelectorAll('.rowtick')) b.remove();
 		const items: { box: HTMLInputElement; key: string }[] = [];
 		for (const box of el.querySelectorAll<HTMLInputElement>('li > input[type=checkbox]')) {
 			const li = box.parentElement!;
@@ -166,61 +152,10 @@
 					if (box.checked && !cur) await api('/rpc/doc_comment', { body: { slug: doc!.slug, quote: key, body: TICK,
 						version: shown?.version ?? doc!.version, prefix: '', suffix: '' } });
 					else if (!box.checked && cur) await api('/rpc/doc_comment_resolve', { body: { id: cur.id, resolved: true } });
-					await loadComments(doc!.slug);
+					await cbox?.reload();
 				} catch (err) { box.checked = !box.checked; alert((err as Error).message); } finally { box.disabled = false; }
 			};
 		}
-	}
-
-	function onSelect() {
-		setTimeout(() => {
-			const s = window.getSelection();
-			if (!article || !s || s.isCollapsed || !s.rangeCount) { if (!composing) sel = null; return; }
-			const r = s.getRangeAt(0);
-			if (!article.contains(r.commonAncestorContainer)) { if (!composing) sel = null; return; }
-			const quote = norm(r.toString()).trim();
-			if (!quote) return;
-			const { prefix, suffix } = context(article, r);
-			const box = r.getBoundingClientRect();
-			sel = { quote: quote.slice(0, 2000), prefix, suffix, x: Math.min(box.left + box.width / 2, innerWidth - 60), y: box.bottom };
-			composing = false; cerr = '';
-		}, 0);
-	}
-	async function saveComment() {
-		if (!sel || !doc || !draft.trim()) return;
-		saving = true; cerr = '';
-		try {
-			const r = await api<{ id: number }>('/rpc/doc_comment', { body: { slug: doc.slug, quote: sel.quote, body: draft.trim(),
-				version: shown?.version ?? doc.version, prefix: sel.prefix, suffix: sel.suffix } });
-			draft = ''; sel = null; composing = false; window.getSelection()?.removeAllRanges();
-			await loadComments(doc.slug);
-			if (r.data?.id) history.replaceState(null, '', `#comment-${r.data.id}`);
-		} catch (e) { cerr = (e as Error).message; } finally { saving = false; }
-	}
-	async function resolve(c: Cmt, yes = true) {
-		try { await api('/rpc/doc_comment_resolve', { body: { id: c.id, resolved: yes } }); await loadComments(c.slug); hover = null; }
-		catch (e) { alert((e as Error).message); }
-	}
-	function onOver(e: MouseEvent) {
-		if (hover?.pinned) return;
-		const ids = idsAt(e.target as Element);
-		if (!ids.length) { hover = null; return; }
-		const m = (e.target as Element).closest('mark.cmt')!.getBoundingClientRect();
-		hover = { ids, x: Math.min(m.left, innerWidth - 340), y: m.bottom + 4, pinned: false };
-	}
-	function onArticleClick(e: MouseEvent) {
-		sortTable(e);
-		const ids = idsAt(e.target as Element);
-		if (ids.length && window.getSelection()?.isCollapsed) {
-			const m = (e.target as Element).closest('mark.cmt')!.getBoundingClientRect();
-			hover = { ids, x: Math.min(m.left, innerWidth - 340), y: m.bottom + 4, pinned: true };
-		}
-	}
-	function flash(id: number) {
-		const m = article?.querySelector(`mark.cmt[data-cid="${id}"]`);
-		if (!m) return;
-		m.scrollIntoView({ block: 'center', behavior: 'smooth' });
-		m.classList.add('flash'); setTimeout(() => m.classList.remove('flash'), 1600);
 	}
 
 	// Click a table header to sort its rows (asc, then desc). Cells that start with a number sort
@@ -265,91 +200,18 @@
 	</header>
 	<div class="print-head">{shown.title || doc.slug} <span>doc:{doc.slug} · v{pick ?? doc.version} · {fmtTime(pick ? (versions.find((v) => v.version === pick)?.saved_at ?? doc.updated_at) : doc.updated_at)}</span></div>
 	{#if raw}<pre class="raw">{shown.body}</pre>{:else}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions, a11y_mouse_events_have_key_events -->
-		<article class="doc panel" bind:this={article} onclick={onArticleClick} onmouseup={onSelect} ontouchend={onSelect}
-			onmouseover={onOver} onmouseleave={() => { if (!hover?.pinned) hover = null; }}></article>
+		<article class="doc panel" bind:this={article} onclick={sortTable}></article>
 		<p class="hint muted">Select any passage to comment on it. The doc's author gets a board message.</p>{/if}
-
-	{#if sel && !raw}
-		<div class="cbox" style="left:{Math.max(8, Math.min(sel.x - 160, innerWidth - 336))}px; top:{sel.y + 6}px">
-			{#if !composing}
-				<button onmousedown={(e) => e.preventDefault()} onclick={() => (composing = true)}>💬 Comment</button>
-			{:else}
-				<blockquote>{sel.quote.length > 220 ? sel.quote.slice(0, 220) + '…' : sel.quote}</blockquote>
-				<!-- svelte-ignore a11y_autofocus -->
-				<textarea bind:value={draft} rows="4" placeholder="Your comment (Ctrl+Enter saves)" autofocus
-					onkeydown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) saveComment(); if (e.key === 'Escape') { sel = null; composing = false; } }}></textarea>
-				{#if cerr}<p class="error">{cerr}</p>{/if}
-				<div class="row">
-					<button onclick={saveComment} disabled={saving || !draft.trim()}>{saving ? 'Saving…' : 'Save'}</button>
-					<button class="link" onclick={() => { sel = null; composing = false; }}>cancel</button>
-				</div>
-			{/if}
-		</div>
-	{/if}
-
-	{#if hover}
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div class="pop" style="left:{Math.max(8, hover.x)}px; top:{hover.y}px" onmouseleave={() => { if (!hover?.pinned) hover = null; }}>
-			{#each hover.ids as id}{@const c = byId(id)}{#if c}
-				<div class="pc">
-					<div class="who muted">{c.author} · {ago(c.created_at)}{c.version !== doc.version ? ` · on v${c.version}` : ''}</div>
-					<div class="body">{c.body}</div>
-					<div class="acts"><a href="#comment-{c.id}">link</a> · <button class="link" onclick={() => resolve(c)}>resolve</button></div>
-				</div>
-			{/if}{/each}
-			{#if hover.pinned}<button class="link close" onclick={() => (hover = null)}>close</button>{/if}
-		</div>
-	{/if}
 
 	{#if attachments.length}<section class="attachments"><h2>Attached files</h2><Attachments items={attachments} /></section>{/if}
 
-	{#if comments.length}
-		<section id="comments" class="clist">
-			<h2>Comments <span class="muted">({open.length} open{comments.length > open.length ? `, ${comments.length - open.length} resolved` : ''})</span>
-				{#if comments.length > open.length}<button class="link" onclick={() => (showResolved = !showResolved)}>{showResolved ? 'hide' : 'show'} resolved</button>{/if}</h2>
-			{#each comments.filter((c) => showResolved || !c.resolved_at) as c (c.id)}
-				<div class="ci" class:resolved={c.resolved_at} id="comment-{c.id}">
-					<blockquote>{#if placed.has(c.id)}<button class="link q" onclick={() => flash(c.id)}>{c.quote.length > 200 ? c.quote.slice(0, 200) + '…' : c.quote}</button>{:else}{c.quote.length > 200 ? c.quote.slice(0, 200) + '…' : c.quote}{/if}</blockquote>
-					<div class="body">{c.body}</div>
-					<div class="who muted">
-						{c.author} · {fmtTime(c.created_at)} · on v{c.version}
-						{#if !c.resolved_at && !placed.has(c.id) && !raw} · <em>passage not in this version</em>{/if}
-						{#if c.resolved_at} · resolved by {c.resolved_by} <button class="link" onclick={() => resolve(c, false)}>reopen</button>
-						{:else} · <button class="link" onclick={() => resolve(c)}>resolve</button>{/if}
-					</div>
-				</div>
-			{/each}
-		</section>
-	{/if}
+	<DocComments bind:this={cbox} slug={doc.slug} version={shown.version} current={doc.version} root={raw ? null : article} {rendered} bind:comments bind:composing />
 {/if}
 
 <style>
 	.meta { font-size: 0.8rem; margin-bottom: 0.8rem; display: flex; gap: 0.3rem; align-items: center; flex-wrap: wrap; }
 	.meta select { width: auto; font-size: 0.78rem; padding: 0.05rem 0.3rem; }
 	.hint { font-size: 0.75rem; margin: 0.3rem 0 0; }
-	.doc :global(mark.cmt) { background: color-mix(in srgb, #f5c542 35%, transparent); color: inherit; border-bottom: 2px solid #e0a800;
-		cursor: pointer; border-radius: 2px; }
-	.doc :global(mark.cmt mark.cmt) { background: color-mix(in srgb, #f5c542 60%, transparent); }
-	.doc :global(mark.cmt.flash) { outline: 2px solid #e0a800; }
-	.cbox, .pop { position: fixed; z-index: 50; background: var(--bg, #fff); border: 1px solid var(--line); border-radius: 8px;
-		box-shadow: 0 6px 24px rgba(0,0,0,0.18); padding: 0.5rem; width: min(320px, calc(100vw - 16px)); font-size: 0.85rem; }
-	.cbox:has(> button:only-child) { width: auto; padding: 0.2rem; }
-	.cbox textarea { width: 100%; box-sizing: border-box; font: inherit; }
-	.cbox blockquote, .clist blockquote { margin: 0 0 0.35rem; padding-left: 0.5rem; border-left: 3px solid #e0a800; font-size: 0.8rem;
-		max-height: 6rem; overflow: auto; }
-	.cbox .row { display: flex; gap: 0.6rem; align-items: center; margin-top: 0.3rem; }
-	.pop { max-height: 50vh; overflow: auto; }
-	.pc + .pc { border-top: 1px solid var(--line); margin-top: 0.4rem; padding-top: 0.4rem; }
-	.pc .body, .ci .body { white-space: pre-wrap; overflow-wrap: anywhere; }
-	.who { font-size: 0.75rem; }
-	.acts { font-size: 0.75rem; margin-top: 0.2rem; }
-	.close { font-size: 0.75rem; margin-top: 0.3rem; }
-	.clist { margin-top: 1.4rem; font-size: 0.88rem; }
-	.clist h2 { font-size: 1rem; display: flex; gap: 0.6rem; align-items: baseline; }
-	.ci { padding: 0.5rem 0; border-top: 1px solid var(--line); }
-	.ci.resolved { opacity: 0.6; }
-	.ci:target { background: color-mix(in srgb, #f5c542 18%, transparent); }
-	.q { text-align: left; font: inherit; }
 	.raw { white-space: pre-wrap; font-family: var(--mono); font-size: 0.82rem; }
 	.doc { padding: 1rem 1.4rem; line-height: 1.55; overflow-wrap: anywhere; }
 	/* the page is full width (wide tables); keep running text at a readable measure */

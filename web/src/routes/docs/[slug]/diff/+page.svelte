@@ -3,8 +3,9 @@
 	import { goto } from '$app/navigation';
 	import { api, fmtTime } from '#lib/api.svelte.ts';
 	import { diffLines, hunks, stats, type Row, type Hunk } from '#lib/diff.ts';
-	import { quoteLines, stripLine, norm } from '#lib/anchor.ts';
-	import { ago } from '#lib/api.svelte.ts';
+	import { quoteLines, stripLine, norm, type DocComment as Cmt, type CommentSel, type CommentHover } from '#lib/anchor.ts';
+	import CommentBox from '#lib/CommentBox.svelte';
+	import CommentPop from '#lib/CommentPop.svelte';
 
 	type Doc = { slug: string; title: string; format: string; body: string; version: number; updated_by: string; updated_at: string };
 	type Ver = { version: number; title: string; format: string; body: string; saved_by: string; saved_at: string };
@@ -38,8 +39,6 @@
 	// comments in the diff (guy, 11-13): select on the new side -> saved against the newer version, on the
 	// deleted/old side -> against the older one. The source is stripped of markup (anchor.ts stripLine) so
 	// the same comment also anchors on the rendered doc page, and comments made there show here, per line.
-	type Cmt = { id: number; slug: string; version: number; quote: string; prefix: string; body: string;
-		author: string; created_at: string; resolved_at: string | null };
 	let comments = $state<Cmt[]>([]);
 	const loadComments = (s: string) =>
 		api<Cmt[]>(`/doc_comments?slug=eq.${encodeURIComponent(s)}&resolved_at=is.null&order=created_at`)
@@ -54,9 +53,9 @@
 		return m;
 	}
 	const idsFor = (side: 'old' | 'new', line?: number) => (line ? (side === 'old' ? oldMap : newMap).get(line) ?? [] : []);
-	let sel = $state<{ side: 'old' | 'new'; quote: string; prefix: string; suffix: string; x: number; y: number } | null>(null);
-	let composing = $state(false), draft = $state(''), saving = $state(false), cerr = $state('');
-	let hover = $state<{ ids: number[]; x: number; y: number; pinned: boolean } | null>(null);
+	let sel = $state<CommentSel | null>(null);
+	let composing = $state(false);
+	let hover = $state<CommentHover | null>(null);
 	function onSelect() {
 		setTimeout(() => {
 			const s = window.getSelection();
@@ -70,25 +69,11 @@
 			if (!quote) return;
 			const hit = quoteLines(v.body, v.format, quote, '', line);
 			const box = r.getBoundingClientRect();
-			if (!hit) { sel = null; cerr = ''; return; }
-			sel = { side, quote: quote.slice(0, 2000), prefix: hit.prefix, suffix: hit.suffix,
+			if (!hit) { sel = null; return; }
+			sel = { version: v.version, quote: quote.slice(0, 2000), prefix: hit.prefix, suffix: hit.suffix,
 				x: Math.min(box.left + box.width / 2, innerWidth - 60), y: box.bottom };
-			composing = false; cerr = '';
+			composing = false;
 		}, 0);
-	}
-	async function saveComment() {
-		if (!sel || !from || !to || !draft.trim()) return;
-		saving = true; cerr = '';
-		try {
-			await api('/rpc/doc_comment', { body: { slug, quote: sel.quote, body: draft.trim(),
-				version: sel.side === 'old' ? from.version : to.version, prefix: sel.prefix, suffix: sel.suffix } });
-			draft = ''; sel = null; composing = false; window.getSelection()?.removeAllRanges();
-			await loadComments(slug);
-		} catch (e) { cerr = (e as Error).message; } finally { saving = false; }
-	}
-	async function resolve(c: Cmt) {
-		try { await api('/rpc/doc_comment_resolve', { body: { id: c.id, resolved: true } }); await loadComments(slug); hover = null; }
-		catch (e) { alert((e as Error).message); }
 	}
 	function idsOf(el: Element | null) { const td = el?.closest('td[data-ids]') as HTMLElement | null; return td ? { td, ids: td.dataset.ids!.split(',').map(Number) } : null; }
 	function onOver(e: MouseEvent) {
@@ -96,13 +81,12 @@
 		const h = idsOf(e.target as Element);
 		if (!h) { hover = null; return; }
 		const b = h.td.getBoundingClientRect();
-		hover = { ids: h.ids, x: Math.min(b.left, innerWidth - 340), y: b.bottom + 2, pinned: false };
+		hover = { ids: h.ids, x: b.left, y: b.bottom + 2, pinned: false };
 	}
 	function onTap(e: MouseEvent) {
 		const h = idsOf(e.target as Element);
-		if (h && window.getSelection()?.isCollapsed) { const b = h.td.getBoundingClientRect(); hover = { ids: h.ids, x: Math.min(b.left, innerWidth - 340), y: b.bottom + 2, pinned: true }; }
+		if (h && window.getSelection()?.isCollapsed) { const b = h.td.getBoundingClientRect(); hover = { ids: h.ids, x: b.left, y: b.bottom + 2, pinned: true }; }
 	}
-	const byId = (id: number) => comments.find((c) => c.id === id);
 
 	// v0 = the empty document before the first draft, so the whole history can be played from nothing
 	const EMPTY: V = { version: 0, title: '', format: 'md', body: '', by: '', at: '' };
@@ -243,37 +227,8 @@
 
 	<p class="hint muted">Select text to comment: on the new side it's saved against v{to.version}{from.version ? `, on the old side against v${from.version}` : ''}. 💬 marks commented lines; hover or tap to read.</p>
 
-	{#if sel}
-		<div class="cbox" style="left:{Math.max(8, Math.min(sel.x - 160, innerWidth - 336))}px; top:{sel.y + 6}px">
-			{#if !composing}
-				<button onmousedown={(e) => e.preventDefault()} onclick={() => (composing = true)}>💬 Comment on v{sel.side === 'old' ? from.version : to.version}</button>
-			{:else}
-				<blockquote>{sel.quote.length > 220 ? sel.quote.slice(0, 220) + '…' : sel.quote}</blockquote>
-				<!-- svelte-ignore a11y_autofocus -->
-				<textarea bind:value={draft} rows="4" placeholder="Your comment (Ctrl+Enter saves)" autofocus
-					onkeydown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) saveComment(); if (e.key === 'Escape') { sel = null; composing = false; } }}></textarea>
-				{#if cerr}<p class="error">{cerr}</p>{/if}
-				<div class="row">
-					<button onclick={saveComment} disabled={saving || !draft.trim()}>{saving ? 'Saving…' : 'Save'}</button>
-					<button class="link" onclick={() => { sel = null; composing = false; }}>cancel</button>
-				</div>
-			{/if}
-		</div>
-	{/if}
-	{#if hover}
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div class="pop" style="left:{Math.max(8, hover.x)}px; top:{hover.y}px" onmouseleave={() => { if (!hover?.pinned) hover = null; }}>
-			{#each hover.ids as id}{@const c = byId(id)}{#if c}
-				<div class="pc">
-					<div class="who muted">{c.author} · {ago(c.created_at)} · on v{c.version}</div>
-					<blockquote>{c.quote.length > 160 ? c.quote.slice(0, 160) + '…' : c.quote}</blockquote>
-					<div class="body">{c.body}</div>
-					<div class="acts"><a href="/docs/{slug}#comment-{c.id}">on the doc</a> · <button class="link" onclick={() => resolve(c)}>resolve</button></div>
-				</div>
-			{/if}{/each}
-			{#if hover.pinned}<button class="link close" onclick={() => (hover = null)}>close</button>{/if}
-		</div>
-	{/if}
+	<CommentBox {slug} bind:sel bind:composing label="💬 Comment on v{sel?.version}" onsaved={() => loadComments(slug)} />
+	<CommentPop {slug} bind:hover {comments} inDiff onchanged={() => loadComments(slug)} />
 
 	<section class="hist">
 		<h2>Versions</h2>
@@ -318,16 +273,6 @@
 	td.t.hc { box-shadow: inset 3px 0 0 #e0a800; cursor: pointer; }
 	.cm { float: right; font-size: 0.7rem; margin-left: 0.4rem; user-select: none; }
 	.hint { font-size: 0.75rem; margin: 0.4rem 0 0; }
-	.cbox, .pop { position: fixed; z-index: 50; background: var(--bg, #fff); border: 1px solid var(--line); border-radius: 8px;
-		box-shadow: 0 6px 24px rgba(0,0,0,0.18); padding: 0.5rem; width: min(320px, calc(100vw - 16px)); font-size: 0.85rem; }
-	.cbox:has(> button:only-child) { width: auto; padding: 0.2rem; }
-	.cbox textarea { width: 100%; box-sizing: border-box; font: inherit; }
-	.cbox blockquote, .pop blockquote { margin: 0 0 0.35rem; padding-left: 0.5rem; border-left: 3px solid #e0a800; font-size: 0.8rem; max-height: 6rem; overflow: auto; }
-	.cbox .row { display: flex; gap: 0.6rem; align-items: center; margin-top: 0.3rem; }
-	.pop { max-height: 50vh; overflow: auto; }
-	.pc + .pc { border-top: 1px solid var(--line); margin-top: 0.4rem; padding-top: 0.4rem; }
-	.pc .body { white-space: pre-wrap; overflow-wrap: anywhere; }
-	.who, .acts, .close { font-size: 0.75rem; }
 	.hist { margin-top: 1.4rem; font-size: 0.85rem; }
 	.hist h2 { font-size: 1rem; }
 	.hist ul { padding-left: 1.1rem; }
