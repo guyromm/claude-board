@@ -169,7 +169,9 @@ notify_claude() {
 # board.secret, which register()/login() sign with. They MUST match or every minted token is rejected.
 apply() {
     psql "$DBURI" -q -f "$DIR/sql/bootstrap.sql" || return 1
-    psql "$DBURI" -q -v secret="$PGRST_JWT_SECRET" <<'SQL'
+    # the secret goes through the environment, never argv: `ps` shows every user's command lines (#1249, 12-23)
+    PGRST_JWT_SECRET="$PGRST_JWT_SECRET" psql "$DBURI" -q -v ON_ERROR_STOP=1 <<'SQL'
+\getenv secret PGRST_JWT_SECRET
 INSERT INTO board.secret (jwt_secret) VALUES (:'secret')
 ON CONFLICT (singleton) DO UPDATE SET jwt_secret = EXCLUDED.jwt_secret;
 SQL
