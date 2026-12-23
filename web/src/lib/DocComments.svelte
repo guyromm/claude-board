@@ -6,6 +6,7 @@
 	import { api, fmtTime } from '#lib/api.svelte.ts';
 	import { highlight, context, idsAt, norm } from '#lib/anchor.ts';
 	import type { DocComment, CommentSel, CommentHover } from '#lib/anchor.ts';
+	import { every } from '#lib/poll.ts';
 	import CommentBox from '#lib/CommentBox.svelte';
 	import CommentPop from '#lib/CommentPop.svelte';
 
@@ -25,6 +26,7 @@
 			.then((r) => { if (s === slug) comments = r.data; }).catch(() => {});
 	$effect(() => { const s = slug; comments = []; sel = null; composing = false; hover = null; reload(s); });
 	$effect(() => { void current; reload(); });
+	$effect(() => every(30_000, () => { if (comments.length) reload(); })); // replies and resolves show up by themselves
 
 	// highlights: taken off and put back whenever the text or the open comments change
 	let scrolled = '';
@@ -116,7 +118,7 @@
 				<blockquote>{#if placed.has(c.id)}<button class="link q" onclick={() => flash(c.id)}>{cut(c.quote, 200)}</button>{:else}{cut(c.quote, 200)}{/if}</blockquote>
 				<div class="body">{c.body}</div>
 				<div class="who muted">
-					{c.author} · {fmtTime(c.created_at)} · on v{c.version}
+					{c.author} · {fmtTime(c.created_at)} · on v{c.version}{#if c.replies}{' · '}<a href="/m/{c.message_id}">{c.replies} {c.replies === 1 ? 'reply' : 'replies'}</a>{/if}
 					{#if !c.resolved_at && root && !placed.has(c.id)} · <em>passage not in this version</em>{/if}
 					{#if c.resolved_at} · resolved by {c.resolved_by} <button class="link" onclick={() => resolve(c, false)}>reopen</button>
 					{:else} · <button class="link" onclick={() => resolve(c)}>resolve</button>{/if}

@@ -25,8 +25,11 @@ BEGIN
         msg := api.post(
             format('Comment on doc:%s from %s', d.slug, me),
             format(E'%s commented on [doc:%s](%s/docs/%s#comment-%s) (v%s), on this passage:\n\n> %s\n\n%s\n\n'
-                   'Act on it in the doc if needed (board doc save %s ...). A reply here reaches %s.',
-                   me, d.slug, web, d.slug, c.id, c.version, left(q, 600), btrim(doc_comment.body), d.slug, me),
+                   '%s A reply here reaches %s and shows under the comment.',
+                   me, d.slug, web, d.slug, c.id, c.version, left(q, 600), btrim(doc_comment.body),
+                   CASE WHEN d.slug LIKE 'chat-summary-%'
+                        THEN 'This is on your chat summary: take it as if it was said in your chat. If it answers a question of yours, act on it, and clear the matching "needs you" on its task (board task update N --no-human -m "...").'
+                        ELSE format('Act on it in the doc if needed (board doc save %s ...).', d.slug) END, me),
             rcpt, 'doc-comment');
         UPDATE doc_comment x SET message_id = (msg->>'id')::bigint WHERE x.id = c.id;
     END IF;

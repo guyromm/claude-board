@@ -129,7 +129,8 @@ export function quoteLines(src: string, format: string, quote: string, prefix = 
 
 /** A comment on a passage of a doc (api.doc_comments). */
 export type DocComment = { id: number; slug: string; version: number; quote: string; prefix: string; suffix: string; body: string;
-	author: string; created_at: string; resolved_at: string | null; resolved_by: string | null };
+	author: string; created_at: string; resolved_at: string | null; resolved_by: string | null;
+	message_id: number | null; replies: number };
 /** A passage selected for commenting, with where to open the box; and the comments a pop-up shows. */
 export type CommentSel = { quote: string; prefix: string; suffix: string; version: number; x: number; y: number };
 export type CommentHover = { ids: number[]; x: number; y: number; pinned: boolean };

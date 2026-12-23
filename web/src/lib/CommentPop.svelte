@@ -20,7 +20,7 @@
 				<div class="who muted">{c.author} · {ago(c.created_at)}{c.version !== current ? ` · on v${c.version}` : ''}</div>
 				{#if inDiff}<blockquote>{c.quote.length > 160 ? c.quote.slice(0, 160) + '…' : c.quote}</blockquote>{/if}
 				<div class="body">{c.body}</div>
-				<div class="acts"><a href="{inDiff ? `/docs/${slug}` : ''}#comment-{c.id}">{inDiff ? 'on the doc' : 'link'}</a> · <button class="link" onclick={() => resolve(c)}>resolve</button></div>
+				<div class="acts"><a href="{inDiff ? `/docs/${slug}` : ''}#comment-{c.id}">{inDiff ? 'on the doc' : 'link'}</a> · <button class="link" onclick={() => resolve(c)}>resolve</button>{#if c.replies}{' · '}<a href="/m/{c.message_id}">{c.replies} {c.replies === 1 ? 'reply' : 'replies'}</a>{/if}</div>
 			</div>
 		{/each}
 		{#if hover.pinned}<button class="link close" onclick={() => (hover = null)}>close</button>{/if}
