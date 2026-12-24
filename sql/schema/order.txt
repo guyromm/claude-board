@@ -164,6 +164,7 @@ board.sign_jwt.json.FUNCTION.sql
 board.split_list.text.FUNCTION.sql
 board.summary_due_line.text.FUNCTION.sql
 board.summary_inputs.timestamp.with.time.zone,.timestamp.with.time.zone.FUNCTION.sql
+board.summary_last.text.FUNCTION.sql
 board.summary_new.text.FUNCTION.sql
 board.summary_save_check.text,.text.FUNCTION.sql
 board.task_can_edit.bigint,.text.FUNCTION.sql
@@ -663,6 +664,7 @@ board.FUNCTION.sign_jwt.claims.json.ACL.sql
 board.FUNCTION.split_list.s.text.ACL.sql
 board.FUNCTION.summary_due_line.me.text.ACL.sql
 board.FUNCTION.summary_inputs.t0.timestamp.with.time.zone,.t1.timestamp.with.time.zone.ACL.sql
+board.FUNCTION.summary_new.h.text,.OUT.total.integer,.OUT.fresh.integer.ACL.sql
 board.FUNCTION.summary_save_check.me.text,.slug.text.ACL.sql
 board.FUNCTION.task_can_edit.t.bigint,.me.text.ACL.sql
 board.FUNCTION.task_dep_release.ACL.sql

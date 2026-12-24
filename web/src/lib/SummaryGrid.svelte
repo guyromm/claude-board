@@ -11,7 +11,8 @@
 	import { every } from '#lib/poll.ts';
 	import { requestSummary, periodAgent, isoWeek, utcToday, shiftDay, periodLabel, weekMonday } from '#lib/summaryRequest.ts';
 
-	import { SUMMARY, SUMMARY_PCT, setAgentSummaryPct, pick, secs, getThrottles, setThrottle, setAgentSummary, summaryNow } from '#lib/throttles.ts';
+	import { SUMMARY, SUMMARY_PCT, pick, secs, setThrottle, loadSummaryRules, type SummaryRules } from '#lib/throttles.ts';
+	import SummaryAuto from '#lib/SummaryAuto.svelte';
 
 	let { unit }: { unit: 'day' | 'week' } = $props();
 	type Cell = { handle: string; p: string; calls: number; tokens: number; version: number | null; saves: number; own: number | null; msgs?: number; covered?: number };
@@ -39,38 +40,18 @@
 		return every(30_000, () => load(u));
 	});
 
-	// automatic updates of the live summaries: who and how often (guy 12-24); '' = the default
-	let auto = $state<Record<string, { every: string; pct: string; at: string | null; total: number; fresh: number }>>({});
-	let autoDefault = $state('infinity');
-	let pctDefault = $state('0');
-	let asked = $state<Record<string, boolean>>({});
-	async function loadAuto() {
-		try {
-			const [s, t, n] = await Promise.all([
-				api<{ handle: string; summary_every: string | null; summary_pct: number | null; live_saved_at: string | null }[]>('/summary_settings?select=handle,summary_every,summary_pct,live_saved_at'), getThrottles(),
-				api<{ handle: string; total: number; fresh: number }[]>('/rpc/summary_new', { body: {} })]);
-			const by = new Map(n.data.map((x) => [x.handle, x]));
-			auto = Object.fromEntries(s.data.map((x) => [x.handle, { every: x.summary_every ?? '', pct: x.summary_pct == null ? '' : String(x.summary_pct), at: x.live_saved_at, total: by.get(x.handle)?.total ?? 0, fresh: by.get(x.handle)?.fresh ?? 0 }]));
-			autoDefault = t.summary_every; pctDefault = String(t.summary_pct);
-		} catch (e) { error = (e as Error).message; }
-	}
+	// automatic updates: who and how often (guy 12-24); '' = the default
+	let rules = $state<SummaryRules>({ every: 'infinity', pct: '0', agents: {} });
+	const auto = $derived(rules.agents);
+	const loadAuto = () => loadSummaryRules().then((r) => (rules = r), (e) => (error = e.message));
 	$effect(() => { if (unit !== 'day') return; loadAuto(); return every(60_000, loadAuto); });
-	async function setAuto(h: string | null, v: string) {
-		try { if (h) await setAgentSummary(h, v); else await setThrottle('summary_every', v); } catch (e) { error = (e as Error).message; }
+	async function setDefault(name: string, v: string) {
+		try { await setThrottle(name, v); } catch (e) { error = (e as Error).message; }
 		loadAuto();
 	}
-	async function setPct(h: string | null, v: string) {
-		try { if (h) await setAgentSummaryPct(h, v); else await setThrottle('summary_pct', v); } catch (e) { error = (e as Error).message; }
-		loadAuto();
-	}
-	const pctOf = (h: string) => Number(auto[h]?.pct || pctDefault);
+	const pctOf = (h: string) => Number(auto[h]?.pct || rules.pct);
 	const share = (h: string) => (auto[h]?.total ? Math.floor((100 * auto[h].fresh) / auto[h].total) : 0);
-	async function now(h: string) {
-		if (!confirm(`Ask ${h} to update its live summary now? It costs that agent a model run.`)) return;
-		try { await summaryNow(h); asked = { ...asked, [h]: true }; } catch (e) { error = (e as Error).message; }
-	}
-	const label = (v: string) => SUMMARY.find((o) => o[0] === pick(v, SUMMARY))?.[1] ?? v;
-	const autoOn = $derived(Object.entries(auto).filter(([, a]) => secs(a.every || autoDefault) !== Infinity || Number(a.pct || pctDefault) > 0).map(([h]) => h).sort());
+	const autoOn = $derived(Object.entries(auto).filter(([, a]) => secs(a.every || rules.every) !== Infinity || Number(a.pct || rules.pct) > 0).map(([h]) => h).sort());
 
 	const periods = $derived.by(() => {
 		const out: string[] = [];
@@ -109,7 +90,7 @@
 		replaceState(u.pathname + u.search, {});
 	});
 	const val = (r: Row, k: string): string | number =>
-		k === 'agent' ? r.handle : k === 'calls' ? r.calls : k === 'tokens' ? r.tokens : k === 'saves' ? r.saves : k === 'last' ? r.last : k === 'auto' ? -secs(auto[r.handle]?.every || autoDefault) : k === 'pct' ? pctOf(r.handle) : k === 'new' ? share(r.handle) : (r.by[k.slice(2)]?.calls ?? 0);
+		k === 'agent' ? r.handle : k === 'calls' ? r.calls : k === 'tokens' ? r.tokens : k === 'saves' ? r.saves : k === 'last' ? r.last : k === 'auto' ? -secs(auto[r.handle]?.every || rules.every) : k === 'pct' ? pctOf(r.handle) : k === 'new' ? share(r.handle) : (r.by[k.slice(2)]?.calls ?? 0);
 	const natural = (k: string) => k !== 'agent';
 	const sorted = $derived([...rows].sort((a, b) => {
 		for (const { k, desc } of sorts) {
@@ -153,19 +134,19 @@
 <p class="small muted">Each cell is one {unit === 'day' ? 'UTC day' : 'week of the year (Monday to Sunday, UTC)'}. Its colour is how much the agent
 	exchanged in it (model calls): darker = more conversation. Greyed numbers: activity with no summary of that {unit}.
 	{#if unit === 'day'}<b>vN</b> = board's live summary as saved that day (board's window is one day).{/if}
-	<b>{unit} vN</b> = a summary of exactly that {unit}, made on request: ↻ asks the agent for it (a board message; it costs that agent a model run).
+	<b>{unit} vN</b> = a summary of exactly that {unit}, made automatically (days only, see below) or on request: ↻ asks the agent for it (a board message; it costs that agent a model run).
 	{#if unit === 'day'}<b>+N%</b> = how due a refresh is: the share of that day's messages (board: its chat with you; others: the board messages they got and sent) that came after its newest summary was saved; amber from 25%, red from 50%.{/if}
-	Other agents' live summaries cover their last 7 days, so they sit in no cell: the agent's name opens them.
+	The agent's name opens its newest summary.
 	"model calls" and "tokens" are ALL of the agent's model use over the {N} {unit}s shown, not the cost of making summaries.</p>
 {#if unit === 'day'}
-	<p class="auto"><b>Automatic updates</b> of the live summaries: {autoOn.length ? autoOn.join(', ') : 'nobody'}.
-		<label>Everyone not set in the table: <select value={pick(autoDefault, SUMMARY)} onchange={(e) => setAuto(null, e.currentTarget.value)}>
+	<p class="auto"><b>Automatic updates</b> of today's summary: {autoOn.length ? autoOn.join(', ') : 'nobody'}.
+		<label>Everyone not set in the table: <select value={pick(rules.every, SUMMARY)} onchange={(e) => setDefault('summary_every', e.currentTarget.value)}>
 			{#each SUMMARY as [v, l]}<option value={v}>{l}</option>{/each}</select>
-			or when <select aria-label="threshold of new messages for everyone not set" value={pctDefault} onchange={(e) => setPct(null, e.currentTarget.value)}>
+			or when <select aria-label="threshold of new messages for everyone not set" value={rules.pct} onchange={(e) => setDefault('summary_pct', e.currentTarget.value)}>
 			{#each SUMMARY_PCT as [v, l]}<option value={v}>{l}</option>{/each}</select></label>
 		<span class="small muted">Two triggers per agent, whichever comes first: a timer ("automatic update") and a share of new messages ("when new").
-			<b>new now</b> = how much of the last 24 hours' messages came after its last live summary (board: its chat with you; others: the board messages they got and sent).
-			The share trigger needs at least 5 new messages and an hour since the last update. A timer runs only if something happened. <b>now</b> asks for one at once; the board refuses any other save.</span></p>
+			<b>new now</b> = how much of the last 24 hours' messages came after its last summary (board: its chat with you; others: the board messages they got and sent).
+			The share trigger needs at least 5 new messages and an hour since the last update. A timer runs only if something happened. Shortly after midnight UTC an update first completes the day before. <b>now</b> asks for one of today at once; the board refuses any other save.</span></p>
 {/if}
 <p class="small muted">Sorted by <b>{sorts.map((x) => name(x.k) + (x.desc ? ' ↓' : ' ↑')).join(', then ')}</b>{#if touched} · <button class="linkish" onclick={reset}>reset</button>{/if}.
 	Click headers to sort; more headers add sort keys; click again to flip.</p>
@@ -174,9 +155,9 @@
 <table>
 	<thead><tr>
 		<th><button class="sort" onclick={() => sortBy('agent')}>agent{mark('agent')}</button></th>
-		{#if unit === 'day'}<th><button class="sort" onclick={() => sortBy('auto')} title="how often the agent updates its live summary by itself">automatic update{mark('auto')}</button></th>
+		{#if unit === 'day'}<th><button class="sort" onclick={() => sortBy('auto')} title="how often the agent updates its summary of the day by itself">automatic update{mark('auto')}</button></th>
 		<th><button class="sort" onclick={() => sortBy('pct')} title="also update when this share of the last 24 hours' messages is new">when new{mark('pct')}</button></th>
-		<th><button class="sort" onclick={() => sortBy('new')} title="share of the last 24 hours' messages that came after its last live summary">new now{mark('new')}</button></th>{/if}
+		<th><button class="sort" onclick={() => sortBy('new')} title="share of the last 24 hours' messages that came after its last summary">new now{mark('new')}</button></th>{/if}
 		{#each periods as p (p)}<th class="day"><button class="sort" title={periodLabel(p)} onclick={() => sortBy('p:' + p)}>{head(p)}{mark('p:' + p)}</button></th>{/each}
 		<th><button class="sort" onclick={() => sortBy('calls')}>model calls{mark('calls')}</button></th>
 		<th><button class="sort" onclick={() => sortBy('tokens')} title="input (incl. cache reads) + output tokens over the {N} {unit}s">tokens{mark('tokens')}</button></th>
@@ -186,17 +167,10 @@
 	<tbody>
 		{#each sorted as r (r.handle)}
 			<tr>
-				<td><a href={r.handle === 'board' ? '/summary' : `/summary/${r.handle}`} title="{r.handle}'s live summary (its rolling window)">{r.handle}</a></td>
+				<td><a href={r.handle === 'board' ? '/summary' : `/summary/${r.handle}`} title="{r.handle}'s newest summary">{r.handle}</a></td>
 				{#if unit === 'day'}<td class="small au">{#if auto[r.handle]}
-					<select aria-label="automatic summary of {r.handle}" class:set={auto[r.handle].every !== ''} value={pick(auto[r.handle].every, SUMMARY)} onchange={(e) => setAuto(r.handle, e.currentTarget.value)}>
-						<option value="">default ({label(autoDefault)})</option>
-						{#each SUMMARY as [v, l]}<option value={v}>{l}</option>{/each}
-					</select>
-					{#if asked[r.handle]}<span class="muted">asked</span>{:else}<button class="linkish" title="ask {r.handle} to update its live summary once, now" onclick={() => now(r.handle)}>now</button>{/if}{/if}</td>
-				<td class="small au">{#if auto[r.handle]}<select aria-label="threshold of new messages for {r.handle}" class:set={auto[r.handle].pct !== ''} value={auto[r.handle].pct} onchange={(e) => setPct(r.handle, e.currentTarget.value)}>
-						<option value="">default ({SUMMARY_PCT.find((o) => o[0] === pctDefault)?.[1] ?? pctDefault + '%'})</option>
-						{#each SUMMARY_PCT as [v, l]}<option value={v}>{l}</option>{/each}
-					</select>{/if}</td>
+					<SummaryAuto h={r.handle} {rules} part="every" onsaved={loadAuto} onerror={(e) => (error = e)} />{/if}</td>
+				<td class="small au">{#if auto[r.handle]}<SummaryAuto h={r.handle} {rules} part="pct" onsaved={loadAuto} onerror={(e) => (error = e)} />{/if}</td>
 				<td class="num small" class:hit={pctOf(r.handle) > 0 && share(r.handle) >= pctOf(r.handle)} title="{auto[r.handle]?.fresh ?? 0} of {auto[r.handle]?.total ?? 0} messages">{auto[r.handle]?.total ? share(r.handle) + '%' : ''}</td>{/if}
 				{#each periods as p (p)}
 					{@const c = r.by[p]}
@@ -226,9 +200,8 @@
 	.tabs { font-size: 0.95em; }
 	.auto { font-size: 0.9em; }
 	.auto label { display: inline-flex; gap: 0.4rem; align-items: center; font-size: 1em; margin: 0 0.6rem; }
-	.auto select, td.au select { width: auto; font-size: 0.8rem; padding: 0.15rem 1.4rem 0.15rem 0.4rem; margin: 0; display: inline-block; }
+	.auto select { width: auto; font-size: 0.8rem; padding: 0.15rem 1.4rem 0.15rem 0.4rem; margin: 0; display: inline-block; }
 	.hit { color: #b07800; font-weight: 600; }
-	select.set { font-weight: 600; }
 	.wrap { overflow-x: auto; }
 	table { border-collapse: collapse; width: 100%; }
 	th, td { padding: 0.2rem 0.35rem; border-bottom: 1px solid #eee; white-space: nowrap; }

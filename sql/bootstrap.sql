@@ -4327,6 +4327,7 @@ END $$;
 ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS summary_pct integer NOT NULL DEFAULT 0 CHECK (summary_pct BETWEEN 0 AND 100);
 ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS summary_pct integer CHECK (summary_pct BETWEEN 0 AND 100);
 ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS summary_prompted_at timestamptz;  -- the last "summary is due" line
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS summary_prompted_slug text;       -- the doc that line named (NULL = the live one)
 ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS summary_asked_at timestamptz;     -- guy pressed "now" on /summaries
 
 CREATE OR REPLACE FUNCTION api.throttles() RETURNS json
@@ -5016,15 +5017,22 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'no active agent "%"', set_agent_summary_pct.handle; END IF;
 END $$;
 
--- how much is new since the live summary was last saved or prompted: messages of the last 24 h (board: its chat with guy, both
+-- when the agent's summary was last saved or prompted: its live doc, or the day docs of today and yesterday
+CREATE OR REPLACE FUNCTION board.summary_last(h text) RETURNS timestamptz
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT greatest((SELECT a.summary_prompted_at FROM agent a WHERE a.handle = h),
+        (SELECT max(d.updated_at) FROM doc d WHERE d.slug IN ('chat-summary-' || h,
+            'chat-summary-' || h || '-' || to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD'),
+            'chat-summary-' || h || '-' || to_char(now() AT TIME ZONE 'UTC' - interval '1 day', 'YYYY-MM-DD'))))
+$$;
+
+-- how much is new since the summary was last saved or prompted: messages of the last 24 h (board: its chat with guy, both
 -- directions; the others: the board messages they got and sent, as on /summaries), and those that came after it
 CREATE OR REPLACE FUNCTION board.summary_new(h text, OUT total integer, OUT fresh integer)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
 DECLARE t timestamptz; t0 timestamptz := now() - interval '24 hours';
 BEGIN
-    SELECT greatest(a.summary_prompted_at, d.updated_at) INTO t
-      FROM agent a LEFT JOIN doc d ON d.slug = 'chat-summary-' || a.handle WHERE a.handle = h;
-    t := coalesce(t, '-infinity');
+    t := coalesce(board.summary_last(h), '-infinity');
     IF h = 'board' THEN
         SELECT count(*), count(*) FILTER (WHERE c.ts > t) INTO total, fresh FROM claude_msg c WHERE c.direction IN ('in', 'out') AND c.ts > t0;
     ELSE
@@ -5044,17 +5052,21 @@ GRANT EXECUTE ON FUNCTION api.set_agent_summary_pct(text, text), api.summary_new
 -- the watcher line for a due summary, or NULL. Due = guy asked for it; or the interval has passed since the last save and
 -- the last prompt AND something happened since (board: a message from guy in its chat; the others: model calls); or the new
 -- share has reached the threshold, with at least 5 new messages and an hour since the last one.
+-- WHICH DOC (guy 12-24: the pages show days, a rolling live doc is never seen): an agent whose window is one day (board)
+-- updates its live doc; every other one the doc of the UTC day. The first update after midnight completes the day before
+-- when the agent worked after its last summary of that day; "now" always means today.
 CREATE OR REPLACE FUNCTION board.summary_due_line(me text) RETURNS text
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
-DECLARE a agent; ev interval; pct integer; last timestamptz; why text; n record;
+DECLARE a agent; ev interval; pct integer; last timestamptz := coalesce(board.summary_last(me), '-infinity'); why text; n record;
+    midnight timestamptz := date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'; d text; s text;
 BEGIN
     SELECT * INTO a FROM agent x WHERE x.handle = me AND x.active AND x.kind = 'agent';
     IF NOT FOUND THEN RETURN NULL; END IF;
+    d := to_char(midnight AT TIME ZONE 'UTC', 'YYYY-MM-DD');
     IF a.summary_asked_at > coalesce(a.summary_prompted_at, '-infinity') THEN why := 'guy asked for it now';
     ELSE
         SELECT coalesce(a.summary_every, p.summary_every), coalesce(a.summary_pct, p.summary_pct) INTO ev, pct FROM policy p;
         IF ev = 'infinity' AND pct = 0 THEN RETURN NULL; END IF;
-        SELECT coalesce(greatest(a.summary_prompted_at, (SELECT d.updated_at FROM doc d WHERE d.slug = 'chat-summary-' || me)), '-infinity') INTO last;
         IF last > now() - interval '1 hour' THEN RETURN NULL; END IF;
         IF ev <> 'infinity' AND last <= now() - ev THEN
             IF me = 'board' THEN
@@ -5069,22 +5081,31 @@ BEGIN
             END IF;
         END IF;
         IF why IS NULL THEN RETURN NULL; END IF;
+        IF last < midnight AND EXISTS (SELECT 1 FROM activity_minute m WHERE m.handle = me AND m.calls > 0
+              AND m.minute > greatest(last, midnight - interval '1 day') AND m.minute < midnight) THEN
+            d := to_char((midnight AT TIME ZONE 'UTC') - interval '1 day', 'YYYY-MM-DD');
+        END IF;
     END IF;
-    UPDATE agent x SET summary_prompted_at = now() WHERE x.handle = me;
+    s := 'chat-summary-' || me || CASE WHEN a.summary_days = 1 THEN '' ELSE '-' || d END;
+    UPDATE agent x SET summary_prompted_at = now(), summary_prompted_slug = s WHERE x.handle = me;
+    IF a.summary_days <> 1 THEN
+        RETURN format('[board] your chat summary is due (%s) -- update doc %s ONCE: your chat with guy on %s (UTC day) only, %s; nothing new for guy: skip it. Shape of doc:chat-summary-board: board doc save %s -f FILE',
+                      why, s, d, CASE WHEN EXISTS (SELECT 1 FROM doc x WHERE x.slug = s) THEN 'adding what changed since its last version' ELSE 'its first version' END, s);
+    END IF;
     RETURN format('[board] your chat summary is due (%s) -- update doc chat-summary-%s ONCE with what changed in your chat with guy since its last version (nothing new for guy: skip it), in the shape of doc:chat-summary-board: board doc save chat-summary-%s -f FILE',
                   why, me, me);
 END $$;
 
--- refuses a chat-summary save nobody asked for: the live doc needs a "due" line, a day's or week's doc guy's request (a
--- message from a human naming the doc). Each prompt or request allows two saves (the summary and one correction).
+-- refuses a chat-summary save nobody asked for: it needs a "due" line naming the doc, or, for a day's or week's doc,
+-- guy's request (a message from a human naming it). Each prompt or request allows two saves (the summary and one correction).
 CREATE OR REPLACE FUNCTION board.summary_save_check(me text, slug text) RETURNS void
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
 DECLARE asked timestamptz; n integer; live boolean := slug = 'chat-summary-' || me;
 BEGIN
     IF NOT live AND slug !~ ('^chat-summary-' || me || '-(\d{4}-\d{2}-\d{2}|\d{4}-w\d{2})$') THEN RETURN; END IF;
-    IF live THEN SELECT a.summary_prompted_at INTO asked FROM agent a WHERE a.handle = me;
-    ELSE
-        SELECT max(m.created_at) INTO asked FROM message m JOIN recipient r ON r.message_id = m.id AND r.handle = me
+    SELECT a.summary_prompted_at INTO asked FROM agent a WHERE a.handle = me AND coalesce(a.summary_prompted_slug, 'chat-summary-' || me) = summary_save_check.slug;
+    IF NOT live THEN
+        SELECT greatest(asked, max(m.created_at)) INTO asked FROM message m JOIN recipient r ON r.message_id = m.id AND r.handle = me
           JOIN agent h ON h.handle = m.sender AND h.kind = 'human'
          WHERE strpos(m.body, 'board doc save ' || slug || ' ') > 0;
     END IF;
@@ -5094,7 +5115,7 @@ BEGIN
     IF asked IS NULL OR n >= 2 THEN
         RAISE EXCEPTION 'not saved: % is only updated when it is due or guy asks (guy 12-24: too many versions, wasted tokens). %',
             slug, CASE WHEN live THEN 'Wait for the "[board] your chat summary is due" line. If guy asked you for it in your chat, ask guy to press "now" on https://board.webgma.co.il/summaries'
-                       ELSE 'guy requests a day or a week with the round arrow on https://board.webgma.co.il/summaries' END;
+                       ELSE 'Wait for a "[board] your chat summary is due" line that names it; guy requests a day or a week with the round arrow on https://board.webgma.co.il/summaries' END;
     END IF;
 END $$;
 

@@ -11,6 +11,7 @@
 	// highlighted: changed graph nodes get a thick dashed border, changed lines of the text a yellow mark.
 	import { api, apiAll, ago, session } from '#lib/api.svelte.ts';
 	import Md from '#lib/Md.svelte';
+	import SummaryAutoBar from '#lib/SummaryAutoBar.svelte';
 	import DocComments from '#lib/DocComments.svelte';
 	import type { DocComment } from '#lib/anchor.ts';
 	import { every } from '#lib/poll.ts';
@@ -342,6 +343,7 @@
 					{:else}<button onclick={regen} disabled={regenBusy} title="ask {dayOf.h} to regenerate its summary of {periodLabel(dayOf.p)}">↻</button>{/if}
 				{/if}
 			</span>
+			{#if session.current?.is_admin}<SummaryAutoBar h={dayOf.h} unit={dayOf.unit} current={dayOf.p === pLast} />{/if}
 		{:else if summaryDays}
 			<span class="nav small" title="this live summary covers {agent}'s last {summaryDays} days, not one day or week">
 				rolling, last {summaryDays} days · <a href="/summary/{dayOf.h}/d/{utcToday()}">today only</a> · <a href="/summary/{dayOf.h}/w/{thisWeek()}">this week ({thisWeek().slice(5)})</a>
@@ -354,8 +356,8 @@
 		<span class="muted small">{latest ? 'latest' : 'older version'} · saved {ago(shown.at)} by {shown.by} · <a href="/docs/{SLUG}">as a doc</a>{#if session.current?.is_admin} · <a href="/summary/{agent}/v/{shown.version}/made">how v{shown.version} was made</a>{/if}</span>
 	{/if}
 </div>
-<p class="muted small">{agent}'s live summary of its conversation with you: topics, what's decided, and what still needs you. {agent} updates it
-	after each decision or new fact in its chat. What changed {win ? `in the last ${win === 1 ? 'day' : win + ' days'}` : 'since the save before'} is marked: a dashed border in the
+<p class="muted small">{dayOf.h}'s summary of its conversation with you: topics, what's decided, and what still needs you. It is updated by the
+	automatic rule above (off for most agents) or when you press ↻. What changed {win ? `in the last ${win === 1 ? 'day' : win + ' days'}` : 'since the save before'} is marked: a dashed border in the
 	graph, yellow in the text; what left the summary in that window is listed at the bottom.</p>
 {#if error}<p class="muted">{error}</p>{/if}
 <!-- horizontal graph: two columns, graph left, text right (guy 12-21); vertical (?dir=v): the graph in its own block ABOVE the text, full width (guy 12-21) -->

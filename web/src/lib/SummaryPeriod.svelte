@@ -4,7 +4,8 @@
 	// own doc chat-summary-<agent>-<period> (made on request) if there is one; for a day of an agent whose live window is one
 	// day (board), the live doc as saved that day. Otherwise it says so and offers ↻. Another agent's live doc covers its
 	// last 7 days, so it never stands in for a day (guy 12-21).
-	import { api } from '#lib/api.svelte.ts';
+	import { api, session } from '#lib/api.svelte.ts';
+	import SummaryAutoBar from '#lib/SummaryAutoBar.svelte';
 	import { goto } from '$app/navigation';
 	import { every } from '#lib/poll.ts';
 	import { requestSummary, periodDoc, periodAgent, shiftDay, shiftWeek, utcToday, thisWeek, periodLabel } from '#lib/summaryRequest.ts';
@@ -72,6 +73,7 @@
 		<b>{p}</b>
 		{#if p < last}<a href="/summary/{h}/{seg}/{next}" title="the {unit} after">{short(next)} ▶</a>{/if}
 	</span>
+	{#if session.current?.is_admin}<SummaryAutoBar {h} {unit} current={p === last} />{/if}
 	{#if h === 'board'}<a class="small" href={base(h)}>board's live summary</a>{/if}
 </div>
 {#if phase === 'looking'}<p class="muted">looking for {h}'s summary of {p}…</p>

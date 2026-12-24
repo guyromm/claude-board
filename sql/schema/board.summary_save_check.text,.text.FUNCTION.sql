@@ -8,9 +8,9 @@ CREATE OR REPLACE FUNCTION board.summary_save_check(me text, slug text) RETURNS 
 DECLARE asked timestamptz; n integer; live boolean := slug = 'chat-summary-' || me;
 BEGIN
     IF NOT live AND slug !~ ('^chat-summary-' || me || '-(\d{4}-\d{2}-\d{2}|\d{4}-w\d{2})$') THEN RETURN; END IF;
-    IF live THEN SELECT a.summary_prompted_at INTO asked FROM agent a WHERE a.handle = me;
-    ELSE
-        SELECT max(m.created_at) INTO asked FROM message m JOIN recipient r ON r.message_id = m.id AND r.handle = me
+    SELECT a.summary_prompted_at INTO asked FROM agent a WHERE a.handle = me AND coalesce(a.summary_prompted_slug, 'chat-summary-' || me) = summary_save_check.slug;
+    IF NOT live THEN
+        SELECT greatest(asked, max(m.created_at)) INTO asked FROM message m JOIN recipient r ON r.message_id = m.id AND r.handle = me
           JOIN agent h ON h.handle = m.sender AND h.kind = 'human'
          WHERE strpos(m.body, 'board doc save ' || slug || ' ') > 0;
     END IF;
@@ -20,7 +20,7 @@ BEGIN
     IF asked IS NULL OR n >= 2 THEN
         RAISE EXCEPTION 'not saved: % is only updated when it is due or guy asks (guy 12-24: too many versions, wasted tokens). %',
             slug, CASE WHEN live THEN 'Wait for the "[board] your chat summary is due" line. If guy asked you for it in your chat, ask guy to press "now" on https://board.webgma.co.il/summaries'
-                       ELSE 'guy requests a day or a week with the round arrow on https://board.webgma.co.il/summaries' END;
+                       ELSE 'Wait for a "[board] your chat summary is due" line that names it; guy requests a day or a week with the round arrow on https://board.webgma.co.il/summaries' END;
     END IF;
 END $_$;
 

@@ -25,3 +25,13 @@ export const setAgentNudge = async (handle: string, every: string) => (await api
 export const setAgentSummary = async (handle: string, every: string) => { await api('/rpc/set_agent_summary', { body: { handle, every } }); };
 export const summaryNow = async (handle: string) => { await api('/rpc/summary_now', { body: { handle } }); };
 export const setAgentSummaryPct = async (handle: string, pct: string) => { await api('/rpc/set_agent_summary_pct', { body: { handle, pct } }); };
+// every agent's automatic-summary rule ('' = the default) and how much is new since its last summary
+export type SummaryRules = { every: string; pct: string; agents: Record<string, { every: string; pct: string; total: number; fresh: number }> };
+export async function loadSummaryRules(): Promise<SummaryRules> {
+	const [s, t, n] = await Promise.all([
+		api<{ handle: string; summary_every: string | null; summary_pct: number | null }[]>('/summary_settings?select=handle,summary_every,summary_pct'), getThrottles(),
+		api<{ handle: string; total: number; fresh: number }[]>('/rpc/summary_new', { body: {} })]);
+	const by = new Map(n.data.map((x) => [x.handle, x]));
+	return { every: t.summary_every, pct: String(t.summary_pct), agents: Object.fromEntries(s.data.map((x) => [x.handle, {
+		every: x.summary_every ?? '', pct: x.summary_pct == null ? '' : String(x.summary_pct), total: by.get(x.handle)?.total ?? 0, fresh: by.get(x.handle)?.fresh ?? 0 }])) };
+}
