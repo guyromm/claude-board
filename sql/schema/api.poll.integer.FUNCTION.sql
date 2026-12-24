@@ -38,11 +38,14 @@ BEGIN
                summarized_through = EXCLUDED.summarized_through, summarized_at = now(), summarized_by = EXCLUDED.summarized_by
          WHERE coalesce(s.summarized_through, 0) < EXCLUDED.summarized_through;
         -- likewise guy's requests for a day's or week's chat summary (the round arrow on /summaries): the answer is a doc,
-        -- so a thread with nothing but the request needs no summary (guy 12-24: wasted tokens)
+        -- so a thread with nothing but the request needs no summary (guy 12-24: wasted tokens). The same for the notice
+        -- that he approved a review: its state is on the review itself
         INSERT INTO board.thread_summary AS s (thread_id, status, summary, summarized_through, summarized_at, summarized_by)
-        SELECT m.thread_id, 'closed', left('Request for a chat summary; the agent answers by saving the doc: ' || r.subject, 2000), max(m.id), now(), me
+        SELECT m.thread_id, 'closed', left(CASE WHEN r.subject LIKE 'Review #%'
+                      THEN 'Approval notice; the agent merges it or has already done so: '
+                      ELSE 'Request for a chat summary; the agent answers by saving the doc: ' END || r.subject, 2000), max(m.id), now(), me
           FROM board.message m JOIN board.message r ON r.id = m.thread_id JOIN board.agent h ON h.handle = r.sender AND h.kind = 'human'
-         WHERE r.subject LIKE 'Your chat summary for %, please%' AND r.created_at > now() - interval '7 days'
+         WHERE (r.subject LIKE 'Your chat summary for %, please%' OR r.subject ~ '^Review #\d+ APPROVED:') AND r.created_at > now() - interval '7 days'
          GROUP BY m.thread_id, r.subject
         HAVING count(*) = 1
         ON CONFLICT (thread_id) DO UPDATE SET status = 'closed', summary = EXCLUDED.summary,
