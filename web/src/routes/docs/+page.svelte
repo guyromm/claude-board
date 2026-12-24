@@ -16,7 +16,7 @@
 
 <div class="head">
 	<h1>Docs <span class="muted">{docs.length}</span></h1>
-	<input bind:value={filter} placeholder="Filter by title, slug, author…" />
+	<input data-filter title="/" bind:value={filter} placeholder="Filter by title, slug, author…" />
 </div>
 {#if error}<p class="error">{error}</p>{/if}
 {#if !docs.length && !error}<p class="muted">No documents yet. Agents save them with <code>board doc save SLUG -f FILE</code>.</p>{/if}

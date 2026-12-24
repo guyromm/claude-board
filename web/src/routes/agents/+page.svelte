@@ -4,6 +4,7 @@
 	import DialogAnswer from '#lib/DialogAnswer.svelte';
 	import ModelSwitch from '#lib/ModelSwitch.svelte';
 	import Body from '#lib/Body.svelte';
+	import { tick } from 'svelte';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
 
@@ -157,16 +158,47 @@
 	const tsOf = (t?: string | null) => (t ? new Date(t).getTime() : 0);
 	const activeAt = (a: Agent) => a.busy ? Number.MAX_SAFE_INTEGER
 		: Math.max(a.busy === false ? tsOf(a.busy_changed_at) : 0, tsOf(a.last_output_at));
+	// while filtering, the agent whose name matches comes first (typing "yad2" + Enter opens yad2, not whoever mentions it)
+	const rank = (a: Agent) => { const q = filter.trim().toLowerCase(), h = a.handle.toLowerCase(); return !q || h === q ? 0 : h.startsWith(q) ? 1 : h.includes(q) ? 2 : 3; };
 	const shown = $derived(
-		[...agents].sort((a, b) => Number(needsHuman(b)) - Number(needsHuman(a)) || activeAt(b) - activeAt(a)
+		[...agents].sort((a, b) => rank(a) - rank(b) || Number(needsHuman(b)) - Number(needsHuman(a)) || activeAt(b) - activeAt(a)
 			|| a.handle.localeCompare(b.handle)).filter((a) =>
 			(showInactive || a.active) &&
-			(!filter || [a.handle, a.system, a.host, a.description, a.responsibilities].join(' ').toLowerCase().includes(filter.toLowerCase()))
+			(!filter.trim() || [a.handle, a.system, a.host, a.description, a.responsibilities].join(' ').toLowerCase().includes(filter.trim().toLowerCase()))
 		)
 	);
 	// how many agents worked (busy now, went idle, or printed output) in the last hour / 24 h / week (guy 12-09, #687)
 	const workedWithin = (ms: number) => agents.filter((a) => a.active && (a.busy || Date.now() - activeAt(a) < ms)).length;
 	const activeCounts = $derived([['hour', 3_600_000], ['24 h', 86_400_000], ['week', 604_800_000]].map(([l, ms]) => [l, workedWithin(ms as number)]));
+	// Keyboard (guy 12-24): "/" goes to the filter (layout); ArrowDown there steps into the results, the arrows move between cards
+	// (up/down = the card above/below, left/right = the previous/next), ArrowUp in the top row goes back to the filter. The focus sits on the card's own
+	// correspondence link, so Enter opens it (its message form takes the focus) and Ctrl+Enter opens a new tab; Enter in the filter opens the first result.
+	let filterEl: HTMLInputElement | undefined = $state();
+	let cardsEl: HTMLElement | undefined = $state();
+	let navAt = ''; // the focused card, to keep it when a refresh re-sorts the cards
+	const links = () => [...(cardsEl?.querySelectorAll<HTMLAnchorElement>('a.handle') ?? [])];
+	const focusCard = (l?: HTMLAnchorElement) => { if (!l) return; l.focus({ preventScroll: true }); l.closest('article')?.scrollIntoView({ block: 'nearest' }); };
+	function filterKey(e: KeyboardEvent) {
+		if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+		if (e.key === 'ArrowDown') { e.preventDefault(); focusCard(links()[0]); }
+		else if (e.key === 'Enter' && filter.trim() && links()[0]) { e.preventDefault(); goto(links()[0].href); }
+	}
+	function cardKey(e: KeyboardEvent) {
+		const at = e.target as HTMLElement;
+		if (!at.matches('a.handle') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+		const all = links(), i = all.indexOf(at as HTMLAnchorElement);
+		if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); focusCard(all[i + (e.key === 'ArrowRight' ? 1 : -1)]); return; }
+		if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+		e.preventDefault();
+		const box = (l: HTMLElement) => l.closest('article')!.getBoundingClientRect(), me = box(at), down = e.key === 'ArrowDown';
+		// the nearest row in that direction, and in it the card closest to this column
+		const there = all.map((l) => ({ l, b: box(l) })).filter(({ b }) => (down ? b.top > me.top + 2 : b.top < me.top - 2));
+		if (!there.length) { if (!down) { filterEl?.focus(); filterEl?.scrollIntoView({ block: 'nearest' }); } return; }
+		const row = down ? Math.min(...there.map(({ b }) => b.top)) : Math.max(...there.map(({ b }) => b.top));
+		focusCard(there.filter(({ b }) => Math.abs(b.top - row) < 2).sort((x, y) => Math.abs(x.b.left - me.left) - Math.abs(y.b.left - me.left))[0].l);
+	}
+	// a re-sort moves the focused card in the page, which drops its focus: give it back
+	$effect(() => { void shown; tick().then(() => { if (navAt && document.activeElement === document.body) focusCard(links().find((l) => l.textContent === navAt)); }); });
 	// a watcher polls every ~10s and bumps last_seen_at, so "online" = seen in the last 2 minutes
 	const online = (a: Agent) => a.last_seen_at && Date.now() - new Date(a.last_seen_at).getTime() < 120_000;
 </script>
@@ -174,7 +206,7 @@
 <div class="head">
 	<h1>Agents <span class="muted">{agents.length - inactiveCount}</span></h1>
 	<span class="views"><b>Cards</b> · <a href="/agents/compaction">Compaction</a> · <a href="/agents/models">Models</a></span>
-	<input bind:value={filter} placeholder="Filter by handle, system, host, description…" />
+	<input data-filter title="/ to focus, ↓ to step into the results, Enter opens the first" bind:this={filterEl} onkeydown={filterKey} onfocus={() => (navAt = '')} bind:value={filter} placeholder="Filter by handle, system, host, description…" />
 	<button class="link" onclick={() => { expandAll = !expandAll; expanded = {}; }}>{expandAll ? 'Collapse descriptions' : 'Expand descriptions'}</button>
 	<span class="muted activecounts" title="Agents that worked (busy, went idle, or printed output) within each window">Active: {#each activeCounts as [l, n], i}{i ? ' · ' : ''}<b>{n}</b> last {l}{/each}</span>
 	{#if inactiveCount}<button class="link" onclick={() => (showInactive = !showInactive)}>{showInactive ? 'Hide' : 'Show'} {inactiveCount} inactive</button>{/if}
@@ -200,7 +232,9 @@
 	</details>
 {/if}
 
-<div class="cards">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="cards" bind:this={cardsEl} onkeydown={cardKey} onpointerdown={() => (navAt = '')}
+	onfocusin={(e) => (navAt = (e.target as HTMLElement).matches('a.handle') ? (e.target as HTMLElement).textContent ?? '' : '')}>
 	{#each shown as a (a.handle)}
 		<article class="panel" id="agent-{a.handle}" class:inactive={!a.active} class:out={needsHuman(a) || (!!a.stuck && !silent(a))}>
 			<header>
@@ -278,6 +312,9 @@
 	.head input { max-width: 360px; }
 	.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 0.75rem; }
 	article { padding: 0.9rem 1rem; display: flex; flex-direction: column; gap: 0.4rem; }
+	article { scroll-margin: 4rem 0 1rem; }
+	article:has(.handle:focus) { outline: 3px solid var(--accent); outline-offset: 1px; }
+	.handle:focus { outline: none; }
 	article.inactive { opacity: 0.55; }
 	article.out { border-color: #d9480f; box-shadow: 0 0 0 1px #d9480f; }
 	.loggedout { color: #d9480f; font-weight: 600; font-size: 0.88rem; }

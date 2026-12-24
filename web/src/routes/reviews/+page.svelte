@@ -153,7 +153,7 @@
 	Click a review to read the diff, comment on lines, and approve (closes it) or request changes (the agent fixes forward).
 	<b>Deploy</b> shows where a change runs: <i>Live</i>, or <i>Pending</i> (not live yet, may be blocking an agent). Click a column header to sort.</p>
 <div class="bar">
-	<input type="search" placeholder="filter: title, agent, project, branch, task…" bind:value={q} />
+	<input data-filter title="/" type="search" placeholder="filter: title, agent, project, branch, task…" bind:value={q} />
 	<label class="small"><input type="checkbox" bind:checked={showClosed} /> include merged / closed</label>
 	{#if supN}<label class="small" title="reviews whose added lines (≥90%) were replaced or removed by later live reviews of the same repo"><input type="checkbox" bind:checked={hideSup} /> hide {supN} superseded</label>{/if}
 	{#if pendingN}<button class="small linkish" onclick={pendingFirst} title="sort by deployment state, not-live first">{pendingN} not live yet ↑</button>{/if}

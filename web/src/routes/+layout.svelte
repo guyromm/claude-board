@@ -116,6 +116,15 @@
 		if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.defaultPrevented && e.target instanceof HTMLTextAreaElement && e.target.form) {
 			e.preventDefault(); e.target.form.requestSubmit(); return;
 		}
+		// "/" jumps to the page's filter box (guy 12-24, /agents): the first visible input marked data-filter. By physical key too
+		// (Hebrew types "." there); never while typing somewhere (composedPath: the chat dock may sit in a shadow root).
+		if ((e.key === '/' || (e.code === 'Slash' && !e.shiftKey)) && !e.altKey && !e.ctrlKey && !e.metaKey && !e.defaultPrevented && !e.isComposing) {
+			const t = e.composedPath()[0];
+			if (t instanceof HTMLElement && (t.isContentEditable || t.matches('input, textarea, select'))) return;
+			const box = [...document.querySelectorAll<HTMLInputElement>('input[data-filter]')].find((x) => x.offsetParent);
+			if (box) { e.preventDefault(); box.focus(); box.select(); }
+			return;
+		}
 		if (!e.altKey || e.ctrlKey || e.metaKey || !session.current || e.defaultPrevented) return;
 		const k = e.code.startsWith('Key') ? e.code.slice(3).toLowerCase() : '';
 		const n = [...nav, ...(session.current.is_admin ? adminNav : [])].find((x) => x.key === k);

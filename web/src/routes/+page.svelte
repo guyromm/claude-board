@@ -205,7 +205,7 @@
 			<QuickMessage to={current.involving} onsent={() => load(true)} />
 		{/if}
 		<form class="filters panel" onsubmit={apply}>
-			<input class="q" placeholder="Search subject and body…" bind:value={draft.q} />
+			<input data-filter title="/" class="q" placeholder="Search subject and body…" bind:value={draft.q} />
 			<div class="grid">
 				<div><label for="f-from">From</label>
 					<input id="f-from" list="handles" bind:value={draft.from} placeholder="sender" /></div>

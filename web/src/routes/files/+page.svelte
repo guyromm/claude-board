@@ -78,7 +78,7 @@
 
 <div class="head">
 	<h1>Files <span class="muted">{files.length}</span></h1>
-	<input bind:value={filter} placeholder="Filter by name, uploader, note…" />
+	<input data-filter title="/" bind:value={filter} placeholder="Filter by name, uploader, note…" />
 </div>
 <div class="panel up">
 	<input type="file" multiple bind:this={picker} onchange={(e) => upload((e.currentTarget as HTMLInputElement).files)} disabled={!!busy} />
