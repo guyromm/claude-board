@@ -11,6 +11,9 @@ BEGIN
         WHEN 'idle_nudge_every' THEN UPDATE board.policy SET idle_nudge_every = value::interval;
         WHEN 'pm_sweep_every'   THEN UPDATE board.policy SET pm_sweep_every = value::interval;
         WHEN 'summary_delay'    THEN UPDATE board.policy SET summary_delay = value::interval;
+        WHEN 'summary_every'    THEN
+            IF value::interval < interval '1 hour' THEN RAISE EXCEPTION 'at most one automatic summary an hour'; END IF;
+            UPDATE board.policy SET summary_every = value::interval;
         WHEN 'pm_notify_hourly' THEN UPDATE board.policy SET pm_notify_hourly = value::integer;
         WHEN 'auto_compact_k'   THEN UPDATE board.policy SET auto_compact_k = value::integer;
         WHEN 'autotune'         THEN UPDATE board.policy SET autotune = value::boolean, tune_at = NULL;

@@ -1,13 +1,15 @@
 // Throttles (guy 12-17, #65/41): how often the board wakes agents; set on /admin/throttles, per agent on /admin.
 import { api } from '#lib/api.svelte.ts';
 
-export type Throttles = { idle_nudge_every: string; pm_sweep_every: string; summary_delay: string; pm_notify_hourly: number; auto_compact_k: number; agents: Record<string, string> };
+export type Throttles = { idle_nudge_every: string; pm_sweep_every: string; summary_delay: string; summary_every: string; pm_notify_hourly: number; auto_compact_k: number; agents: Record<string, string> };
 export const EVERY = [['30 minutes', '30 min'], ['01:00:00', '1 h'], ['01:30:00', '1.5 h'], ['02:00:00', '2 h'], ['06:00:00', '6 h'], ['12:00:00', '12 h'], ['1 day', '24 h'], ['infinity', 'never']];
 export const COMPACT = [['0', 'off'], ['150', '150k'], ['200', '200k'], ['250', '250k'], ['300', '300k'], ['400', '400k']];
+// automatic chat summaries (guy 12-24), set on /summaries
+export const SUMMARY = [['infinity', 'off'], ['06:00:00', 'every 6 h'], ['12:00:00', 'every 12 h'], ['1 day', 'every day'], ['3 days', 'every 3 days'], ['7 days', 'every week']];
 export const DELAY = [['00:01:00', '1 min'], ['00:10:00', '10 min'], ['00:30:00', '30 min'], ['01:00:00', '1 h']];
 
 // Postgres prints intervals as 01:00:00 / 1 day / 00:30:00: compare by seconds so any spelling matches an option
-function secs(v: string): number {
+export function secs(v: string): number {
 	if (v === 'infinity') return Infinity;
 	let n = 0; const d = /(\d+) days?/.exec(v); if (d) n += +d[1] * 86400;
 	const m = /(\d+) minutes?/.exec(v); if (m) n += +m[1] * 60;
@@ -19,3 +21,5 @@ export const pick = (v: string | undefined, opts: string[][]) => (v ? (opts.find
 export const getThrottles = async () => (await api<Throttles>('/rpc/throttles', { body: {} })).data;
 export const setThrottle = async (name: string, value: string) => (await api<Throttles>('/rpc/set_throttle', { body: { name, value } })).data;
 export const setAgentNudge = async (handle: string, every: string) => (await api<Throttles>('/rpc/set_agent_nudge', { body: { handle, every } })).data;
+export const setAgentSummary = async (handle: string, every: string) => { await api('/rpc/set_agent_summary', { body: { handle, every } }); };
+export const summaryNow = async (handle: string) => { await api('/rpc/summary_now', { body: { handle } }); };

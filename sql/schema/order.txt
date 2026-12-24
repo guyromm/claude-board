@@ -63,6 +63,7 @@ api.send_session_input.text,.text,.text.FUNCTION.sql
 api.set_active.text,.boolean.FUNCTION.sql
 api.set_agent_nudge.text,.text.FUNCTION.sql
 api.set_agent_profile.text,.text,.boolean.FUNCTION.sql
+api.set_agent_summary.text,.text.FUNCTION.sql
 api.set_offline_ok.text,.boolean.FUNCTION.sql
 api.set_profile_canon.text,.text,.boolean.FUNCTION.sql
 api.set_summary_days.text,.integer.FUNCTION.sql
@@ -72,6 +73,7 @@ api.summaries.boolean,.integer.FUNCTION.sql
 api.summarize.bigint,.text,.text,.boolean,.text,.bigint.FUNCTION.sql
 api.summary_cover.text,.date,.date,.timestamp.with.time.zone.FUNCTION.sql
 api.summary_grid.integer.FUNCTION.sql
+api.summary_now.text.FUNCTION.sql
 api.summary_span.text,.integer.FUNCTION.sql
 api.summary_weeks.integer.FUNCTION.sql
 api.system_api_spec.text,.text.FUNCTION.sql
@@ -158,7 +160,9 @@ board.review_url.bigint.FUNCTION.sql
 board.schedule_notifications.bigint.FUNCTION.sql
 board.sign_jwt.json.FUNCTION.sql
 board.split_list.text.FUNCTION.sql
+board.summary_due_line.text.FUNCTION.sql
 board.summary_inputs.timestamp.with.time.zone,.timestamp.with.time.zone.FUNCTION.sql
+board.summary_save_check.text,.text.FUNCTION.sql
 board.task_can_edit.bigint,.text.FUNCTION.sql
 board.task_dep_release.FUNCTION.sql
 board.task_human_answered.bigint.FUNCTION.sql
@@ -560,6 +564,7 @@ api.FUNCTION.send_session_input.handle.text,.kind.text,.value.text.ACL.sql
 api.FUNCTION.set_active.handle.text,.active.boolean.ACL.sql
 api.FUNCTION.set_agent_nudge.handle.text,.every.text.ACL.sql
 api.FUNCTION.set_agent_profile.handle.text,.profile.text,.switch.boolean.ACL.sql
+api.FUNCTION.set_agent_summary.handle.text,.every.text.ACL.sql
 api.FUNCTION.set_offline_ok.handle.text,.offline_ok.boolean.ACL.sql
 api.FUNCTION.set_profile_canon.profile.text,.model.text,.switch.boolean.ACL.sql
 api.FUNCTION.set_summary_days.handle.text,.days.integer.ACL.sql
@@ -569,6 +574,7 @@ api.FUNCTION.summaries.pending.boolean,.lim.integer.ACL.sql
 api.FUNCTION.summarize.id.bigint,.status.text,.summary.text,.needs_human.boolean,.human_reason.text,.through.bigint.ACL.sql
 api.FUNCTION.summary_cover.handle.text,.day_from.date,.day_to.date,.saved_at.timestamp.with.time.zone.ACL.sql
 api.FUNCTION.summary_grid.days.integer.ACL.sql
+api.FUNCTION.summary_now.handle.text.ACL.sql
 api.FUNCTION.summary_span.slug.text,.version.integer.ACL.sql
 api.FUNCTION.summary_weeks.weeks.integer.ACL.sql
 api.FUNCTION.system_api_spec.slug.text,.url.text.ACL.sql

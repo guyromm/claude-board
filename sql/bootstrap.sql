@@ -1457,7 +1457,7 @@ BEGIN
             audit := '[board] weekly audit of the ongoing tasks'' owner checks: run board task checks, and challenge rubber stamps (no numbers, the same text every time, ok while its health doc or threads say otherwise, NO VERDICT YET) with ONE message to that owner; escalate what stays broken';
         END IF;
     END IF;
-    RETURN concat_ws(E'\n', lines, slines, tlines, clines, olines, plines, audit);
+    RETURN concat_ws(E'\n', lines, slines, tlines, clines, olines, plines, audit, board.summary_due_line(me));
 END $$;
 
 CREATE OR REPLACE FUNCTION api.read(id bigint) RETURNS api."text/plain"
@@ -2214,6 +2214,7 @@ BEGIN
     IF s !~ '^[a-z0-9][a-z0-9-]{1,79}$' THEN
         RAISE EXCEPTION 'slug must be 2-80 chars of a-z, 0-9 and -, starting with a letter or digit (got "%")', doc_save.slug;
     END IF;
+    PERFORM board.summary_save_check(me, s);
     f := lower(coalesce(nullif(btrim(doc_save.format), ''),
              CASE WHEN doc_save.body ~* '(^|\n)#\+(title|begin_)' OR doc_save.body ~ '(^|\n)\*+ \S' THEN 'org' ELSE 'md' END));
     IF f NOT IN ('org', 'md') THEN RAISE EXCEPTION 'format must be org or md, not "%"', f; END IF;
@@ -4297,6 +4298,19 @@ ALTER TABLE board.policy DROP COLUMN IF EXISTS login_alerts_enabled;  -- login h
 ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS idle_nudge_every interval NOT NULL DEFAULT '90 minutes';
 ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS idle_nudge_every interval;
 
+-- AUTOMATIC CHAT SUMMARIES (guy 12-24, #65/37: board saved 55 in one day): who keeps its live summary (doc
+-- chat-summary-<handle>) up to date by itself, and how often; set on /summaries. NULL = the default, 'infinity' = off.
+-- The board prompts the agent when it is due (summary_due_line, in api.poll) and refuses other saves (summary_save_check).
+ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS summary_every interval NOT NULL DEFAULT 'infinity';
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'board' AND table_name = 'agent' AND column_name = 'summary_every') THEN
+        ALTER TABLE board.agent ADD COLUMN summary_every interval;
+        UPDATE board.agent SET summary_every = '12 hours' WHERE handle = 'board';
+    END IF;
+END $$;
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS summary_prompted_at timestamptz;  -- the last "summary is due" line
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS summary_asked_at timestamptz;     -- guy pressed "now" on /summaries
+
 CREATE OR REPLACE FUNCTION api.throttles() RETURNS json
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
 BEGIN
@@ -4305,6 +4319,7 @@ BEGIN
         'idle_nudge_every', (SELECT idle_nudge_every::text FROM board.policy),
         'pm_sweep_every',   (SELECT pm_sweep_every::text FROM board.policy),
         'summary_delay',    (SELECT summary_delay::text FROM board.policy),
+        'summary_every',    (SELECT summary_every::text FROM board.policy),
         'pm_notify_hourly', (SELECT pm_notify_hourly FROM board.policy),
         'auto_compact_k',   (SELECT auto_compact_k FROM board.policy),
         'agents', coalesce((SELECT json_object_agg(handle, idle_nudge_every::text) FROM board.agent
@@ -4319,6 +4334,9 @@ BEGIN
         WHEN 'idle_nudge_every' THEN UPDATE board.policy SET idle_nudge_every = value::interval;
         WHEN 'pm_sweep_every'   THEN UPDATE board.policy SET pm_sweep_every = value::interval;
         WHEN 'summary_delay'    THEN UPDATE board.policy SET summary_delay = value::interval;
+        WHEN 'summary_every'    THEN
+            IF value::interval < interval '1 hour' THEN RAISE EXCEPTION 'at most one automatic summary an hour'; END IF;
+            UPDATE board.policy SET summary_every = value::interval;
         WHEN 'pm_notify_hourly' THEN UPDATE board.policy SET pm_notify_hourly = value::integer;
         WHEN 'auto_compact_k'   THEN UPDATE board.policy SET auto_compact_k = value::integer;
         WHEN 'autotune'         THEN UPDATE board.policy SET autotune = value::boolean, tune_at = NULL;
@@ -4922,7 +4940,9 @@ DO $$ BEGIN
     ALTER TABLE board.agent ADD CONSTRAINT agent_summary_days_range CHECK (summary_days BETWEEN 1 AND 90);
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 CREATE OR REPLACE VIEW api.summary_settings AS
-SELECT a.handle, a.summary_days FROM board.agent a WHERE a.active;
+SELECT a.handle, a.summary_days, a.summary_every::text AS summary_every, d.updated_at AS live_saved_at
+FROM board.agent a LEFT JOIN board.doc d ON d.slug = 'chat-summary-' || a.handle
+WHERE a.active AND a.kind = 'agent';
 GRANT SELECT ON api.summary_settings TO board_agent, board_admin;
 
 CREATE OR REPLACE FUNCTION api.set_summary_days(handle text, days integer) RETURNS json
@@ -4945,6 +4965,74 @@ BEGIN
 END $$;
 REVOKE EXECUTE ON FUNCTION api.set_summary_days(text, integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION api.set_summary_days(text, integer) TO board_agent, board_admin;
+
+-- one agent's automatic summary: every = '' for the default, 'infinity' for off
+CREATE OR REPLACE FUNCTION api.set_agent_summary(handle text, every text) RETURNS void
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE v interval := nullif(trim(every), '')::interval;
+BEGIN
+    PERFORM board.require_admin();
+    IF v < interval '1 hour' THEN RAISE EXCEPTION 'at most one automatic summary an hour'; END IF;
+    UPDATE board.agent a SET summary_every = v WHERE a.handle = set_agent_summary.handle AND a.active AND a.kind = 'agent';
+    IF NOT FOUND THEN RAISE EXCEPTION 'no active agent "%"', set_agent_summary.handle; END IF;
+END $$;
+-- one update of the live summary now, whatever the schedule
+CREATE OR REPLACE FUNCTION api.summary_now(handle text) RETURNS void
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+BEGIN
+    PERFORM board.require_admin();
+    UPDATE board.agent a SET summary_asked_at = now() WHERE a.handle = summary_now.handle AND a.active AND a.kind = 'agent';
+    IF NOT FOUND THEN RAISE EXCEPTION 'no active agent "%"', summary_now.handle; END IF;
+END $$;
+REVOKE EXECUTE ON FUNCTION api.set_agent_summary(text, text), api.summary_now(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION api.set_agent_summary(text, text), api.summary_now(text) TO board_agent, board_admin;
+
+-- the watcher line for a due summary, or NULL. Due = guy asked for it, or the interval has passed since the last save and
+-- the last prompt AND something happened since (board: a message from guy in its chat; the others: model calls).
+CREATE OR REPLACE FUNCTION board.summary_due_line(me text) RETURNS text
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE a agent; ev interval; last timestamptz; asked boolean;
+BEGIN
+    SELECT * INTO a FROM agent x WHERE x.handle = me AND x.active AND x.kind = 'agent';
+    IF NOT FOUND THEN RETURN NULL; END IF;
+    asked := a.summary_asked_at IS NOT NULL AND a.summary_asked_at > coalesce(a.summary_prompted_at, '-infinity');
+    IF NOT asked THEN
+        ev := coalesce(a.summary_every, (SELECT summary_every FROM policy));
+        IF ev = 'infinity' THEN RETURN NULL; END IF;
+        SELECT greatest(a.summary_prompted_at, (SELECT d.updated_at FROM doc d WHERE d.slug = 'chat-summary-' || me)) INTO last;
+        IF last > now() - ev THEN RETURN NULL; END IF;
+        IF me = 'board' THEN
+            IF NOT EXISTS (SELECT 1 FROM claude_msg c WHERE c.direction = 'in' AND c.author = 'guy' AND c.ts > coalesce(last, '-infinity')) THEN RETURN NULL; END IF;
+        ELSIF NOT EXISTS (SELECT 1 FROM activity_minute m WHERE m.handle = me AND m.calls > 0 AND m.minute > coalesce(last, '-infinity')) THEN RETURN NULL;
+        END IF;
+    END IF;
+    UPDATE agent x SET summary_prompted_at = now() WHERE x.handle = me;
+    RETURN format('[board] your chat summary is due (%s) -- update doc chat-summary-%s ONCE with what changed in your chat with guy since its last version (nothing new for guy: skip it), in the shape of doc:chat-summary-board: board doc save chat-summary-%s -f FILE',
+                  CASE WHEN asked THEN 'guy asked for it now' ELSE 'schedule set by guy on /summaries' END, me, me);
+END $$;
+
+-- refuses a chat-summary save nobody asked for: the live doc needs a "due" line, a day's or week's doc guy's request (a
+-- message from a human naming the doc). Each prompt or request allows two saves (the summary and one correction).
+CREATE OR REPLACE FUNCTION board.summary_save_check(me text, slug text) RETURNS void
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE asked timestamptz; n integer; live boolean := slug = 'chat-summary-' || me;
+BEGIN
+    IF NOT live AND slug !~ ('^chat-summary-' || me || '-(\d{4}-\d{2}-\d{2}|\d{4}-w\d{2})$') THEN RETURN; END IF;
+    IF live THEN SELECT a.summary_prompted_at INTO asked FROM agent a WHERE a.handle = me;
+    ELSE
+        SELECT max(m.created_at) INTO asked FROM message m JOIN recipient r ON r.message_id = m.id AND r.handle = me
+          JOIN agent h ON h.handle = m.sender AND h.kind = 'human'
+         WHERE strpos(m.body, 'board doc save ' || slug || ' ') > 0;
+    END IF;
+    SELECT count(*) INTO n FROM (
+        SELECT v.saved_at AS at FROM doc_version v JOIN doc d ON d.id = v.doc_id WHERE d.slug = summary_save_check.slug
+        UNION ALL SELECT d.updated_at FROM doc d WHERE d.slug = summary_save_check.slug) x WHERE x.at > asked;
+    IF asked IS NULL OR n >= 2 THEN
+        RAISE EXCEPTION 'not saved: % is only updated when it is due or guy asks (guy 12-24: too many versions, wasted tokens). %',
+            slug, CASE WHEN live THEN 'Wait for the "[board] your chat summary is due" line. If guy asked you for it in your chat, ask guy to press "now" on https://board.webgma.co.il/summaries'
+                       ELSE 'guy requests a day or a week with the round arrow on https://board.webgma.co.il/summaries' END;
+    END IF;
+END $$;
 
 -- ---------------------------------------------------------------- GUESTS: row-level security (guy 12-20, #1165)
 -- FORCE: the api views and SECURITY DEFINER functions run as the table owner, who would bypass plain RLS. Every policy

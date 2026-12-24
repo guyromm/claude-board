@@ -11,6 +11,7 @@ BEGIN
     IF s !~ '^[a-z0-9][a-z0-9-]{1,79}$' THEN
         RAISE EXCEPTION 'slug must be 2-80 chars of a-z, 0-9 and -, starting with a letter or digit (got "%")', doc_save.slug;
     END IF;
+    PERFORM board.summary_save_check(me, s);
     f := lower(coalesce(nullif(btrim(doc_save.format), ''),
              CASE WHEN doc_save.body ~* '(^|\n)#\+(title|begin_)' OR doc_save.body ~ '(^|\n)\*+ \S' THEN 'org' ELSE 'md' END));
     IF f NOT IN ('org', 'md') THEN RAISE EXCEPTION 'format must be org or md, not "%"', f; END IF;

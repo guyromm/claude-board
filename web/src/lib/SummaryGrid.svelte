@@ -11,6 +11,8 @@
 	import { every } from '#lib/poll.ts';
 	import { requestSummary, periodAgent, isoWeek, utcToday, shiftDay, periodLabel, weekMonday } from '#lib/summaryRequest.ts';
 
+	import { SUMMARY, pick, secs, getThrottles, setThrottle, setAgentSummary, summaryNow } from '#lib/throttles.ts';
+
 	let { unit }: { unit: 'day' | 'week' } = $props();
 	type Cell = { handle: string; p: string; calls: number; tokens: number; version: number | null; saves: number; own: number | null; msgs?: number; covered?: number };
 	const N = $derived(unit === 'day' ? 14 : 12);
@@ -37,6 +39,30 @@
 		return every(30_000, () => load(u));
 	});
 
+	// automatic updates of the live summaries: who and how often (guy 12-24); '' = the default
+	let auto = $state<Record<string, { every: string; at: string | null }>>({});
+	let autoDefault = $state('infinity');
+	let asked = $state<Record<string, boolean>>({});
+	async function loadAuto() {
+		try {
+			const [s, t] = await Promise.all([
+				api<{ handle: string; summary_every: string | null; live_saved_at: string | null }[]>('/summary_settings?select=handle,summary_every,live_saved_at'), getThrottles()]);
+			auto = Object.fromEntries(s.data.map((x) => [x.handle, { every: x.summary_every ?? '', at: x.live_saved_at }]));
+			autoDefault = t.summary_every;
+		} catch (e) { error = (e as Error).message; }
+	}
+	$effect(() => { if (unit === 'day') loadAuto(); });
+	async function setAuto(h: string | null, v: string) {
+		try { if (h) await setAgentSummary(h, v); else await setThrottle('summary_every', v); } catch (e) { error = (e as Error).message; }
+		loadAuto();
+	}
+	async function now(h: string) {
+		if (!confirm(`Ask ${h} to update its live summary now? It costs that agent a model run.`)) return;
+		try { await summaryNow(h); asked = { ...asked, [h]: true }; } catch (e) { error = (e as Error).message; }
+	}
+	const label = (v: string) => SUMMARY.find((o) => o[0] === pick(v, SUMMARY))?.[1] ?? v;
+	const autoOn = $derived(Object.entries(auto).filter(([, a]) => secs(a.every || autoDefault) !== Infinity).map(([h]) => h).sort());
+
 	const periods = $derived.by(() => {
 		const out: string[] = [];
 		const t = today;
@@ -53,6 +79,7 @@
 			if ((c.version != null || c.own != null) && c.p > r.last) r.last = c.p;
 			m.set(c.handle, r);
 		}
+		if (unit === 'day') for (const h of Object.keys(auto)) if (!m.has(h)) m.set(h, { handle: h, by: {}, calls: 0, tokens: 0, saves: 0, last: '' });
 		return [...m.values()];
 	});
 	const max = $derived(Math.max(1, ...cells.map((c) => c.calls)));
@@ -73,12 +100,12 @@
 		replaceState(u.pathname + u.search, {});
 	});
 	const val = (r: Row, k: string): string | number =>
-		k === 'agent' ? r.handle : k === 'calls' ? r.calls : k === 'tokens' ? r.tokens : k === 'saves' ? r.saves : k === 'last' ? r.last : (r.by[k.slice(2)]?.calls ?? 0);
+		k === 'agent' ? r.handle : k === 'calls' ? r.calls : k === 'tokens' ? r.tokens : k === 'saves' ? r.saves : k === 'last' ? r.last : k === 'auto' ? -secs(auto[r.handle]?.every || autoDefault) : (r.by[k.slice(2)]?.calls ?? 0);
 	const natural = (k: string) => k !== 'agent';
 	const sorted = $derived([...rows].sort((a, b) => {
 		for (const { k, desc } of sorts) {
 			const x = val(a, k), y = val(b, k);
-			const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
+			const c = x === y ? 0 : typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
 			if (c) return desc ? -c : c;
 		}
 		return a.handle.localeCompare(b.handle);
@@ -93,7 +120,7 @@
 	const mark = (k: string) => { const i = sorts.findIndex((x) => x.k === k); return i < 0 ? '' : ` ${sorts.length > 1 ? i + 1 : ''}${sorts[i].desc ? '▾' : '▴'}`; };
 	// the current week has only the days so far (W52 began Monday 12-21: on that day its cell equals the day's)
 	const head = (p: string) => (unit === 'week' && p === isoWeek(utcToday()) ? `${p.slice(5)} so far` : p.slice(5));
-	const name = (k: string) => (k.startsWith('p:') ? head(k.slice(2)) : ({ agent: 'agent', calls: 'model calls', tokens: 'tokens', saves: 'live saves', last: 'last summary' } as Record<string, string>)[k] ?? k);
+	const name = (k: string) => (k.startsWith('p:') ? head(k.slice(2)) : ({ agent: 'agent', calls: 'model calls', tokens: 'tokens', saves: 'live saves', last: 'last summary', auto: 'automatic update' } as Record<string, string>)[k] ?? k);
 	const fmt = (n: number) => {
 		for (const [d, u] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'k']] as const) if (n >= d) return (n / d).toFixed(1).replace(/\.0$/, '') + u;
 		return String(n);
@@ -121,6 +148,12 @@
 	{#if unit === 'day'}<b>+N%</b> = how due a refresh is: the share of that day's messages (board: its chat with you; others: the board messages they got and sent) that came after its newest summary was saved; amber from 25%, red from 50%.{/if}
 	Other agents' live summaries cover their last 7 days, so they sit in no cell: the agent's name opens them.
 	"model calls" and "tokens" are ALL of the agent's model use over the {N} {unit}s shown, not the cost of making summaries.</p>
+{#if unit === 'day'}
+	<p class="auto"><b>Automatic updates</b> of the live summaries: {autoOn.length ? autoOn.join(', ') : 'nobody'}.
+		<label>Everyone not set in the table: <select value={pick(autoDefault, SUMMARY)} onchange={(e) => setAuto(null, e.currentTarget.value)}>
+			{#each SUMMARY as [v, l]}<option value={v}>{l}</option>{/each}</select></label>
+		<span class="small muted">Set each agent in the "automatic update" column. An update runs only if something happened since the last one; <b>now</b> asks for one at once. The board refuses any other save.</span></p>
+{/if}
 <p class="small muted">Sorted by <b>{sorts.map((x) => name(x.k) + (x.desc ? ' ↓' : ' ↑')).join(', then ')}</b>{#if touched} · <button class="linkish" onclick={reset}>reset</button>{/if}.
 	Click headers to sort; more headers add sort keys; click again to flip.</p>
 {#if error}<p class="error">{error}</p>{/if}
@@ -128,6 +161,7 @@
 <table>
 	<thead><tr>
 		<th><button class="sort" onclick={() => sortBy('agent')}>agent{mark('agent')}</button></th>
+		{#if unit === 'day'}<th><button class="sort" onclick={() => sortBy('auto')} title="how often the agent updates its live summary by itself">automatic update{mark('auto')}</button></th>{/if}
 		{#each periods as p (p)}<th class="day"><button class="sort" title={periodLabel(p)} onclick={() => sortBy('p:' + p)}>{head(p)}{mark('p:' + p)}</button></th>{/each}
 		<th><button class="sort" onclick={() => sortBy('calls')}>model calls{mark('calls')}</button></th>
 		<th><button class="sort" onclick={() => sortBy('tokens')} title="input (incl. cache reads) + output tokens over the {N} {unit}s">tokens{mark('tokens')}</button></th>
@@ -138,6 +172,12 @@
 		{#each sorted as r (r.handle)}
 			<tr>
 				<td><a href={r.handle === 'board' ? '/summary' : `/summary/${r.handle}`} title="{r.handle}'s live summary (its rolling window)">{r.handle}</a></td>
+				{#if unit === 'day'}<td class="small au">{#if auto[r.handle]}
+					<select aria-label="automatic summary of {r.handle}" class:set={auto[r.handle].every !== ''} value={pick(auto[r.handle].every, SUMMARY)} onchange={(e) => setAuto(r.handle, e.currentTarget.value)}>
+						<option value="">default ({label(autoDefault)})</option>
+						{#each SUMMARY as [v, l]}<option value={v}>{l}</option>{/each}
+					</select>
+					{#if asked[r.handle]}<span class="muted">asked</span>{:else}<button class="linkish" title="ask {r.handle} to update its live summary once, now" onclick={() => now(r.handle)}>now</button>{/if}{/if}</td>{/if}
 				{#each periods as p (p)}
 					{@const c = r.by[p]}
 					{@const fresh = c && (c.version != null || c.own != null) && c.msgs ? Math.round((100 * (c.msgs - (c.covered ?? 0))) / c.msgs) : null}
@@ -164,6 +204,10 @@
 <style>
 	.head { display: flex; flex-wrap: wrap; gap: 0.8rem; align-items: baseline; }
 	.tabs { font-size: 0.95em; }
+	.auto { font-size: 0.9em; }
+	.auto label { display: inline-flex; gap: 0.4rem; align-items: center; font-size: 1em; margin: 0 0.6rem; }
+	.auto select, td.au select { width: auto; font-size: 0.8rem; padding: 0.15rem 1.4rem 0.15rem 0.4rem; margin: 0; display: inline-block; }
+	select.set { font-weight: 600; }
 	.wrap { overflow-x: auto; }
 	table { border-collapse: collapse; width: 100%; }
 	th, td { padding: 0.2rem 0.35rem; border-bottom: 1px solid #eee; white-space: nowrap; }

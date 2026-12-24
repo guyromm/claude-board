@@ -189,7 +189,7 @@ BEGIN
             audit := '[board] weekly audit of the ongoing tasks'' owner checks: run board task checks, and challenge rubber stamps (no numbers, the same text every time, ok while its health doc or threads say otherwise, NO VERDICT YET) with ONE message to that owner; escalate what stays broken';
         END IF;
     END IF;
-    RETURN concat_ws(E'\n', lines, slines, tlines, clines, olines, plines, audit);
+    RETURN concat_ws(E'\n', lines, slines, tlines, clines, olines, plines, audit, board.summary_due_line(me));
 END $$;
 
 

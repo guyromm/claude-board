@@ -27,6 +27,7 @@ CREATE TABLE board.policy (
     tune_at timestamp with time zone,
     tune_gap numeric,
     tune_note text,
+    summary_every interval DEFAULT 'infinity'::interval NOT NULL,
     CONSTRAINT policy_singleton_check CHECK (singleton)
 );
 
