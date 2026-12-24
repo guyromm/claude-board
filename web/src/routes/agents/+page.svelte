@@ -138,6 +138,16 @@
 			refreshSoon();
 		} catch (e) { error = (e as Error).message; } finally { applying = false; }
 	}
+	// the other way round (guy 12-24): keep the model the agent runs and move its profile to the one with that canon;
+	// no profile has it = 'no profile', so nothing pulls the agent off its model
+	let canons = $state<{ name: string; canon: string | null }[] | null>(null);
+	$effect(() => { if (session.current?.is_admin && offCanon.length && !canons) api<{ name: string; canon: string | null }[]>('/rpc/model_profiles', { body: {} }).then((r) => (canons = r.data ?? []), (e) => (error = e.message)); });
+	const profileFor = (a: Agent) => canons?.find((p) => p.canon && p.canon === (a.claude_model ?? '').replace(/\[1m\]$/, ''))?.name ?? null;
+	async function keepModel(a: Agent) {
+		applying = true;
+		try { await api('/rpc/set_agent_profile', { body: { handle: a.handle, profile: profileFor(a), switch: false } }); await load(); }
+		catch (e) { error = (e as Error).message; } finally { applying = false; }
+	}
 	async function setProfile(a: Agent, profile: string) {
 		try { await api('/rpc/set_agent_profile', { body: { handle: a.handle, profile: profile || null } }); refreshSoon(); }
 		catch (e) { error = (e as Error).message; }
@@ -224,7 +234,8 @@
 					{#if session.current?.is_admin}<button disabled={applying} onclick={() => applyProfiles(g.agents.map((a) => a.handle))}>Switch these {g.agents.length}</button>{/if}</div>
 				{#each g.agents as a (a.handle)}
 					<div class="ocrow"><a href="#agent-{a.handle}">{a.handle}</a> <span class="dim">({a.model_profile})</span>
-						{#if session.current?.is_admin}{#if switched[a.handle]}<span class="dim">switch sent</span>{:else}<button disabled={applying} onclick={() => applyProfiles([a.handle])}>Switch</button>{/if}{/if}</div>
+						{#if session.current?.is_admin}{#if switched[a.handle]}<span class="dim">switch sent</span>{:else}<button disabled={applying} title="change the model: {a.handle} switches to {g.to}, its profile stays {a.model_profile}" onclick={() => applyProfiles([a.handle])}>Switch model to {g.to}</button>
+							{#if canons}<button disabled={applying} title="change the profile: {a.handle} keeps {g.from}" onclick={() => keepModel(a)}>{profileFor(a) ? `Switch profile to ${profileFor(a)}` : 'Remove profile'} (keep {g.from})</button>{/if}{/if}{/if}</div>
 				{/each}
 			</div>
 		{/each}
