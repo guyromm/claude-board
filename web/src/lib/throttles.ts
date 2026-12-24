@@ -5,7 +5,7 @@ export type Throttles = { idle_nudge_every: string; pm_sweep_every: string; summ
 export const EVERY = [['30 minutes', '30 min'], ['01:00:00', '1 h'], ['01:30:00', '1.5 h'], ['02:00:00', '2 h'], ['06:00:00', '6 h'], ['12:00:00', '12 h'], ['1 day', '24 h'], ['infinity', 'never']];
 export const COMPACT = [['0', 'off'], ['150', '150k'], ['200', '200k'], ['250', '250k'], ['300', '300k'], ['400', '400k']];
 // automatic chat summaries (guy 12-24), set on /summaries
-export const SUMMARY = [['infinity', 'off'], ['06:00:00', 'every 6 h'], ['12:00:00', 'every 12 h'], ['1 day', 'every day'], ['3 days', 'every 3 days'], ['7 days', 'every week']];
+export const SUMMARY = [['infinity', 'off'], ['01:00:00', 'every hour'], ['03:00:00', 'every 3 h'], ['06:00:00', 'every 6 h'], ['12:00:00', 'every 12 h'], ['1 day', 'every day'], ['3 days', 'every 3 days'], ['7 days', 'every week']];
 export const DELAY = [['00:01:00', '1 min'], ['00:10:00', '10 min'], ['00:30:00', '30 min'], ['01:00:00', '1 h']];
 
 // Postgres prints intervals as 01:00:00 / 1 day / 00:30:00: compare by seconds so any spelling matches an option
