@@ -63,7 +63,7 @@ async function tick() {
 //   {"digest": false, "items": [{"kind","ref","title","human","urgency","url","at"}]}
 // Urgencies listed in NEEDS_YOU_DIGEST (e.g. "whenever") are held and handed over together once a day at
 // NEEDS_YOU_DIGEST_HOUR (UTC, default 6) with "digest": true. Exit 0 = delivered; a failure is retried every
-// 10 minutes, 5 times. Items older than a day when first seen (hook just enabled, or off for a while) are skipped.
+// 10 minutes, 5 times; a rate limit (429 with "retry_after") is waited out instead and never drops the item. Items older than a day when first seen (hook just enabled, or off for a while) are skipped.
 const HOOK = process.env.NEEDS_YOU_HOOK || '';
 const DIGEST = new Set((process.env.NEEDS_YOU_DIGEST || '').split(',').map((x) => x.trim()).filter(Boolean));
 const DIGEST_HOUR = Number(process.env.NEEDS_YOU_DIGEST_HOUR ?? 6);
@@ -98,13 +98,25 @@ async function markHook(keys, { digest = false, ok = true, error = null, externa
 		[keys, digest, ok, error, external]);
 }
 
+// seconds to wait if the hook failed on a rate limit (its error holds a 429 and the gateway's "retry_after"), else 0
+function retryAfter(err) {
+	const m = /\b429\b/.test(err || '') && /"retry_after":\s*(\d+)/.exec(err);
+	return m ? Math.min(Math.max(Number(m[1]), 60), 3600) + 5 : 0;
+}
+
 async function deliver(rows, digest) {
 	const keys = rows.map((r) => r.key);
 	const f = hookFails.get(keys.join(' '));
 	if (f && Date.now() < f.next) return;
 	const res = await runHook({ digest, items: rows.map(item) });
 	if (res.ok) { hookFails.delete(keys.join(' ')); await markHook(keys, { digest, external: externalId(res.out) }); }
-	else {
+	else if (retryAfter(res.err)) {
+		// the channel's own rate limit: wait as long as it says, without using up a try (12-24: an alert was dropped after
+		// five tries inside one full day's limit, #65)
+		const wait = retryAfter(res.err);
+		console.error(new Date().toISOString(), `needs-you hook rate-limited, next try in ${wait}s`, keys.join(' '));
+		hookFails.set(keys.join(' '), { n: f?.n ?? 0, next: Date.now() + wait * 1e3 });
+	} else {
 		const n = (f?.n ?? 0) + 1;
 		console.error(new Date().toISOString(), `needs-you hook failed (${n}/5)`, keys.join(' '), res.err);
 		if (n >= 5) { hookFails.delete(keys.join(' ')); await markHook(keys, { digest, ok: false, error: res.err }); }
@@ -116,7 +128,7 @@ async function hookTick() {
 	if (!HOOK) return;
 	const { rows } = await db.query('SELECT * FROM board.needs_you_due()');
 	if (!rows.length) return;
-	const stale = rows.filter((r) => new Date(r.at) < new Date(Date.now() - 86400e3));
+	const stale = rows.filter((r) => new Date(r.at) < new Date(Date.now() - 86400e3) && !hookFails.has(r.key));
 	if (stale.length) await markHook(stale.map((r) => r.key), { ok: false, error: 'skipped: older than a day when first seen' });
 	const fresh = rows.filter((r) => !stale.includes(r));
 	for (const r of fresh.filter((r) => !DIGEST.has(r.urgency))) await deliver([r], false);
