@@ -55,7 +55,7 @@
 			api<{ id: number; human_level: number }[]>('/tasks?select=id,human_level&needs_human=is.true&status=not.in.(done,cancelled)')
 				.then((r) => { counts.t = r.data.length; tasksLevel = r.data.some((t) => t.human_level === 1) ? 'red' : r.data.some((t) => t.human_level === 2) ? 'yellow' : 'green'; })
 				.catch(() => {});
-			api<{ id: number }[]>('/reviews?select=id&status=eq.open').then((r) => (counts.r = r.data.length)).catch(() => {});
+			api('/reviews?select=id&status=eq.open&limit=0', { count: true }).then((r) => (counts.r = r.total ?? 0)).catch(() => {});
 			api<Tune[]>('/autotune').then((r) => (tune = r.data[0] ?? null)).catch(() => {});
 			// weekly quota used, the subscription with the worst pace first (guy 12-14, #897)
 			api<Usage[]>('/claude_usage_lst?select=weekly_pct,projected_pct,level,subscription&order=projected_pct.desc.nullslast&limit=1')
