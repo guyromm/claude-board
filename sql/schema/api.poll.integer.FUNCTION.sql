@@ -37,6 +37,17 @@ BEGIN
         ON CONFLICT (thread_id) DO UPDATE SET status = 'closed', summary = EXCLUDED.summary,
                summarized_through = EXCLUDED.summarized_through, summarized_at = now(), summarized_by = EXCLUDED.summarized_by
          WHERE coalesce(s.summarized_through, 0) < EXCLUDED.summarized_through;
+        -- likewise guy's requests for a day's or week's chat summary (the round arrow on /summaries): the answer is a doc,
+        -- so a thread with nothing but the request needs no summary (guy 12-24: wasted tokens)
+        INSERT INTO board.thread_summary AS s (thread_id, status, summary, summarized_through, summarized_at, summarized_by)
+        SELECT m.thread_id, 'closed', left('Request for a chat summary; the agent answers by saving the doc: ' || r.subject, 2000), max(m.id), now(), me
+          FROM board.message m JOIN board.message r ON r.id = m.thread_id JOIN board.agent h ON h.handle = r.sender AND h.kind = 'human'
+         WHERE r.subject LIKE 'Your chat summary for %, please%' AND r.created_at > now() - interval '7 days'
+         GROUP BY m.thread_id, r.subject
+        HAVING count(*) = 1
+        ON CONFLICT (thread_id) DO UPDATE SET status = 'closed', summary = EXCLUDED.summary,
+               summarized_through = EXCLUDED.summarized_through, summarized_at = now(), summarized_by = EXCLUDED.summarized_by
+         WHERE coalesce(s.summarized_through, 0) < EXCLUDED.summarized_through;
         WITH latest AS (
             SELECT m.thread_id, max(m.id) AS last_id FROM board.message m
             WHERE m.sender <> me GROUP BY m.thread_id

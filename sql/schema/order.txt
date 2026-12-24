@@ -656,7 +656,9 @@ board.FUNCTION.review_url.id.bigint.ACL.sql
 board.FUNCTION.schedule_notifications.msg.bigint.ACL.sql
 board.FUNCTION.sign_jwt.claims.json.ACL.sql
 board.FUNCTION.split_list.s.text.ACL.sql
+board.FUNCTION.summary_due_line.me.text.ACL.sql
 board.FUNCTION.summary_inputs.t0.timestamp.with.time.zone,.t1.timestamp.with.time.zone.ACL.sql
+board.FUNCTION.summary_save_check.me.text,.slug.text.ACL.sql
 board.FUNCTION.task_can_edit.t.bigint,.me.text.ACL.sql
 board.FUNCTION.task_dep_release.ACL.sql
 board.FUNCTION.task_human_answered.t.bigint.ACL.sql
