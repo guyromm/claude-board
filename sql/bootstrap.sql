@@ -5081,27 +5081,35 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'no active agent "%"', set_agent_summary_pct.handle; END IF;
 END $$;
 
--- when the agent's summary was last saved or prompted: its live doc, or the day docs of today and yesterday
+-- when the agent's summary was last saved or prompted. Only docs its page shows count (guy 12-24: classifier's 13:31Z save of its
+-- rolling doc, which no page shows, held its due update back): the live doc of an agent with a one-day window (board), else the
+-- day docs of today and yesterday; a prompt counts when it named its doc.
 CREATE OR REPLACE FUNCTION board.summary_last(h text) RETURNS timestamptz
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
-    SELECT greatest((SELECT a.summary_prompted_at FROM agent a WHERE a.handle = h),
-        (SELECT max(d.updated_at) FROM doc d WHERE d.slug IN ('chat-summary-' || h,
+    SELECT greatest((SELECT a.summary_prompted_at FROM agent a WHERE a.handle = h AND a.summary_prompted_slug IS NOT NULL),
+        (SELECT max(d.updated_at) FROM doc d WHERE d.slug IN (
+            (SELECT 'chat-summary-' || h FROM agent a WHERE a.handle = h AND a.summary_days = 1),
             'chat-summary-' || h || '-' || to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD'),
             'chat-summary-' || h || '-' || to_char(now() AT TIME ZONE 'UTC' - interval '1 day', 'YYYY-MM-DD'))))
 $$;
 
--- how much is new since the summary was last saved or prompted: messages of the last 24 h (board: its chat with guy, both
--- directions; the others: the board messages they got and sent, as on /summaries), and those that came after it
+-- how much is new: the messages of today (UTC; board: its chat with guy, both directions; the others: the board messages they got
+-- and sent) and those after today's newest summary: the same number as the +N% in today's cell on /summaries (guy 12-24: the page
+-- said +38% while this one, over 24 h, said 18%). An agent prompted for today that had nothing new for guy counts from that prompt.
 CREATE OR REPLACE FUNCTION board.summary_new(h text, OUT total integer, OUT fresh integer)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
-DECLARE t timestamptz; t0 timestamptz := now() - interval '24 hours';
+DECLARE t timestamptz; t0 timestamptz := date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'; today text; a agent;
 BEGIN
-    t := coalesce(board.summary_last(h), '-infinity');
+    SELECT * INTO a FROM agent x WHERE x.handle = h;
+    today := 'chat-summary-' || h || '-' || to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD');
+    SELECT greatest(max(d.updated_at), CASE WHEN a.summary_prompted_slug IN (today, CASE WHEN a.summary_days = 1 THEN 'chat-summary-' || h END) THEN a.summary_prompted_at END)
+      INTO t FROM doc d WHERE d.slug IN (today, CASE WHEN a.summary_days = 1 THEN 'chat-summary-' || h END);
+    t := coalesce(t, '-infinity');
     IF h = 'board' THEN
-        SELECT count(*), count(*) FILTER (WHERE c.ts > t) INTO total, fresh FROM claude_msg c WHERE c.direction IN ('in', 'out') AND c.ts > t0;
+        SELECT count(*), count(*) FILTER (WHERE c.ts > t) INTO total, fresh FROM claude_msg c WHERE c.direction IN ('in', 'out') AND c.ts >= t0;
     ELSE
         SELECT count(*), count(*) FILTER (WHERE m.created_at > t) INTO total, fresh FROM message m
-         WHERE m.created_at > t0 AND (m.sender = h OR EXISTS (SELECT 1 FROM recipient r WHERE r.message_id = m.id AND r.handle = h));
+         WHERE m.created_at >= t0 AND (m.sender = h OR EXISTS (SELECT 1 FROM recipient r WHERE r.message_id = m.id AND r.handle = h));
     END IF;
 END $$;
 CREATE OR REPLACE FUNCTION api.summary_new() RETURNS TABLE (handle text, total integer, fresh integer)
@@ -5115,7 +5123,7 @@ GRANT EXECUTE ON FUNCTION api.set_agent_summary_pct(text, text), api.summary_new
 
 -- the watcher line for a due summary, or NULL. Due = guy asked for it; or the interval has passed since the last save and
 -- the last prompt AND something happened since (board: a message from guy in its chat; the others: model calls); or the new
--- share has reached the threshold, with at least 5 new messages and an hour since the last one.
+-- share of today's messages has reached the threshold, with at least 10 new ones and an hour since the last update.
 -- WHICH DOC (guy 12-24: the pages show days, a rolling live doc is never seen): an agent whose window is one day (board)
 -- updates its live doc; every other one the doc of the UTC day. The first update after midnight completes the day before
 -- when the agent worked after its last summary of that day; "now" always means today.
@@ -5140,8 +5148,8 @@ BEGIN
         END IF;
         IF why IS NULL AND pct > 0 THEN
             SELECT * INTO n FROM board.summary_new(me);
-            IF n.fresh >= 5 AND 100 * n.fresh >= pct * n.total THEN
-                why := format('%s%% of the last day''s messages are new, guy''s threshold is %s%%', 100 * n.fresh / n.total, pct);
+            IF n.fresh >= 10 AND 100 * n.fresh >= pct * n.total THEN
+                why := format('%s%% of today''s messages are new, guy''s threshold is %s%%', 100 * n.fresh / n.total, pct);
             END IF;
         END IF;
         IF why IS NULL THEN RETURN NULL; END IF;

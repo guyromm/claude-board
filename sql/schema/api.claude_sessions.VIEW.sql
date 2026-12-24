@@ -14,8 +14,7 @@ CREATE OR REPLACE VIEW api.claude_sessions AS
     messages,
     user_agent
    FROM board.claude_session
-  WHERE board.is_admin()
-  WITH LOCAL CHECK OPTION;
+  WHERE board.is_admin();
 
 
 --

@@ -145,7 +145,7 @@
 			or when <select aria-label="threshold of new messages for everyone not set" value={rules.pct} onchange={(e) => setDefault('summary_pct', e.currentTarget.value)}>
 			{#each SUMMARY_PCT as [v, l]}<option value={v}>{l}</option>{/each}</select></label>
 		<span class="small muted">Two triggers per agent, whichever comes first: a timer ("automatic update") and a share of new messages ("when new").
-			<b>new now</b> = how much of the last 24 hours' messages came after its last summary (board: its chat with you; others: the board messages they got and sent).
+			<b>new now</b> = the same number as +N% in today's column. It triggers an update from 10 new messages on, at most once an hour; an agent that was asked and had nothing new for you counts from there.
 			The share trigger needs at least 5 new messages and an hour since the last update. A timer runs only if something happened. Shortly after midnight UTC an update first completes the day before. <b>now</b> asks for one of today at once; the board refuses any other save.</span></p>
 {/if}
 <p class="small muted">Sorted by <b>{sorts.map((x) => name(x.k) + (x.desc ? ' ↓' : ' ↑')).join(', then ')}</b>{#if touched} · <button class="linkish" onclick={reset}>reset</button>{/if}.
@@ -156,8 +156,8 @@
 	<thead><tr>
 		<th><button class="sort" onclick={() => sortBy('agent')}>agent{mark('agent')}</button></th>
 		{#if unit === 'day'}<th><button class="sort" onclick={() => sortBy('auto')} title="how often the agent updates its summary of the day by itself">automatic update{mark('auto')}</button></th>
-		<th><button class="sort" onclick={() => sortBy('pct')} title="also update when this share of the last 24 hours' messages is new">when new{mark('pct')}</button></th>
-		<th><button class="sort" onclick={() => sortBy('new')} title="share of the last 24 hours' messages that came after its last summary">new now{mark('new')}</button></th>{/if}
+		<th><button class="sort" onclick={() => sortBy('pct')} title="also update when this share of today's messages is new">when new{mark('pct')}</button></th>
+		<th><button class="sort" onclick={() => sortBy('new')} title="share of today's messages that came after today's newest summary">new now{mark('new')}</button></th>{/if}
 		{#each periods as p (p)}<th class="day"><button class="sort" title={periodLabel(p)} onclick={() => sortBy('p:' + p)}>{head(p)}{mark('p:' + p)}</button></th>{/each}
 		<th><button class="sort" onclick={() => sortBy('calls')}>model calls{mark('calls')}</button></th>
 		<th><button class="sort" onclick={() => sortBy('tokens')} title="input (incl. cache reads) + output tokens over the {N} {unit}s">tokens{mark('tokens')}</button></th>
@@ -174,7 +174,7 @@
 				<td class="num small" class:hit={pctOf(r.handle) > 0 && share(r.handle) >= pctOf(r.handle)} title="{auto[r.handle]?.fresh ?? 0} of {auto[r.handle]?.total ?? 0} messages">{auto[r.handle]?.total ? share(r.handle) + '%' : ''}</td>{/if}
 				{#each periods as p (p)}
 					{@const c = r.by[p]}
-					{@const fresh = c && (c.version != null || c.own != null) && c.msgs ? Math.round((100 * (c.msgs - (c.covered ?? 0))) / c.msgs) : null}
+					{@const fresh = c && (c.version != null || c.own != null) && c.msgs ? Math.floor((100 * (c.msgs - (c.covered ?? 0))) / c.msgs) : null}
 					<td class="cell" style:background={bg(c)} title="{r.handle} {periodLabel(p)}: {c ? c.calls + ' calls, ' + fmt(c.tokens) + ' tokens' : 'no activity'}{c?.version != null ? `, ${c.saves} save(s), last v${c.version}` : ''}">
 						{#if c?.version != null}<a href="/summary/{r.handle}/v/{c.version}">v{c.version}<span class="n">{fmt(c.calls)}</span></a>
 						{:else if c && c.calls}<span class="n" class:muted={c.own == null}>{fmt(c.calls)}</span>{/if}
