@@ -28,7 +28,9 @@ CREATE TABLE board.policy (
     tune_gap numeric,
     tune_note text,
     summary_every interval DEFAULT 'infinity'::interval NOT NULL,
-    CONSTRAINT policy_singleton_check CHECK (singleton)
+    summary_pct integer DEFAULT 0 NOT NULL,
+    CONSTRAINT policy_singleton_check CHECK (singleton),
+    CONSTRAINT policy_summary_pct_check CHECK (((summary_pct >= 0) AND (summary_pct <= 100)))
 );
 
 

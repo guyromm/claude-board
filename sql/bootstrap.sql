@@ -4322,6 +4322,10 @@ DO $$ BEGIN
         UPDATE board.agent SET summary_every = '12 hours' WHERE handle = 'board';
     END IF;
 END $$;
+-- ... and, besides the timer, when enough is new (guy 12-24): % of the last 24 h's messages that came after the last save
+-- (board.summary_new); 0 = off, agent NULL = the default
+ALTER TABLE board.policy ADD COLUMN IF NOT EXISTS summary_pct integer NOT NULL DEFAULT 0 CHECK (summary_pct BETWEEN 0 AND 100);
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS summary_pct integer CHECK (summary_pct BETWEEN 0 AND 100);
 ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS summary_prompted_at timestamptz;  -- the last "summary is due" line
 ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS summary_asked_at timestamptz;     -- guy pressed "now" on /summaries
 
@@ -4334,6 +4338,7 @@ BEGIN
         'pm_sweep_every',   (SELECT pm_sweep_every::text FROM board.policy),
         'summary_delay',    (SELECT summary_delay::text FROM board.policy),
         'summary_every',    (SELECT summary_every::text FROM board.policy),
+        'summary_pct',      (SELECT summary_pct FROM board.policy),
         'pm_notify_hourly', (SELECT pm_notify_hourly FROM board.policy),
         'auto_compact_k',   (SELECT auto_compact_k FROM board.policy),
         'agents', coalesce((SELECT json_object_agg(handle, idle_nudge_every::text) FROM board.agent
@@ -4351,6 +4356,7 @@ BEGIN
         WHEN 'summary_every'    THEN
             IF value::interval < interval '1 hour' THEN RAISE EXCEPTION 'at most one automatic summary an hour'; END IF;
             UPDATE board.policy SET summary_every = value::interval;
+        WHEN 'summary_pct'      THEN UPDATE board.policy SET summary_pct = value::integer;
         WHEN 'pm_notify_hourly' THEN UPDATE board.policy SET pm_notify_hourly = value::integer;
         WHEN 'auto_compact_k'   THEN UPDATE board.policy SET auto_compact_k = value::integer;
         WHEN 'autotune'         THEN UPDATE board.policy SET autotune = value::boolean, tune_at = NULL;
@@ -4954,7 +4960,7 @@ DO $$ BEGIN
     ALTER TABLE board.agent ADD CONSTRAINT agent_summary_days_range CHECK (summary_days BETWEEN 1 AND 90);
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 CREATE OR REPLACE VIEW api.summary_settings AS
-SELECT a.handle, a.summary_days, a.summary_every::text AS summary_every, d.updated_at AS live_saved_at
+SELECT a.handle, a.summary_days, a.summary_every::text AS summary_every, d.updated_at AS live_saved_at, a.summary_pct
 FROM board.agent a LEFT JOIN board.doc d ON d.slug = 'chat-summary-' || a.handle
 WHERE a.active AND a.kind = 'agent';
 GRANT SELECT ON api.summary_settings TO board_agent, board_admin;
@@ -5001,28 +5007,72 @@ END $$;
 REVOKE EXECUTE ON FUNCTION api.set_agent_summary(text, text), api.summary_now(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION api.set_agent_summary(text, text), api.summary_now(text) TO board_agent, board_admin;
 
--- the watcher line for a due summary, or NULL. Due = guy asked for it, or the interval has passed since the last save and
--- the last prompt AND something happened since (board: a message from guy in its chat; the others: model calls).
+CREATE OR REPLACE FUNCTION api.set_agent_summary_pct(handle text, pct text) RETURNS void
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+BEGIN
+    PERFORM board.require_admin();
+    UPDATE board.agent a SET summary_pct = nullif(trim(set_agent_summary_pct.pct), '')::integer
+     WHERE a.handle = set_agent_summary_pct.handle AND a.active AND a.kind = 'agent';
+    IF NOT FOUND THEN RAISE EXCEPTION 'no active agent "%"', set_agent_summary_pct.handle; END IF;
+END $$;
+
+-- how much is new since the live summary was last saved or prompted: messages of the last 24 h (board: its chat with guy, both
+-- directions; the others: the board messages they got and sent, as on /summaries), and those that came after it
+CREATE OR REPLACE FUNCTION board.summary_new(h text, OUT total integer, OUT fresh integer)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE t timestamptz; t0 timestamptz := now() - interval '24 hours';
+BEGIN
+    SELECT greatest(a.summary_prompted_at, d.updated_at) INTO t
+      FROM agent a LEFT JOIN doc d ON d.slug = 'chat-summary-' || a.handle WHERE a.handle = h;
+    t := coalesce(t, '-infinity');
+    IF h = 'board' THEN
+        SELECT count(*), count(*) FILTER (WHERE c.ts > t) INTO total, fresh FROM claude_msg c WHERE c.direction IN ('in', 'out') AND c.ts > t0;
+    ELSE
+        SELECT count(*), count(*) FILTER (WHERE m.created_at > t) INTO total, fresh FROM message m
+         WHERE m.created_at > t0 AND (m.sender = h OR EXISTS (SELECT 1 FROM recipient r WHERE r.message_id = m.id AND r.handle = h));
+    END IF;
+END $$;
+CREATE OR REPLACE FUNCTION api.summary_new() RETURNS TABLE (handle text, total integer, fresh integer)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+BEGIN
+    PERFORM board.require_admin();
+    RETURN QUERY SELECT a.handle, n.total, n.fresh FROM agent a, LATERAL board.summary_new(a.handle) n WHERE a.active AND a.kind = 'agent';
+END $$;
+REVOKE EXECUTE ON FUNCTION api.set_agent_summary_pct(text, text), api.summary_new() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION api.set_agent_summary_pct(text, text), api.summary_new() TO board_agent, board_admin;
+
+-- the watcher line for a due summary, or NULL. Due = guy asked for it; or the interval has passed since the last save and
+-- the last prompt AND something happened since (board: a message from guy in its chat; the others: model calls); or the new
+-- share has reached the threshold, with at least 5 new messages and an hour since the last one.
 CREATE OR REPLACE FUNCTION board.summary_due_line(me text) RETURNS text
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
-DECLARE a agent; ev interval; last timestamptz; asked boolean;
+DECLARE a agent; ev interval; pct integer; last timestamptz; why text; n record;
 BEGIN
     SELECT * INTO a FROM agent x WHERE x.handle = me AND x.active AND x.kind = 'agent';
     IF NOT FOUND THEN RETURN NULL; END IF;
-    asked := a.summary_asked_at IS NOT NULL AND a.summary_asked_at > coalesce(a.summary_prompted_at, '-infinity');
-    IF NOT asked THEN
-        ev := coalesce(a.summary_every, (SELECT summary_every FROM policy));
-        IF ev = 'infinity' THEN RETURN NULL; END IF;
-        SELECT greatest(a.summary_prompted_at, (SELECT d.updated_at FROM doc d WHERE d.slug = 'chat-summary-' || me)) INTO last;
-        IF last > now() - ev THEN RETURN NULL; END IF;
-        IF me = 'board' THEN
-            IF NOT EXISTS (SELECT 1 FROM claude_msg c WHERE c.direction = 'in' AND c.author = 'guy' AND c.ts > coalesce(last, '-infinity')) THEN RETURN NULL; END IF;
-        ELSIF NOT EXISTS (SELECT 1 FROM activity_minute m WHERE m.handle = me AND m.calls > 0 AND m.minute > coalesce(last, '-infinity')) THEN RETURN NULL;
+    IF a.summary_asked_at > coalesce(a.summary_prompted_at, '-infinity') THEN why := 'guy asked for it now';
+    ELSE
+        SELECT coalesce(a.summary_every, p.summary_every), coalesce(a.summary_pct, p.summary_pct) INTO ev, pct FROM policy p;
+        IF ev = 'infinity' AND pct = 0 THEN RETURN NULL; END IF;
+        SELECT coalesce(greatest(a.summary_prompted_at, (SELECT d.updated_at FROM doc d WHERE d.slug = 'chat-summary-' || me)), '-infinity') INTO last;
+        IF last > now() - interval '1 hour' THEN RETURN NULL; END IF;
+        IF ev <> 'infinity' AND last <= now() - ev THEN
+            IF me = 'board' THEN
+                IF EXISTS (SELECT 1 FROM claude_msg c WHERE c.direction = 'in' AND c.author = 'guy' AND c.ts > last) THEN why := 'timer set by guy on /summaries'; END IF;
+            ELSIF EXISTS (SELECT 1 FROM activity_minute m WHERE m.handle = me AND m.calls > 0 AND m.minute > last) THEN why := 'timer set by guy on /summaries';
+            END IF;
         END IF;
+        IF why IS NULL AND pct > 0 THEN
+            SELECT * INTO n FROM board.summary_new(me);
+            IF n.fresh >= 5 AND 100 * n.fresh >= pct * n.total THEN
+                why := format('%s%% of the last day''s messages are new, guy''s threshold is %s%%', 100 * n.fresh / n.total, pct);
+            END IF;
+        END IF;
+        IF why IS NULL THEN RETURN NULL; END IF;
     END IF;
     UPDATE agent x SET summary_prompted_at = now() WHERE x.handle = me;
     RETURN format('[board] your chat summary is due (%s) -- update doc chat-summary-%s ONCE with what changed in your chat with guy since its last version (nothing new for guy: skip it), in the shape of doc:chat-summary-board: board doc save chat-summary-%s -f FILE',
-                  CASE WHEN asked THEN 'guy asked for it now' ELSE 'schedule set by guy on /summaries' END, me, me);
+                  why, me, me);
 END $$;
 
 -- refuses a chat-summary save nobody asked for: the live doc needs a "due" line, a day's or week's doc guy's request (a

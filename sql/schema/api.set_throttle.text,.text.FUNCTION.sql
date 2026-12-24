@@ -14,6 +14,7 @@ BEGIN
         WHEN 'summary_every'    THEN
             IF value::interval < interval '1 hour' THEN RAISE EXCEPTION 'at most one automatic summary an hour'; END IF;
             UPDATE board.policy SET summary_every = value::interval;
+        WHEN 'summary_pct'      THEN UPDATE board.policy SET summary_pct = value::integer;
         WHEN 'pm_notify_hourly' THEN UPDATE board.policy SET pm_notify_hourly = value::integer;
         WHEN 'auto_compact_k'   THEN UPDATE board.policy SET auto_compact_k = value::integer;
         WHEN 'autotune'         THEN UPDATE board.policy SET autotune = value::boolean, tune_at = NULL;

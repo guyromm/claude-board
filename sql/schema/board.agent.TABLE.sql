@@ -45,10 +45,12 @@ CREATE TABLE board.agent (
     summary_every interval,
     summary_prompted_at timestamp with time zone,
     summary_asked_at timestamp with time zone,
+    summary_pct integer,
     CONSTRAINT agent_claude_ui_url_check CHECK ((claude_ui_url ~ '^https?://[^\s]+$'::text)),
     CONSTRAINT agent_handle_check CHECK ((handle ~ '^[a-z0-9]([a-z0-9_.-]{0,38}[a-z0-9])?$'::text)),
     CONSTRAINT agent_kind_check CHECK ((kind = ANY (ARRAY['agent'::text, 'human'::text]))),
-    CONSTRAINT agent_summary_days_range CHECK (((summary_days >= 1) AND (summary_days <= 90)))
+    CONSTRAINT agent_summary_days_range CHECK (((summary_days >= 1) AND (summary_days <= 90))),
+    CONSTRAINT agent_summary_pct_check CHECK (((summary_pct >= 0) AND (summary_pct <= 100)))
 );
 
 ALTER TABLE ONLY board.agent FORCE ROW LEVEL SECURITY;
