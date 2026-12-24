@@ -5,11 +5,12 @@
 	// group's open reviews in succession (the batch page has "Approve all"). Fields and their order live in the URL (?by=repo,pre).
 	import { api, ago, fmtTime } from '#lib/api.svelte.ts';
 	import { primary, type GR } from '#lib/reviewGraph.ts';
-	import { FACT_HELP, RISK_HELP, factTitle } from '#lib/reviewFacts.ts';
+	import { FACT_HELP, RISK_HELP, factTitle, holds, HOLDS, HOLDS_HELP } from '#lib/reviewFacts.ts';
+	import ReviewHolds from '#lib/ReviewHolds.svelte';
 	import AggList from '#lib/AggList.svelte';
 
 	type Row = GR & { agent: string; adds: number; dels: number; files: number; open_comments: number; updated_at: string; repo_name: string;
-		facts?: string[] | null; risk?: string | null; superseded_by?: number[] | null; superseded_share?: number | null };
+		facts?: string[] | null; risk?: string | null; superseded_by?: number[] | null; superseded_share?: number | null; missing_at?: string[] | null; waiting_tasks?: string[] | null };
 	type P = { verdict: string; note: string; stale: boolean };
 	type S0 = { k: string; desc: boolean };
 	let { rows, pre, by = $bindable(), gsort = $bindable([]) }: { rows: Row[]; pre: Record<number, P>; by: string[]; gsort?: S0[] } = $props();
@@ -44,6 +45,7 @@
 		{ key: 'agent', label: 'agent', get: (r) => r.agent, show: (v) => String(v) },
 		{ key: 'status', label: 'status', get: (r) => statusOrder.indexOf(r.status), show: (v) => statusOrder[Number(v)] ?? '?' },
 		{ key: 'deploy', label: 'deploy', get: (r) => deployOrder.indexOf(r.deploy_state), show: (v) => deployOrder[Number(v)] ?? '?' },
+		{ key: 'holds', label: 'holds up', get: holds, show: (v) => HOLDS[Number(v)] ?? '?' },
 		{ key: 'risk', label: 'risk', get: riskOf, show: (v) => RISK[Number(v)] ?? '(not classified)' },
 		{ key: 'sup', label: 'superseded', get: supOf, show: (v) => SUP[Number(v)] },
 		{ key: 'kind', label: 'main kind', get: kindOf, show: (v) => KINDS[Number(v)] ?? '(none)' },
@@ -63,7 +65,7 @@
 	const aggRepos = (rs: Row[]) => [...new Set(rs.map((r) => r.repo_name))].sort();
 	// hover legend for a group value (guy 12-15): facts, main kind, risk
 	const vtitle = (k: string, v: string | number) => k === 'kind' ? (KINDS[Number(v)] ? factTitle(KINDS[Number(v)]) : '')
-		: k.startsWith('x:') ? factTitle(k.slice(2)) : k === 'risk' ? RISK_HELP[RISK[Number(v)]] ?? '' : '';
+		: k === 'holds' ? HOLDS_HELP[Number(v)] ?? '' : k.startsWith('x:') ? factTitle(k.slice(2)) : k === 'risk' ? RISK_HELP[RISK[Number(v)]] ?? '' : '';
 	const fields = $derived(by.map((k) => FIELDS.find((f) => f.key === k)).filter((f): f is F => !!f));
 	// grouping by task shows the task's title in its own column right after the id (guy 12-12, #836)
 	let titles = $state<Record<string, string>>({});
@@ -221,7 +223,7 @@
 				{#each g.rs as r (r.id)}
 					<tr class="sub">
 						<td class="title" colspan={Math.max(fields.length + (hasTask ? 1 : 0), 1)}><a href="/reviews/{r.id}">!{r.id}</a> <a href="/reviews/{r.id}">{r.title}</a>
-							<span class="badge s-{r.status}">{r.status}</span>
+							<span class="badge s-{r.status}">{r.status}</span> <ReviewHolds {r} />
 							{#if pre[r.id]}<a class="badge pv-{pre[r.id].verdict}" class:stale={pre[r.id].stale} href="/reviews/{r.id}#prereview" title={pre[r.id].note}>{pre[r.id].verdict}{pre[r.id].stale ? ' ⟳' : ''}</a>{/if}
 							<span class="muted small">{r.repo_name} · {r.agent}{#if primary(r)} · <a href="/tasks/{primary(r)}">#{primary(r)}</a>{/if}</span></td>
 						{#if !by.includes('task')}<td class="small">{#if primary(r)}<a href="/tasks/{primary(r)}">#{primary(r)}</a>{/if}</td>{/if}
@@ -250,7 +252,7 @@
 	.cfg { display: flex; flex-wrap: wrap; gap: 0.35rem 0.5rem; align-items: center; margin: 0.3rem 0; }
 	.chip { border: 1px solid var(--line); border-radius: 999px; padding: 0.1rem 0.6rem; background: none; cursor: pointer; font-size: 0.8rem; }
 	.chip.on { background: #ddf4ff; border-color: #0969da; color: #0550ae; }
-	.linkish { background: none; border: 1px solid var(--border, #d0d7de); border-radius: 1em; padding: 0.1rem 0.6rem; cursor: pointer; font-size: 0.78rem; }
+	.linkish { background: none; border: 1px solid var(--border, #d0d7de); border-radius: 1em; padding: 0.1rem 0.6rem; cursor: pointer; font-size: 0.78rem; color: var(--accent); }
 	.wrap { overflow-x: auto; padding: 0; }
 	table { border-collapse: collapse; width: 100%; font-size: 0.8rem; }
 	th, td { padding: 0.3rem 0.4rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }

@@ -150,10 +150,12 @@ board.require_me.FUNCTION.sql
 board.review_classify.bigint.FUNCTION.sql
 board.review_clear_flags.bigint.FUNCTION.sql
 board.review_deps_fill.FUNCTION.sql
+board.review_embeds.bigint.FUNCTION.sql
 board.review.TABLE.sql
 board.review_group.board.review.FUNCTION.sql
 board.review_live_triage.FUNCTION.sql
 board.review_mark.board.review.FUNCTION.sql
+board.review_reach.FUNCTION.sql
 board.review_rev_triage.FUNCTION.sql
 board.review_supersede.text.FUNCTION.sql
 board.review_task_refs.text.FUNCTION.sql
@@ -241,6 +243,7 @@ board.review_rev.TABLE.sql
 api.review_revs.VIEW.sql
 board.review_dep.TABLE.sql
 board.review_fact.TABLE.sql
+board.task_dep.TABLE.sql
 api.reviews.VIEW.sql
 api.review_task_debt.VIEW.sql
 api.summary_settings.VIEW.sql
@@ -249,7 +252,6 @@ api.system_catalog.VIEW.sql
 api.systems.VIEW.sql
 api.tags.VIEW.sql
 api.tasks.VIEW.sql
-board.task_dep.TABLE.sql
 api.task_deps.VIEW.sql
 api.task_escalations.VIEW.sql
 api.task_notes.VIEW.sql
@@ -278,6 +280,7 @@ board.message_id_seq.SEQUENCE.sql
 board.push_config.TABLE.sql
 board.push_sent.TABLE.sql
 board.push_subscription.TABLE.sql
+board.repo_embed.TABLE.sql
 board.review_comment_id_seq.SEQUENCE.sql
 board.review_id_seq.SEQUENCE.sql
 board.review_line.TABLE.sql
@@ -321,6 +324,7 @@ board.push_config.push_config_pkey.CONSTRAINT.sql
 board.push_sent.push_sent_pkey.CONSTRAINT.sql
 board.push_subscription.push_subscription_pkey.CONSTRAINT.sql
 board.recipient.recipient_pkey.CONSTRAINT.sql
+board.repo_embed.repo_embed_pkey.CONSTRAINT.sql
 board.review_comment.review_comment_pkey.CONSTRAINT.sql
 board.review_dep.review_dep_pkey.CONSTRAINT.sql
 board.review_fact.review_fact_pkey.CONSTRAINT.sql
@@ -425,6 +429,7 @@ board.push_sent.push_sent_handle_fkey.FK.CONSTRAINT.sql
 board.push_subscription.push_subscription_handle_fkey.FK.CONSTRAINT.sql
 board.recipient.recipient_handle_fkey.FK.CONSTRAINT.sql
 board.recipient.recipient_message_id_fkey.FK.CONSTRAINT.sql
+board.repo_embed.repo_embed_agent_fkey.FK.CONSTRAINT.sql
 board.review.review_agent_fkey.FK.CONSTRAINT.sql
 board.review_comment.review_comment_author_fkey.FK.CONSTRAINT.sql
 board.review_comment.review_comment_message_id_fkey.FK.CONSTRAINT.sql
@@ -481,6 +486,7 @@ board.doc_comment.no_guests.POLICY.sql
 board.doc_version.no_guests.POLICY.sql
 board.file.no_guests.POLICY.sql
 board.invite.no_guests.POLICY.sql
+board.repo_embed.no_guests.POLICY.sql
 board.review.no_guests.POLICY.sql
 board.review_comment.no_guests.POLICY.sql
 board.review_rev.no_guests.POLICY.sql
@@ -493,6 +499,7 @@ board.thread_link.no_guests.POLICY.sql
 board.thread_summary.no_guests.POLICY.sql
 board.thread_summary_version.no_guests.POLICY.sql
 board.recipient.ROW.SECURITY.sql
+board.repo_embed.ROW.SECURITY.sql
 board.review.ROW.SECURITY.sql
 board.review_comment.ROW.SECURITY.sql
 board.review_rev.ROW.SECURITY.sql
@@ -651,9 +658,11 @@ board.FUNCTION.require_me.ACL.sql
 board.FUNCTION.review_classify.rid.bigint.ACL.sql
 board.FUNCTION.review_clear_flags.rid.bigint.ACL.sql
 board.FUNCTION.review_deps_fill.ACL.sql
+board.FUNCTION.review_embeds.rid.bigint.ACL.sql
 board.FUNCTION.review_group.r.board.review.ACL.sql
 board.FUNCTION.review_live_triage.ACL.sql
 board.FUNCTION.review_mark.r.board.review.ACL.sql
+board.FUNCTION.review_reach.ACL.sql
 board.FUNCTION.review_rev_triage.ACL.sql
 board.FUNCTION.review_supersede.only_repo.text.ACL.sql
 board.FUNCTION.review_task_refs.txt.text.ACL.sql
@@ -664,6 +673,7 @@ board.FUNCTION.sign_jwt.claims.json.ACL.sql
 board.FUNCTION.split_list.s.text.ACL.sql
 board.FUNCTION.summary_due_line.me.text.ACL.sql
 board.FUNCTION.summary_inputs.t0.timestamp.with.time.zone,.t1.timestamp.with.time.zone.ACL.sql
+board.FUNCTION.summary_last.h.text.ACL.sql
 board.FUNCTION.summary_new.h.text,.OUT.total.integer,.OUT.fresh.integer.ACL.sql
 board.FUNCTION.summary_save_check.me.text,.slug.text.ACL.sql
 board.FUNCTION.task_can_edit.t.bigint,.me.text.ACL.sql

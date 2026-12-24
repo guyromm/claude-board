@@ -49,7 +49,13 @@ CREATE OR REPLACE VIEW api.reviews AS
     f.facts,
     f.risk,
     f.superseded_by,
-    f.superseded_share
+    f.superseded_share,
+    f.missing_at,
+    ( SELECT COALESCE(array_agg(DISTINCT w.path ORDER BY w.path), '{}'::text[]) AS "coalesce"
+           FROM ((board.task_dep x
+             JOIN board.task w ON ((w.id = x.task_id)))
+             JOIN board.task d ON ((d.id = x.depends_on)))
+          WHERE ((x.depends_on = r.task_id) AND (w.status = 'blocked'::text) AND (d.status <> ALL (ARRAY['done'::text, 'cancelled'::text])) AND (r.status = ANY (ARRAY['open'::text, 'changes'::text, 'approved'::text])))) AS waiting_tasks
    FROM (((board.review r
      LEFT JOIN board.task t ON ((t.id = r.task_id)))
      LEFT JOIN board.review_fact f ON ((f.review_id = r.id)))

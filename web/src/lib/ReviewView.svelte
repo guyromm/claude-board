@@ -10,7 +10,8 @@
 	import { parseDiff, generatedKind, foldMatcher, type DFile, type DLine } from '#lib/udiff.ts';
 	import { head } from '#lib/title.svelte.ts';
 	import { hl, langOf } from '#lib/hl.ts';
-	import { RISK_HELP, factTitle } from '#lib/reviewFacts.ts';
+	import { RISK_HELP, factTitle, isBlocking } from '#lib/reviewFacts.ts';
+	import ReviewHolds from '#lib/ReviewHolds.svelte';
 	// why a review got its risk tier (the same rule as board.review_classify): the high-risk facts, else what made it low/medium
 	const HIGH = ['destructive', 'secrets', 'agent-client', 'permissions'];
 	const LOWOK = ['frontend', 'docs', 'instructions', 'tests', 'generated'];
@@ -20,9 +21,9 @@
 
 	type R = { id: number; agent: string; repo: string; repo_name: string; remote: string | null; branch: string; base: string; title: string; description: string;
 		compare_url: string | null; task_path: string | null; status: string; decided_by: string | null; decided_at: string | null;
-		decision_note: string | null; merged_sha: string | null; deploy_state?: string; deploy_env?: string | null; deployed_at?: string | null;
+		decision_note: string | null; merged_sha: string | null; deploy_state: string; deploy_env?: string | null; deployed_at?: string | null;
 		task_paths?: string[]; depends_on?: number[]; needed_by?: number[];
-		facts?: string[] | null; risk?: string | null; superseded_by?: number[] | null; superseded_share?: number | null; adds?: number; dels?: number; rev: number; head_sha: string | null; created_at: string; updated_at: string };
+		missing_at?: string[] | null; waiting_tasks?: string[] | null; facts?: string[] | null; risk?: string | null; superseded_by?: number[] | null; superseded_share?: number | null; adds?: number; dels?: number; rev: number; head_sha: string | null; created_at: string; updated_at: string };
 	type Rev = { review_id: number; rev: number; head_sha: string | null; base_sha: string | null; files: number; adds: number; dels: number; note: string | null; created_at: string };
 	type C = { id: number; review_id: number; rev: number; path: string; side: 'old' | 'new'; line: number | null; quote: string;
 		body: string; author: string; created_at: string; resolved_at: string | null; resolved_by: string | null };
@@ -299,6 +300,7 @@
 		{#if r.task_path}· <a href="/tasks/{r.task_path}">#{r.task_path}</a>{/if}
 		· {openCount} open comment{openCount === 1 ? '' : 's'}
 	</div>
+	{#if isBlocking(r)}<p class="small"><ReviewHolds {r} /></p>{/if}
 	<!-- the rule-based triage, right under the meta line (guy 12-15, #1011): risk and why, facts, superseded -->
 	{#if r.risk || r.facts?.length || r.superseded_share}
 		{@const why = r.risk === 'high' ? (r.facts ?? []).filter((f) => HIGH.includes(f)).join(', ')

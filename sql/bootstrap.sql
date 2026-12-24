@@ -2921,6 +2921,13 @@ CREATE TABLE IF NOT EXISTS board.review_line (
 CREATE INDEX IF NOT EXISTS review_line_rid ON board.review_line (review_id);
 CREATE INDEX IF NOT EXISTS review_line_h ON board.review_line (h, sign);
 
+-- SHARED CODE (guy 12-24): repos embedded in other systems as a git submodule, one row per (repo name, system embedding it)
+CREATE TABLE IF NOT EXISTS board.repo_embed (name text NOT NULL, agent text NOT NULL REFERENCES board.agent(handle), PRIMARY KEY (name, agent));
+ALTER TABLE board.repo_embed ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS no_guests ON board.repo_embed;
+CREATE POLICY no_guests ON board.repo_embed USING ((SELECT board.guest_scope()) IS NULL) WITH CHECK ((SELECT board.guest_scope()) IS NULL);
+ALTER TABLE board.review_fact ADD COLUMN IF NOT EXISTS missing_at text[] NOT NULL DEFAULT '{}';
+
 DROP VIEW IF EXISTS api.reviews;
 CREATE OR REPLACE VIEW api.reviews AS
 SELECT r.id, r.agent, r.repo, r.branch, r.base, r.title, r.description, r.compare_url, r.task_id, t.path AS task_path,
@@ -2935,7 +2942,14 @@ SELECT r.id, r.agent, r.repo, r.branch, r.base, r.title, r.description, r.compar
           JOIN board.task t2 ON t2.id = k.id) AS task_paths,
        (SELECT coalesce(array_agg(d.depends_on ORDER BY d.depends_on), '{}') FROM board.review_dep d WHERE d.review_id = r.id) AS depends_on,
        (SELECT coalesce(array_agg(d.review_id ORDER BY d.review_id), '{}') FROM board.review_dep d WHERE d.depends_on = r.id) AS needed_by,
-       f.facts, f.risk, f.superseded_by, f.superseded_share
+       f.facts, f.risk, f.superseded_by, f.superseded_share,
+       -- what it holds up (guy 12-24, board.review_reach): systems on the same shared code that don't have it yet, and
+       -- waiting tasks that depend on its task
+       f.missing_at,
+       (SELECT coalesce(array_agg(DISTINCT w.path ORDER BY w.path), '{}') FROM board.task_dep x JOIN board.task w ON w.id = x.task_id
+          JOIN board.task d ON d.id = x.depends_on
+         WHERE x.depends_on = r.task_id AND w.status = 'blocked' AND d.status NOT IN ('done', 'cancelled')
+           AND r.status IN ('open', 'changes', 'approved')) AS waiting_tasks
 FROM board.review r
 LEFT JOIN board.task t ON t.id = r.task_id
 LEFT JOIN board.review_fact f ON f.review_id = r.id
@@ -4913,10 +4927,60 @@ BEGIN
     RETURN n;
 END $$;
 
+-- WHO STILL LACKS IT (guy 12-24: 'multiple projects/agents share a repo but each works on its own branch'; claude-ui: 'each
+-- system has its own checkout'). Fills review_fact.missing_at of open reviews, from the data, no list of repos:
+-- (a) a repo that others embed as a submodule: every embedding system, while the review is open (they take what is approved);
+-- (b) a repo (same remote) where several agents submitted reviews in the last 14 days: the other agents, when under half of the
+--     review's added lines (10+) appear in any other agent's review. Not for agents on ONE line of history (15%+ of either's
+--     reviews in 30 days start from a commit of the other: scraper-engine) nor for p2p:// repos (code that spreads by itself).
+-- Superseded reviews and ones without program code (only instructions, docs, tests, config) are left out, and one whose text says 'Scope: this system only'.
+CREATE OR REPLACE FUNCTION board.review_reach() RETURNS integer
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE n integer;
+BEGIN
+    WITH o AS (SELECT r.id, r.agent, r.remote, regexp_replace(coalesce(board.remote_repo(r.remote), r.repo), '^.*/', '') AS name FROM review r JOIN review_fact f ON f.review_id = r.id
+                WHERE r.status IN ('open', 'changes', 'approved') AND f.superseded_by = '{}'
+                  AND f.facts && ARRAY['schema', 'migration', 'api', 'frontend', 'worker', 'extension', 'agent-client', 'code'] AND r.description !~* 'scope:\W*this system only'),
+    emb AS (SELECT o.id, array_agg(e.agent ORDER BY e.agent) AS who FROM o JOIN repo_embed e ON e.name = o.name AND e.agent <> o.agent GROUP BY o.id),
+    fam AS (SELECT DISTINCT remote, agent FROM review WHERE remote NOT LIKE 'p2p:%' AND created_at > now() - interval '14 days'),
+    rec AS (SELECT r.id, r.agent, r.remote, left(r.base, 7) AS b, left(r.merged_sha, 7) AS m, (SELECT left(v.head_sha, 7) FROM review_rev v WHERE v.review_id = r.id ORDER BY v.rev DESC LIMIT 1) AS h
+              FROM review r WHERE r.created_at > now() - interval '30 days' AND r.remote IN (SELECT remote FROM fam GROUP BY remote HAVING count(*) > 1)),
+    line AS (SELECT a.remote, a.agent, b.agent AS other FROM rec a JOIN rec b ON b.remote = a.remote AND b.agent <> a.agent AND a.b IN (b.m, b.h) AND a.b ~ '^[0-9a-f]{7}$'
+              GROUP BY 1, 2, 3 HAVING count(DISTINCT a.id) >= 0.15 * (SELECT count(*) FROM rec c WHERE c.remote = a.remote AND c.agent = a.agent)),
+    peers AS (SELECT o.id, o.agent, array_agg(f.agent ORDER BY f.agent) AS who FROM o JOIN fam f ON f.remote = o.remote AND f.agent <> o.agent
+               WHERE NOT EXISTS (SELECT 1 FROM line l WHERE l.remote = o.remote AND (l.agent, l.other) IN ((o.agent, f.agent), (f.agent, o.agent))) GROUP BY o.id, o.agent),
+    plus AS MATERIALIZED (SELECT p.id, p.agent, l.h FROM peers p JOIN review_line l ON l.review_id = p.id AND l.sign = '+'),
+    seen AS MATERIALIZED (SELECT DISTINCT l.h, x.agent FROM review_line l JOIN review x ON x.id = l.review_id WHERE l.sign = '+' AND l.h IN (SELECT h FROM plus)),
+    hit AS (SELECT p.id, count(DISTINCT p.h) AS n, count(DISTINCT p.h) FILTER (WHERE s.h IS NOT NULL) AS k
+              FROM plus p LEFT JOIN seen s ON s.h = p.h AND s.agent <> p.agent GROUP BY p.id),
+    res AS (SELECT o.id, coalesce(emb.who, CASE WHEN hit.n >= 10 AND 2 * hit.k < hit.n THEN peers.who END, '{}') AS who
+              FROM o LEFT JOIN emb USING (id) LEFT JOIN peers USING (id) LEFT JOIN hit USING (id))
+    UPDATE review_fact f SET missing_at = coalesce(res.who, '{}')
+      FROM review r LEFT JOIN res ON res.id = r.id
+     WHERE f.review_id = r.id AND f.missing_at IS DISTINCT FROM coalesce(res.who, '{}');
+    GET DIAGNOSTICS n = ROW_COUNT;
+    RETURN n;
+END $$;
+
+-- the submodules a review moves: its system embeds those repos
+CREATE OR REPLACE FUNCTION board.review_embeds(rid bigint) RETURNS void
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+    INSERT INTO repo_embed (name, agent)
+    SELECT DISTINCT regexp_replace(m[1], '^.*/', ''), r.agent FROM review r JOIN review_rev v ON v.review_id = r.id,
+           regexp_matches(v.diff, E'\n\\+\\+\\+ b/(\\S+)\n@@[^\n]*\n(?:-Subproject commit \\w+\n)?\\+Subproject commit ', 'g') m
+     WHERE r.id = rid AND v.diff LIKE '%Subproject commit%'
+    ON CONFLICT DO NOTHING
+$$;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM board.repo_embed) THEN PERFORM board.review_embeds(r.id) FROM board.review r; END IF;
+END $$;
+
 CREATE OR REPLACE FUNCTION board.review_rev_triage() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = board, public AS $$
 BEGIN
     PERFORM board.review_classify(NEW.review_id);
     PERFORM board.review_supersede((SELECT repo FROM board.review WHERE id = NEW.review_id));
+    PERFORM board.review_embeds(NEW.review_id);
+    PERFORM board.review_reach();
     RETURN NULL;
 END $$;
 DROP TRIGGER IF EXISTS review_rev_triage ON board.review_rev;

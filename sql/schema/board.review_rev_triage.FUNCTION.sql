@@ -8,6 +8,8 @@ CREATE OR REPLACE FUNCTION board.review_rev_triage() RETURNS trigger
 BEGIN
     PERFORM board.review_classify(NEW.review_id);
     PERFORM board.review_supersede((SELECT repo FROM board.review WHERE id = NEW.review_id));
+    PERFORM board.review_embeds(NEW.review_id);
+    PERFORM board.review_reach();
     RETURN NULL;
 END $$;
 

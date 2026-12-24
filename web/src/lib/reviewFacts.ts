@@ -24,3 +24,15 @@ export const RISK_HELP: Record<string, string> = {
 	low: 'low: only front end, docs, instructions, tests or generated files, and under 400 changed lines: skim',
 };
 export const factTitle = (f: string) => FACT_HELP[f] ?? f;
+
+// WHAT A PENDING REVIEW HOLDS UP (guy 12-24: 'single out pending reviews that are blocking'), strongest first; computed by the
+// board (board.review_reach, api.reviews.missing_at / waiting_tasks), no manual marking
+export type Holds = { status: string; deploy_state: string; missing_at?: string[] | null; waiting_tasks?: string[] | null };
+export const HOLDS = ['not live: waits for your approval', "shared code others don't have yet", 'a waiting task depends on its task', 'approved: its agent must put it live', 'holds up nothing'];
+export const HOLDS_HELP = ['the change is not running anywhere; approving lets its agent put it live',
+	'live in one system only, while others use the same code: several agents on their own branches of one repo (under half of its lines appear in any other agent\'s review), or a repo others embed as a submodule, like claude-ui',
+	'another task is blocked until this review\'s task is done (board task depends); the review is live, so approving it does not always release that task',
+	'already decided; nothing for you to do', 'live, and nobody waits for it: read it whenever you like'];
+export const holds = (r: Holds): number => !['open', 'changes', 'approved'].includes(r.status) ? 4
+	: r.deploy_state === 'pending' ? (r.status === 'approved' ? 3 : 0) : r.missing_at?.length ? 1 : r.waiting_tasks?.length ? 2 : 4;
+export const isBlocking = (r: Holds) => holds(r) < 3;
