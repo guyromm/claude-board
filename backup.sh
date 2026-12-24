@@ -35,6 +35,7 @@ if [ -n "${HETZNER_STORAGEBOX_UN:-}" ]; then
 fi
 KEEP_DAILY="${KEEP_DAILY:-14}"
 KEEP_WEEKLY="${KEEP_WEEKLY:-8}"
+KEEP_MIN="${KEEP_MIN:-7}"
 PGBIN="${PGBIN:-/usr/lib/postgresql/17/bin}"
 day=$(date -u +%F)
 out="$BACKUP_DIR/$day"
@@ -80,17 +81,20 @@ if [ "${1:-}" = --check-stale ]; then
     exit 0
 fi
 
-# Retention: keep the newest KEEP_DAILY days, plus Sundays within KEEP_WEEKLY weeks.
+# Retention: keep the last KEEP_DAILY days, plus Sundays within KEEP_WEEKLY weeks, and ALWAYS the newest KEEP_MIN whatever
+# their age: after a long outage the first good backup must not remove every older one (resource-manager 12-24, #276/13).
 expired() {  # reads YYYY-MM-DD names on stdin, prints the ones retention drops
     local d cutoff_daily cutoff_weekly
     cutoff_daily=$(date -u -d "-$KEEP_DAILY days" +%F)
     cutoff_weekly=$(date -u -d "-$((KEEP_WEEKLY * 7)) days" +%F)
+    local n=0
     while read -r d; do
         [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
+        n=$((n + 1)); [ "$n" -le "$KEEP_MIN" ] && continue
         [[ "$d" > "$cutoff_daily" ]] && continue
         [[ "$d" > "$cutoff_weekly" && $(date -u -d "$d" +%u) = 7 ]] && continue
         echo "$d"
-    done
+    done < <(sort -r)
 }
 
 # Offsite copy of $out (needs BACKUP_REMOTE), verified, with the same retention remotely. Also run when
