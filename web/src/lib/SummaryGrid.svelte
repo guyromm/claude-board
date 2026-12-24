@@ -145,7 +145,7 @@
 			or when <select aria-label="threshold of new messages for everyone not set" value={rules.pct} onchange={(e) => setDefault('summary_pct', e.currentTarget.value)}>
 			{#each SUMMARY_PCT as [v, l]}<option value={v}>{l}</option>{/each}</select></label>
 		<span class="small muted">Two triggers per agent, whichever comes first: a timer ("automatic update") and a share of new messages ("when new").
-			<b>new now</b> = the same number as +N% in today's column. It triggers an update from 10 new messages on, at most once an hour; an agent that was asked and had nothing new for you counts from there.
+			<b>new now</b> = the same number as +N% in today's column. It triggers an update from 5 new messages on, at most once an hour; an agent that was asked and had nothing new for you counts from there.
 			The share trigger needs at least 5 new messages and an hour since the last update. A timer runs only if something happened. Shortly after midnight UTC an update first completes the day before. <b>now</b> asks for one of today at once; the board refuses any other save.</span></p>
 {/if}
 <p class="small muted">Sorted by <b>{sorts.map((x) => name(x.k) + (x.desc ? ' ↓' : ' ↑')).join(', then ')}</b>{#if touched} · <button class="linkish" onclick={reset}>reset</button>{/if}.
@@ -171,7 +171,7 @@
 				{#if unit === 'day'}<td class="small au">{#if auto[r.handle]}
 					<SummaryAuto h={r.handle} {rules} part="every" onsaved={loadAuto} onerror={(e) => (error = e)} />{/if}</td>
 				<td class="small au">{#if auto[r.handle]}<SummaryAuto h={r.handle} {rules} part="pct" onsaved={loadAuto} onerror={(e) => (error = e)} />{/if}</td>
-				<td class="num small" class:hit={pctOf(r.handle) > 0 && share(r.handle) >= pctOf(r.handle)} title="{auto[r.handle]?.fresh ?? 0} of {auto[r.handle]?.total ?? 0} messages">{auto[r.handle]?.total ? share(r.handle) + '%' : ''}</td>{/if}
+				<td class="num small" class:hit={pctOf(r.handle) > 0 && (auto[r.handle]?.fresh ?? 0) >= 5 && share(r.handle) >= pctOf(r.handle)} title="{auto[r.handle]?.fresh ?? 0} of {auto[r.handle]?.total ?? 0} messages">{auto[r.handle]?.total ? share(r.handle) + '%' : ''}</td>{/if}
 				{#each periods as p (p)}
 					{@const c = r.by[p]}
 					{@const fresh = c && (c.version != null || c.own != null) && c.msgs ? Math.floor((100 * (c.msgs - (c.covered ?? 0))) / c.msgs) : null}

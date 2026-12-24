@@ -24,7 +24,7 @@ BEGIN
         END IF;
         IF why IS NULL AND pct > 0 THEN
             SELECT * INTO n FROM board.summary_new(me);
-            IF n.fresh >= 10 AND 100 * n.fresh >= pct * n.total THEN
+            IF n.fresh >= 5 AND 100 * n.fresh >= pct * n.total THEN
                 why := format('%s%% of today''s messages are new, guy''s threshold is %s%%', 100 * n.fresh / n.total, pct);
             END IF;
         END IF;

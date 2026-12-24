@@ -5123,7 +5123,7 @@ GRANT EXECUTE ON FUNCTION api.set_agent_summary_pct(text, text), api.summary_new
 
 -- the watcher line for a due summary, or NULL. Due = guy asked for it; or the interval has passed since the last save and
 -- the last prompt AND something happened since (board: a message from guy in its chat; the others: model calls); or the new
--- share of today's messages has reached the threshold, with at least 10 new ones and an hour since the last update.
+-- share of today's messages has reached the threshold, with at least 5 new ones and an hour since the last update.
 -- WHICH DOC (guy 12-24: the pages show days, a rolling live doc is never seen): an agent whose window is one day (board)
 -- updates its live doc; every other one the doc of the UTC day. The first update after midnight completes the day before
 -- when the agent worked after its last summary of that day; "now" always means today.
@@ -5148,7 +5148,7 @@ BEGIN
         END IF;
         IF why IS NULL AND pct > 0 THEN
             SELECT * INTO n FROM board.summary_new(me);
-            IF n.fresh >= 10 AND 100 * n.fresh >= pct * n.total THEN
+            IF n.fresh >= 5 AND 100 * n.fresh >= pct * n.total THEN
                 why := format('%s%% of today''s messages are new, guy''s threshold is %s%%', 100 * n.fresh / n.total, pct);
             END IF;
         END IF;
