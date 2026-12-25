@@ -17,7 +17,7 @@ ROOT="${1:-$HOME}"; export GIT_TERMINAL_PROMPT=0
 export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=10}"
 out() { local IFS=$'\t'; printf '%s\n' "$*"; }
 rel() { local p="${1#"$ROOT"/}"; [ "$1" = "$ROOT" ] && p="."; printf '%s' "$p"; }
-found() { find "$ROOT" -maxdepth "$1" \( -name node_modules -o -name .cache -o -name .npm -o -name .cargo -o -name .nvm -o -name backups -o -name .claude -o -name site-packages \) -prune -o "${@:2}" -print 2>/dev/null; }
+found() { find "$ROOT" -maxdepth "$1" \( -name node_modules -o -name .cache -o -name .npm -o -name .cargo -o -name .nvm -o -name .pyenv -o -name backups -o -name .claude -o -name site-packages \) -prune -o "${@:2}" -print 2>/dev/null; }
 
 git_repo() {
     local d="$1" n h r b ref miss own shared skip nested=0
@@ -47,7 +47,7 @@ git_repo() {
 }
 npm_dir() {
     local d="$1" n p w c l name cv lv t; n=$(rel "$d")
-    [ -d "$d/node_modules" ] || return 0
+    command -v npm >/dev/null || { out error "$n" "npm not found, libraries and security holes NOT checked"; return 0; }
     t=$(cd "$d" && timeout 90 npm outdated --parseable 2>/dev/null); local rc=$?
     [ $rc -gt 1 ] && out error "$n" "npm outdated failed ($rc)"
     # /path:name@wanted:name@current:name@latest:dependent
@@ -62,12 +62,18 @@ npm_dir() {
 }
 pip_env() {
     local d="$1" n t; n=$(rel "$d")
-    t=$(timeout 100 "$d/bin/python" -m pip --disable-pip-version-check list --outdated --not-required 2>/dev/null) || { out error "$n" "pip list failed"; return 0; }
+    t=$(timeout 100 "$d/bin/python" -m pip --disable-pip-version-check list --local --outdated --not-required 2>/dev/null) || { out error "$n" "pip list failed"; return 0; }
     awk -v n="$n" 'NR>2 && NF>=3 {print "pip\t" n "\t" $1 "\t" $2 " -> " $3}' <<<"$t"
 }
+# npm is often not on a plain shell's PATH (nvm, a private node): look for it, newest version first (sublets 12-25)
+if ! command -v npm >/dev/null; then
+    for b in $(ls -d "$HOME"/.nvm/versions/node/*/bin 2>/dev/null | sort -Vr) "$HOME/.local/bin" "$HOME/.local/node/bin" /usr/local/bin; do
+        [ -x "$b/npm" ] && { export PATH="$b:$PATH"; break; }
+    done
+fi
 export -f git_repo npm_dir pip_env out rel; export ROOT
 {
     found 5 -name .git | while read -r g; do echo "git_repo ${g%/.git}"; done
-    command -v npm >/dev/null && found 5 -name package.json | while read -r g; do echo "npm_dir ${g%/package.json}"; done
+    found 5 -name package.json | while read -r g; do [ -d "${g%/package.json}/node_modules" ] && echo "npm_dir ${g%/package.json}"; done
     found 5 -name pyvenv.cfg | while read -r g; do echo "pip_env ${g%/pyvenv.cfg}"; done
 } | sort -u | xargs -r -d '\n' -P 4 -I{} bash -c 'set -- $1; "$1" "${*:2}"' _ {} | sort
