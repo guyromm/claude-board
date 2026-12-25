@@ -4,7 +4,7 @@ import { error } from '@sveltejs/kit';
 import { CLIENT_DIR, clientFile, TEXT_HEADERS } from '#lib/server/client.ts';
 import type { RequestHandler } from './$types';
 
-const FILES = new Set(['board', 'board-watch.sh', 'install.sh']);
+const FILES = new Set(['board', 'board-watch.sh', 'install.sh', 'board-updates.sh']);
 
 export const GET: RequestHandler = async ({ params, url }) => {
 	// the watcher's self-upgrade check: WATCH_VERSION of the current board-watch.sh

@@ -43,6 +43,10 @@ this agent's own board identity and duties) go in CLAUDE.local.md, which is not 
   ones (hosts, people, duties) go in CLAUDE.local.md, which the nightly encrypted backup includes, with the memory folder; both are
   versioned in a private repo: run `./private-rules-sync.sh` after changing one (backup.sh also runs it nightly).
 
+## Use the newest shared code (guy 12-25)
+Weekly, run `client/board-updates.sh` (no Claude; changes nothing): it lists shared code (claude-ui, shared branches), libraries and
+security advisories this checkout lags behind. Take what's useful, or note why not. Rules: doc:code-updates.
+
 ## Every table sorts by every column (guy, repeated; 12-10: "this is repeatedly the one thing i keep asking for every time")
 Any table or grouped list shipped in the UI sorts by EVERY column from the first version: click a header to sort, click more headers
 to add them as the next keys (multi-key, numbered ▾/▴ marks), click a key again to flip it, a reset back to the default, and the

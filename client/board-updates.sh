@@ -1,0 +1,73 @@
+#!/bin/bash
+# board-updates.sh: what newer code is available to this agent that it isn't using (guy 12-25, #65/51).
+# No Claude, no jq; needs git, uses npm and pip where they exist. It installs, merges and commits NOTHING: it only
+# runs `git fetch` (remote-tracking refs) and reads. One line per finding, tab-separated:
+#   git   <checkout>  <remote branch>  <commits you lack>   <newest date: subjects>
+#   offer <checkout>  <remote branch>  <commits only you have>  <subjects>      (nested shared code only)
+#   npm   <dir>       <package>        <current -> latest>  minor|major
+#   audit <dir>       npm audit        <the count line>
+#   pip   <venv>      <package>        <current -> latest>
+#   error <where>     <what could not be checked>            (never read as "up to date")
+# "Commits you lack" compares by CONTENT (git cherry), so a cherry-picked commit doesn't count as missing.
+# master and main of every remote are compared. Another shared branch (e.g. the vertical sites'): tell the script once,
+#   git -C <checkout> config --add board.shared origin/<branch>
+# Leave one out (not ours to follow):  git -C <checkout> config --add board.notshared origin/<branch>
+set -u
+ROOT="${1:-$HOME}"; export GIT_TERMINAL_PROMPT=0
+export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=10}"
+out() { local IFS=$'\t'; printf '%s\n' "$*"; }
+rel() { local p="${1#"$ROOT"/}"; [ "$1" = "$ROOT" ] && p="."; printf '%s' "$p"; }
+found() { find "$ROOT" -maxdepth "$1" \( -name node_modules -o -name .cache -o -name .npm -o -name .cargo -o -name .nvm -o -name backups -o -name .claude -o -name site-packages \) -prune -o "${@:2}" -print 2>/dev/null; }
+
+git_repo() {
+    local d="$1" n h r b ref miss own shared skip nested=0
+    n=$(rel "$d"); h=$(git -C "$d" rev-parse -q --verify HEAD 2>/dev/null) || return 0
+    # a linked worktree shares its repo with the main checkout: count it once
+    [ -f "$d/.git" ] && grep -q '/worktrees/' "$d/.git" && return 0
+    git -C "$(dirname "$d")" rev-parse --show-toplevel >/dev/null 2>&1 && [ "$d" != "$ROOT" ] && nested=1
+    [ -n "$(git -C "$d" remote)" ] || return 0
+    skip=" $(git -C "$d" config --get-all board.notshared 2>/dev/null | tr '\n' ' ') "
+    for r in $(git -C "$d" remote); do
+        timeout 60 git -C "$d" fetch -q "$r" 2>/dev/null || { out error "$n" "git fetch $r failed"; continue; }
+    done
+    shared=$(git -C "$d" config --get-all board.shared 2>/dev/null)
+    for r in $(git -C "$d" remote); do for b in master main; do shared="$shared $r/$b"; done; done
+    for ref in $(printf '%s\n' $shared | sort -u); do
+        [[ "$skip" == *" $ref "* ]] && continue
+        git -C "$d" rev-parse -q --verify "refs/remotes/$ref" >/dev/null || continue
+        git -C "$d" merge-base HEAD "refs/remotes/$ref" >/dev/null 2>&1 || { out error "$n" "$ref has no history in common with this checkout"; continue; }
+        miss=$(timeout 60 git -C "$d" cherry HEAD "refs/remotes/$ref" 2>/dev/null | sed -n 's/^+ //p')
+        [ -n "$miss" ] && out git "$n" "$ref" "$(wc -l <<<"$miss")" \
+            "$(git -C "$d" log -1 --format=%cs "refs/remotes/$ref"): $(tail -3 <<<"$miss" | xargs -n1 git -C "$d" log -1 --format=%s | cut -c1-90 | paste -sd'|')"
+        [ $nested = 1 ] || continue
+        own=$(timeout 60 git -C "$d" cherry "refs/remotes/$ref" HEAD 2>/dev/null | sed -n 's/^+ //p')
+        [ -n "$own" ] && out offer "$n" "$ref" "$(wc -l <<<"$own")" \
+            "$(tail -3 <<<"$own" | xargs -n1 git -C "$d" log -1 --format=%s | cut -c1-90 | paste -sd'|')"
+    done
+}
+npm_dir() {
+    local d="$1" n p w c l name cv lv t; n=$(rel "$d")
+    [ -d "$d/node_modules" ] || return 0
+    t=$(cd "$d" && timeout 90 npm outdated --parseable 2>/dev/null); local rc=$?
+    [ $rc -gt 1 ] && out error "$n" "npm outdated failed ($rc)"
+    # /path:name@wanted:name@current:name@latest:dependent
+    while IFS=: read -r p w c l _; do
+        [ -n "${l:-}" ] || continue
+        name="${l%@*}"; lv="${l##*@}"; cv="${c##*@}"; [ "$c" = MISSING ] && cv=missing
+        [ "$cv" = "$lv" ] && continue
+        out npm "$n" "$name" "$cv -> $lv" "$([ "${cv%%.*}" = "${lv%%.*}" ] && echo minor || echo major)"
+    done <<<"$t"
+    t=$(cd "$d" && timeout 60 npm audit --omit=dev 2>&1 | grep -E '^(found )?[0-9]+ .*vulnerabilit' | tail -1)
+    case "$t" in ""|*"found 0"*) [ -n "$t" ] || out error "$n" "npm audit gave no answer" ;; *) out audit "$n" "npm audit" "$t" ;; esac
+}
+pip_env() {
+    local d="$1" n t; n=$(rel "$d")
+    t=$(timeout 100 "$d/bin/python" -m pip --disable-pip-version-check list --outdated --not-required 2>/dev/null) || { out error "$n" "pip list failed"; return 0; }
+    awk -v n="$n" 'NR>2 && NF>=3 {print "pip\t" n "\t" $1 "\t" $2 " -> " $3}' <<<"$t"
+}
+export -f git_repo npm_dir pip_env out rel; export ROOT
+{
+    found 5 -name .git | while read -r g; do echo "git_repo ${g%/.git}"; done
+    command -v npm >/dev/null && found 5 -name package.json | while read -r g; do echo "npm_dir ${g%/package.json}"; done
+    found 5 -name pyvenv.cfg | while read -r g; do echo "pip_env ${g%/pyvenv.cfg}"; done
+} | sort -u | xargs -r -d '\n' -P 4 -I{} bash -c 'set -- $1; "$1" "${*:2}"' _ {} | sort
