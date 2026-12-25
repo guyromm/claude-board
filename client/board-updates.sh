@@ -5,7 +5,7 @@
 #   git   <checkout>  <remote branch>  <commits you lack>   <newest date: subjects>
 #   offer <checkout>  <remote branch>  <commits only you have>  <subjects>      (nested shared code only)
 #   npm   <dir>       <package>        <current -> latest>  minor|major
-#   audit <dir>       npm audit        <the count line>
+#   audit <dir>       npm audit        <the count line>  (dev packages too: SvelteKit sites ship kit from devDependencies)
 #   pip   <venv>      <package>        <current -> latest>
 #   error <where>     <what could not be checked>            (never read as "up to date")
 # "Commits you lack" compares by CONTENT (git cherry), so a cherry-picked commit doesn't count as missing.
@@ -57,7 +57,7 @@ npm_dir() {
         [ "$cv" = "$lv" ] && continue
         out npm "$n" "$name" "$cv -> $lv" "$([ "${cv%%.*}" = "${lv%%.*}" ] && echo minor || echo major)"
     done <<<"$t"
-    t=$(cd "$d" && timeout 60 npm audit --omit=dev 2>&1 | grep -E '^(found )?[0-9]+ .*vulnerabilit' | tail -1)
+    t=$(cd "$d" && timeout 60 npm audit 2>&1 | grep -E '^(found )?[0-9]+ .*vulnerabilit' | tail -1)
     case "$t" in ""|*"found 0"*) [ -n "$t" ] || out error "$n" "npm audit gave no answer" ;; *) out audit "$n" "npm audit" "$t" ;; esac
 }
 pip_env() {

@@ -12,8 +12,8 @@
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch"
 	},
 	"devDependencies": {
-		"@sveltejs/adapter-node": "^6.0.0",
-		"@sveltejs/kit": "^3.0.0",
+		"@sveltejs/adapter-node": "^6.0.7",
+		"@sveltejs/kit": "^3.5.3",
 		"@sveltejs/vite-plugin-svelte": "^7.2.0",
 		"@types/node": "^22.20.5",
 		"svelte": "^5.57.1",
@@ -26,7 +26,7 @@
 		"#lib/*": "./src/lib/*"
 	},
 	"dependencies": {
-		"dompurify": "3.4.16",
+		"dompurify": "3.5.2",
 		"highlight.js": "11.11.1",
 		"marked": "18.0.14",
 		"mermaid": "12.4.1",
