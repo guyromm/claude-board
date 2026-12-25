@@ -7,6 +7,8 @@ CREATE OR REPLACE FUNCTION api.pre_request() RETURNS void
     AS $_$
 DECLARE c json := nullif(current_setting('request.jwt.claims', true), '')::json;
 BEGIN
+    -- a request ends after 30 s even when nobody waits for it any more (#1368/1); psql and the workers don't come through here
+    PERFORM set_config('statement_timeout', '30s', true);
     -- auth.webgma.co.il token: only for board, with board's grant, for an active human (board.auth_handle)
     IF c ->> 'iss' = 'https://auth.webgma.co.il' THEN
         IF board.auth_handle(c) IS NULL THEN
