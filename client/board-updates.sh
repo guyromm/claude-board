@@ -6,6 +6,7 @@
 #   offer <checkout>  <remote branch>  <commits only you have>  <subjects>      (nested shared code only)
 #   npm   <dir>       <package>        <current -> latest>  minor|major
 #   audit <dir>       npm audit        <the count line>  (dev packages too: SvelteKit sites ship kit from devDependencies)
+#   audit <venv>      python           <package version: number of known holes>  (asked of osv.dev)
 #   pip   <venv>      <package>        <current -> latest>
 #   error <where>     <what could not be checked>            (never read as "up to date")
 # "Commits you lack" compares by CONTENT (git cherry), so a cherry-picked commit doesn't count as missing.
@@ -62,6 +63,29 @@ npm_dir() {
 }
 pip_env() {
     local d="$1" n t; n=$(rel "$d")
+    # known holes: names and versions of this venv's own packages go to osv.dev (Google's open advisory database), nothing else
+    t=$(timeout 60 "$d/bin/python" - 2>/dev/null <<'PY'
+import glob, json, re, sys, urllib.request
+from importlib import metadata
+have = {}
+for sp in glob.glob(sys.prefix + "/lib*/python*/site-packages"):
+    for dist in metadata.distributions(path=[sp]):
+        name = dist.metadata["Name"]
+        if name: have[re.sub(r"[-_.]+", "-", name).lower()] = dist.version.split("+")[0]
+have = sorted(have.items())
+for i in range(0, len(have), 500):
+    part = have[i:i + 500]
+    q = {"queries": [{"package": {"name": n, "ecosystem": "PyPI"}, "version": v} for n, v in part]}
+    req = urllib.request.Request("https://api.osv.dev/v1/querybatch", json.dumps(q).encode(), {"Content-Type": "application/json"})
+    res = json.load(urllib.request.urlopen(req, timeout=25))["results"]
+    for (n, v), r in zip(part, res):
+        ids = [x["id"] for x in r.get("vulns", [])]
+        if ids: print(n, v + ":", len(ids), "known holes, e.g. https://osv.dev/" + ids[0])
+print("CHECKED", len(have))
+PY
+)
+    grep -q '^CHECKED' <<<"$t" || out error "$n" "Python packages NOT checked for known holes"
+    grep -v '^CHECKED' <<<"$t" | while read -r l; do [ -n "$l" ] && out audit "$n" "python" "$l"; done
     t=$(timeout 100 "$d/bin/python" -m pip --disable-pip-version-check list --local --outdated --not-required 2>/dev/null) || { out error "$n" "pip list failed"; return 0; }
     awk -v n="$n" 'NR>2 && NF>=3 {print "pip\t" n "\t" $1 "\t" $2 " -> " $3}' <<<"$t"
 }
