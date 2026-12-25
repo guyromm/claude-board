@@ -48,6 +48,9 @@ WORKERS[infra-recovery]="bash -c 'cd $DIR; trap : INT; while true; do if ./infra
 # auto-compact (guy 12-17, #65/41 usage): every 10 min, queue /compact for sessions past policy.auto_compact_k (set on /admin/throttles)
 WORKERS[auto-compact]="bash -c 'cd $DIR; trap : INT; while true; do (set -a; . ./.env; set +a; echo \"\$(date -u +%FT%TZ) \$(psql -X -qAt \"\${DATABASE_URL:-board}\" -c \"select board.auto_compact()\")\") >> logs/auto-compact.log 2>&1; sleep 600; done'"
 WORKERS[idle-nudge]="bash -c 'cd $DIR; trap : INT; while true; do ./idle-nudge.sh >> logs/idle-nudge.log 2>&1 || (source tmux.sh; alert_once idle-nudge \"idle-nudge run FAILED -- see logs/idle-nudge.log\"); sleep 1200; done'"
+# daily-round (#65/47): posts the daily self-inspection round by itself (after 07:00Z, once a day) and compares
+# doc:infra-map with the recovery docs. Logic in daily-round.sh (DRY_RUN=1 prints it).
+WORKERS[daily-round]="bash -c 'cd $DIR; trap : INT; while true; do if ./daily-round.sh >> logs/daily-round.log 2>&1; then (source tmux.sh; alert_clear daily-round); else (source tmux.sh; alert_once daily-round \"daily-round FAILED -- see logs/daily-round.log\"); fi; sleep 1800; done'"
 # push: browser notifications for humans (Web Push). Sends each new board.attention item once to the
 # browsers that enabled the bell in the UI. Sources .env INSIDE the loop (DBURI + VAPID keys stay off argv).
 WORKERS[push]="bash -c 'cd $DIR/web; trap : INT; while true; do date; (set -a; source $DIR/.env; set +a; exec $NODEBIN push-worker.js) || (source $DIR/tmux.sh; notify_claude \"push FAILED -- push-worker.js exited\"); echo restarting in 10s; sleep 10; done'"
@@ -62,6 +65,7 @@ WORKER_WINDOWS[push]=ops
 WORKER_WINDOWS[backup-monitor]=ops
 WORKER_WINDOWS[idle-nudge]=ops
 WORKER_WINDOWS[auto-compact]=ops
+WORKER_WINDOWS[daily-round]=ops
 WORKER_WINDOWS[claude]=claude
 # claude-ui (/claude page): registers its voice-relay worker. Sourced BEFORE notify_claude below so
 # board's own notify_claude wins. The relay needs psycopg: a venv outside the repo (python3 -m venv
