@@ -11,14 +11,22 @@ const boot = Date.now().toString(36);   // a restart starts a new count
 let seq = 0;
 const at = new Map<string, number>();
 const waiting = new Set<() => void>();
-let up = false, started = false, gather: ReturnType<typeof setTimeout> | undefined;
+let up = false, started = false, stopping = false, client: pg.Client | undefined, gather: ReturnType<typeof setTimeout> | undefined;
 
 function release() {
 	gather = undefined;
 	for (const w of [...waiting]) w();
 }
+// A stop must not wait for us: held requests (the server gives open ones up to 30 s) and the open connection would
+// keep the old process alive, and the restart loop starts the new one only when it's gone.
+function stop() {
+	stopping = true; up = false;
+	release();
+	client?.end().catch(() => {});
+}
 async function connect() {
-	const c = new pg.Client({
+	if (stopping) return;
+	const c = client = new pg.Client({
 		host: process.env.PGHOST || '/var/run/postgresql', database: process.env.PGDATABASE || 'board',
 		application_name: 'board-ui changes', keepAlive: true
 	});
@@ -26,6 +34,7 @@ async function connect() {
 	const retry = (e?: Error) => {
 		if (over) return;
 		over = true; up = false;
+		if (stopping) return;
 		console.error('changes: connection lost, retry in 5 s', e?.message ?? '');
 		c.end().catch(() => {});
 		release();                     // the tabs go back to their timers meanwhile
@@ -47,7 +56,11 @@ const since = (n: number) => [...at].filter(([, v]) => v > n).map(([k]) => k);
 
 /** null = no live connection (or too many tabs): the tab uses its timers. */
 export async function changes(mark: string | null, signal: AbortSignal): Promise<{ mark: string; changed: string[] } | null> {
-	if (!started) { started = true; await connect(); }
+	if (!started) {
+		started = true;
+		process.once('SIGTERM', stop); process.once('SIGINT', stop);
+		await connect();
+	}
 	const [b, n] = (mark ?? '').split('.');
 	if (!up || waiting.size >= MAX_WAITING) return null;
 	const now = () => `${boot}.${seq}`;
