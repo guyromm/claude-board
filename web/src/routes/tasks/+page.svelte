@@ -29,7 +29,7 @@
 		apiAll<Task>('/tasks?status=neq.cancelled&order=position,id')
 			.then((r) => { tasks = r.data; error = ''; })
 			.catch((e) => (error = e.message));
-	$effect(() => { load(); return every(REFRESH_MS, load); });
+	$effect(() => { load(); return every(REFRESH_MS, load, ['task']); });
 	$effect(() => { api<Agent[]>('/agents?select=handle,kind,active&active=is.true&order=kind.desc,handle').then((r) => (agents = r.data)); });
 	// the system catalog: which systems each agent runs and which projects use them (labels umbrella subtasks)
 	let systems = $state<SystemInfo[]>([]);

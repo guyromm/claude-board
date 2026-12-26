@@ -10,7 +10,7 @@
 	const load = () =>
 		api<DocRow[]>('/docs?select=slug,title,format,version,created_by,updated_by,updated_at,size&order=updated_at.desc')
 			.then((r) => (docs = r.data)).catch((e) => (error = e.message));
-	$effect(() => { load(); return every(REFRESH_MS, load); });
+	$effect(() => { load(); return every(REFRESH_MS, load, ['doc']); });
 	const shown = $derived(docs.filter((d) => !filter || `${d.slug} ${d.title} ${d.created_by}`.toLowerCase().includes(filter.toLowerCase())));
 </script>
 

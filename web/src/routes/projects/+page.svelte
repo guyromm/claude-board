@@ -12,7 +12,7 @@
 		Promise.all([api<ProjectInfo[]>('/projects?order=path'), api<SystemInfo[]>('/system_catalog?order=slug')])
 			.then(([p, s]) => { projects = p.data; systems = s.data; error = ''; })
 			.catch((e) => (error = e.message));
-	$effect(() => { load(); return every(REFRESH_MS, load); });
+	$effect(() => { load(); return every(REFRESH_MS, load, ['task', 'system']); });
 
 	const closed = (p: ProjectInfo) => p.status === 'done' || p.status === 'cancelled';
 	// depth-first by parent project, siblings by path

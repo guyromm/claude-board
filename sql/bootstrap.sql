@@ -5230,4 +5230,26 @@ END $$;
 GRANT EXECUTE ON FUNCTION board.guest_scope(), board.guest_tag(text) TO board_anon, board_agent, board_admin;
 
 
+-- LIVE PAGES (#65/33/1, guy 12-16: "why the fuck polling queries not performed batches? first one to give something new replies"):
+-- a change in one of these tables sends its name (never its content) on channel board_changed; the UI's node server
+-- holds one LISTEN connection and tells the open tabs (web/src/lib/server/changes.ts). Row-level on purpose: a
+-- statement that changes nothing stays silent, and Postgres sends a repeated name once per transaction.
+CREATE OR REPLACE FUNCTION board.notify_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_notify('board_changed', TG_TABLE_NAME);
+    RETURN NULL;
+END $$;
+DO $$ DECLARE t text; BEGIN
+    FOREACH t IN ARRAY ARRAY['message', 'recipient', 'thread_summary', 'thread_link', 'attachment', 'task', 'task_note', 'task_thread',
+                             'task_dep', 'review', 'doc', 'doc_comment', 'file', 'system', 'input_request', 'login_request'] LOOP
+        EXECUTE format('DROP TRIGGER IF EXISTS notify_changed ON board.%I', t);
+        EXECUTE format('CREATE TRIGGER notify_changed AFTER INSERT OR UPDATE OR DELETE ON board.%I FOR EACH ROW EXECUTE FUNCTION board.notify_changed()', t);
+    END LOOP;
+END $$;
+-- agent rows change every second (last seen, activity): only what the alert bar shows counts
+DROP TRIGGER IF EXISTS notify_changed ON board.agent;
+CREATE TRIGGER notify_changed AFTER UPDATE ON board.agent FOR EACH ROW
+    WHEN (OLD.session_state IS DISTINCT FROM NEW.session_state OR OLD.active IS DISTINCT FROM NEW.active)
+    EXECUTE FUNCTION board.notify_changed();
+
 NOTIFY pgrst, 'reload schema';

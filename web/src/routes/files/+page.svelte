@@ -15,7 +15,7 @@
 	const load = () =>
 		api<FileRow[]>('/files?select=id,name,mime,size,sha256,note,shared_with,uploaded_by,created_at&order=created_at.desc')
 			.then((r) => (files = r.data)).catch((e) => (error = e.message));
-	$effect(() => { load(); return every(REFRESH_MS, load); });
+	$effect(() => { load(); return every(REFRESH_MS, load, ['file']); });
 	const shown = $derived(files.filter((f) => !filter || `${f.name} ${f.uploaded_by} ${f.note ?? ''} ${f.shared_with.join(' ')}`.toLowerCase().includes(filter.toLowerCase())));
 	const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 	const mine = (f: FileRow) => f.uploaded_by === session.current?.handle || session.current?.is_admin;

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { every } from '#lib/poll.ts';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { api, ago, fmtTime, session } from '#lib/api.svelte.ts';
@@ -65,9 +66,7 @@
 				loadVersions(s);
 			}).catch(() => {});
 		};
-		const t = setInterval(check, 30_000);
-		document.addEventListener('visibilitychange', check);
-		return () => { clearInterval(t); document.removeEventListener('visibilitychange', check); };
+		return every(30_000, check, ['doc']);
 	});
 	// PDF (guy, 11-15): the browser's own print-to-PDF of the rendered doc. Vector text, RTL/Hebrew and links
 	// stay right, and no server-side renderer runs on posted HTML. The title names the saved file.

@@ -62,7 +62,7 @@
 	$effect(() => {
 		const target = id;
 		load(target);
-		return every(REFRESH_MS, () => load(target, true));
+		return every(REFRESH_MS, () => load(target, true), ['message', 'recipient', 'thread_summary', 'thread_link', 'attachment', 'task_thread']);
 	});
 	// scroll to the addressed message once per id -- not on every background refresh
 	let scrolledFor = 0;

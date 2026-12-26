@@ -114,6 +114,12 @@ export async function authenticate(event) {
 	event.locals.auth = { user: { id: c.sub, username: c.preferred_username, name: c.name }, role: c.role, sid: c.sid, token };
 }
 
+/** board (#65/33/1): is this request signed in? Reads only: never refreshes or clears the cookies, so a held request can't race /auth/token. */
+export async function signedIn({ cookies }) {
+	const token = cookies.get(AT), c = token && (await verify(token));
+	return !!c && (env('AUTH_LIVE_CHECK') !== '1' || (await isLive(c.sid)));
+}
+
 /** GET /auth/login?next=/path : bounce through auth.webgma.co.il */
 export function login({ url, cookies }) {
 	const state = crypto.randomBytes(16).toString('base64url');

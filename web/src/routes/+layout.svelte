@@ -62,7 +62,7 @@
 				.then((r) => (usage = r.data[0] ?? null)).catch(() => {});
 		};
 		check();
-		return every(REFRESH_MS, check);
+		return every(REFRESH_MS, check, ['agent', 'task', 'review']);
 	});
 	// numeric circles next to Tasks (needs you), Reviews (open) and Agents (need attention: the alert bar's list)
 	let counts = $state<{ t: number; r: number }>({ t: 0, r: 0 });

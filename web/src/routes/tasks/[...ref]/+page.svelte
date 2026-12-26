@@ -51,7 +51,7 @@
 			path = up;
 		} catch (e) { error = (e as Error).message; }
 	}
-	$effect(() => { if (!id) return; void id; load(); return every(REFRESH_MS, load); });
+	$effect(() => { if (!id) return; void id; load(); return every(REFRESH_MS, load, ['task', 'task_note', 'task_thread', 'task_dep']); });
 	$effect(() => { api<Agent[]>('/agents?select=handle,kind&active=is.true&order=kind.desc,handle').then((r) => (agents = r.data)); });
 
 	async function rpc(fn: string, body: object) {

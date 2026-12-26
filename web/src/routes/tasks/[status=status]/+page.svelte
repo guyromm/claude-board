@@ -23,7 +23,7 @@
 		apiAll<Task>('/tasks?order=position,id')
 			.then((r) => { tasks = r.data; error = ''; })
 			.catch((e) => (error = e.message));
-	$effect(() => { load(); return every(REFRESH_MS, load); });
+	$effect(() => { load(); return every(REFRESH_MS, load, ['task']); });
 	$effect(() => { api<Agent[]>('/agents?select=handle,kind,active&active=is.true&order=kind.desc,handle').then((r) => (agents = r.data)); });
 
 	const byId = $derived(new Map(tasks.map((t) => [t.id, t])));

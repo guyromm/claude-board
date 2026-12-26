@@ -170,7 +170,7 @@
 		void current; void offset;
 		known = new Set();
 		load();
-		return every(REFRESH_MS, () => load(true));
+		return every(REFRESH_MS, () => load(true), ['message', 'recipient', 'thread_summary']);
 	});
 
 	function loadSide() {
