@@ -664,6 +664,7 @@ board.FUNCTION.model_off_canon.m.text,.canon.text.ACL.sql
 board.FUNCTION.needs_you_due.ACL.sql
 board.FUNCTION.needs_you_reply.reply_id.text,.external_id.text,.handle.text,.body.text.ACL.sql
 board.FUNCTION.needs_you_resolved.ACL.sql
+board.FUNCTION.notify_changed.ACL.sql
 board.FUNCTION.prereview_context.grp.text.ACL.sql
 board.FUNCTION.prereview_prompt.ACL.sql
 board.FUNCTION.prereview_save.grp.text,.summary.text,.items.jsonb,.by.text.ACL.sql

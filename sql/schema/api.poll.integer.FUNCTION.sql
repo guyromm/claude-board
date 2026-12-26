@@ -181,14 +181,20 @@ BEGIN
         -- the sweep's per-task judging is replaced by the codified nudges (guy 12-22); it now carries only the silent
         -- watchers line (agents nothing reaches), so it is sent only when there are any
         IF FOUND THEN
+            -- once per silence, then once a day while it lasts (12-26: one tablet asleep woke the PM at every sweep)
+            WITH told AS (
+                UPDATE board.agent a SET silent_told_at = now()
+                WHERE a.kind = 'agent' AND a.active AND NOT a.offline_ok
+                  AND coalesce(a.last_seen_at, '-infinity') < now() - interval '10 minutes'
+                  AND (a.silent_told_at IS NULL OR a.silent_told_at < a.last_seen_at OR a.silent_told_at < now() - interval '24 hours')
+                RETURNING a.handle, a.host, a.last_seen_at
+            )
             SELECT '[board] watchers SILENT (no notifications reach them; session state is stale): ' ||
                    string_agg(format('%s@%s since %s', a.handle, coalesce(a.host, '?'),
                                      to_char(a.last_seen_at AT TIME ZONE 'UTC', 'MM-DD HH24:MI"Z"')), ', ' ORDER BY a.last_seen_at)
                    || '. Tell guy if it is news; don''t wait on their answers.'
             INTO silent
-            FROM board.agent a
-            WHERE a.kind = 'agent' AND a.active AND NOT a.offline_ok
-              AND coalesce(a.last_seen_at, '-infinity') < now() - interval '10 minutes'
+            FROM told a
             HAVING count(*) > 0;
             plines := concat_ws(E'\n', plines, silent);
         END IF;
