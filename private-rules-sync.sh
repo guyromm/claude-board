@@ -12,7 +12,7 @@ if [ ! -d "$G" ]; then
     g symbolic-ref HEAD refs/heads/master
     g remote add origin "$PRIVATE_RULES_REMOTE"
 fi
-paths=(CLAUDE.local.md ".claude/projects/${HOME//\//-}/memory")
+paths=(CLAUDE.local.md project-shares-merge.py project-shares-merge.sh ".claude/projects/${HOME//\//-}/memory")
 # refuse to commit anything that looks like a credential (names the file only, never the value)
 if hit=$(grep -rlE 'eyJ[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{12,}|sk-[A-Za-z0-9_-]{20,}|AGE-SECRET-KEY|BEGIN [A-Z ]*PRIVATE KEY|://[^/ :]+:[^@ ]+@' "${paths[@]}"); then
     echo "private rules: NOT synced, possible credential in: $hit" >&2; exit 1
