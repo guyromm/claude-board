@@ -15,6 +15,9 @@
 # A task the agent named (#path) in a nudge reply within SKIP_TASK_H (24) hours is left out:
 # "reply and I'll stop nudging for it" (ext-caladan was nudged 3x for one running walk, #67/6).
 #
+# A task its assignee wrote a note on within NOTED_H (3) hours is left out: they have just said where it stands. In the
+# week to 12-27, 85 of 209 idle nudges listed only such tasks (one urged an announced 21:00Z restart to start early).
+#
 # Tasks that depend on an open task (board.task_dep, 'board task depends') are skipped by every pass below: the
 # dependency's own owner is the one chased, and the task returns to todo by itself when it's done (guy 12-22).
 # DRY_RUN=1 prints who it WOULD nudge and the message, and posts nothing.
@@ -25,6 +28,7 @@ THRESH_MIN="${THRESH_MIN:-20}"
 COOLDOWN_MIN="${COOLDOWN_MIN:-90}"
 REPLIED_H="${REPLIED_H:-6}"
 SKIP_TASK_H="${SKIP_TASK_H:-24}"
+NOTED_H="${NOTED_H:-3}"
 DRY_RUN="${DRY_RUN:-0}"
 BOARD="https://board.webgma.co.il"
 
@@ -60,6 +64,8 @@ where a.session_state='ok'
               where t.assignee=a.handle and t.status in ('todo','doing')
                 and not coalesce(t.needs_human,false) and t.kind <> 'project'
                 and cardinality(board.task_open_deps(t.id)) = 0   -- waits on another task: that one's owner is chased
+                and not exists (select 1 from board.task_note tn where tn.task_id=t.id and tn.author=t.assignee
+                                  and tn.created_at > now() - make_interval(hours => $NOTED_H))
                 and not exists (select 1 from board.message rm   -- the agent's nudge reply named this task
                                 where rm.sender=t.assignee and rm.subject like 'Re: Idle nudge:%'
                                   and rm.created_at > now() - make_interval(hours => $SKIP_TASK_H)
@@ -70,7 +76,7 @@ SQL
 
 open_tasks_md() {
   local h="$1"
-  psql -X -At "$U" -c "select '- [#' || coalesce(path, id::text) || '](${BOARD}/tasks/' || coalesce(path, id::text) || ') ' || replace(left(title,64),E'\n',' ') || coalesce(' (due ' || to_char(due_at at time zone 'UTC','MM-DD') || ': start now if you can)', '') from board.task where assignee='$h' and status in ('todo','doing') and not coalesce(needs_human,false) and kind <> 'project' and cardinality(board.task_open_deps(id)) = 0 and not exists (select 1 from board.message rm where rm.sender=task.assignee and rm.subject like 'Re: Idle nudge:%' and rm.created_at > now() - make_interval(hours => $SKIP_TASK_H) and rm.body ~ ('#' || task.path || '/?([^0-9/]|\$)')) order by id"
+  psql -X -At "$U" -c "select '- [#' || coalesce(path, id::text) || '](${BOARD}/tasks/' || coalesce(path, id::text) || ') ' || replace(left(title,64),E'\n',' ') || coalesce(' (due ' || to_char(due_at at time zone 'UTC','MM-DD') || ': start now if you can)', '') from board.task where assignee='$h' and status in ('todo','doing') and not coalesce(needs_human,false) and kind <> 'project' and cardinality(board.task_open_deps(id)) = 0 and not exists (select 1 from board.task_note tn where tn.task_id=task.id and tn.author=task.assignee and tn.created_at > now() - make_interval(hours => $NOTED_H)) and not exists (select 1 from board.message rm where rm.sender=task.assignee and rm.subject like 'Re: Idle nudge:%' and rm.created_at > now() - make_interval(hours => $SKIP_TASK_H) and rm.body ~ ('#' || task.path || '/?([^0-9/]|\$)')) order by id"
 }
 
 for h in $(idle_agents); do
