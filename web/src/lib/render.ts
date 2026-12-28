@@ -2,12 +2,14 @@
 // and sanitize it (DOMPurify), since any participant can save one. doc:<slug>, task #N, review #N / !N and message #N
 // references (and #119/ / #119/3 task paths) in the text become links, like in message bodies.
 import DOMPurify from 'dompurify';
-import { marked } from 'marked';
+import { Marked } from 'marked';
+import { keepNumbers } from '#lib/mdnumbers.ts';
 import { unified } from 'unified';
 import uniorgParse from 'uniorg-parse';
 import uniorg2rehype from 'uniorg-rehype';
 import rehypeStringify from 'rehype-stringify';
 
+const md = new Marked(keepNumbers);
 const org = unified().use(uniorgParse).use(uniorg2rehype).use(rehypeStringify);
 
 const REF = /\bdoc:([a-z0-9][a-z0-9-]{1,79})\b|\btask #(\d+)\b|(?:\b[Rr]eviews?\s+#|(?<![\w!])!)(\d+)\b|(?<![\w&])#(\d+(?:\/\d+)+|\d+\/)(?![\w#/])|(?<![\w&])#(\d+)\b/g;
@@ -38,7 +40,7 @@ function linkRefs(root: HTMLElement) {
 }
 
 export async function renderDoc(format: 'org' | 'md', body: string): Promise<string> {
-	const html = format === 'org' ? String(await org.process(body)) : await marked.parse(body, { gfm: true });
+	const html = format === 'org' ? String(await org.process(body)) : await md.parse(body, { gfm: true });
 	const box = document.createElement('div');
 	box.innerHTML = DOMPurify.sanitize(html);
 	linkRefs(box);

@@ -4,14 +4,16 @@
 	// (DOMPurify: any participant writes these), then the same links as message bodies (links.ts) on
 	// its text nodes, outside links and code.
 	import DOMPurify from 'dompurify';
-	import { marked, Marked } from 'marked';
+	import { Marked } from 'marked';
 	import { loadChatUrls } from '#lib/api.svelte.ts';
 	import { segments } from '#lib/links.ts';
+	import { keepNumbers } from '#lib/mdnumbers.ts';
 
 	// literal: raw HTML in the text is shown as typed (messages are full of <placeholders>), not interpreted
 	let { text, literal = false }: { text: string; literal?: boolean } = $props();
 	const esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-	const lit = new Marked({ renderer: { html: (t) => esc(t.text) } });
+	const md = new Marked(keepNumbers);
+	const lit = new Marked(keepNumbers, { renderer: { html: (t) => esc(t.text) } });
 
 	loadChatUrls();
 
@@ -38,7 +40,7 @@
 
 	const html = $derived.by(() => {
 		const box = document.createElement('div');
-		box.innerHTML = DOMPurify.sanitize((literal ? lit : marked).parse(text, { gfm: true, breaks: true, async: false }) as string);
+		box.innerHTML = DOMPurify.sanitize((literal ? lit : md).parse(text, { gfm: true, breaks: true, async: false }) as string);
 		link(box);
 		for (const a of box.querySelectorAll('a[href^="http"]')) { a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener noreferrer'); }
 		return box.innerHTML;
