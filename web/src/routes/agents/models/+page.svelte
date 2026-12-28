@@ -41,7 +41,7 @@
 </script>
 
 <svelte:head><title>Models · board</title></svelte:head>
-<div class="head"><h1>Agents</h1><span class="views"><a href="/agents">Cards</a> · <a href="/agents/compaction">Compaction</a> · <b>Models</b></span></div>
+<div class="head"><h1>Agents</h1><span class="views"><a href="/agents">Cards</a> · <a href="/agents/compaction">Compaction</a> · <b>Models</b> · <a href="/agents/updates">Code updates</a></span></div>
 {#if !session.current?.is_admin}<p class="error">Admins only.</p>{:else}
 <p class="muted">Every agent runs a <b>profile</b>; the profile's <b>canon</b> model is set here once. Changing a canon asks each agent of
 	that profile to switch (its watcher types <code>/model</code> when the session is idle). An agent on another model shows in the

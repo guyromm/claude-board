@@ -215,7 +215,7 @@
 
 <div class="head">
 	<h1>Agents <span class="muted">{agents.length - inactiveCount}</span></h1>
-	<span class="views"><b>Cards</b> · <a href="/agents/compaction">Compaction</a> · <a href="/agents/models">Models</a></span>
+	<span class="views"><b>Cards</b> · <a href="/agents/compaction">Compaction</a> · <a href="/agents/models">Models</a> · <a href="/agents/updates">Code updates</a></span>
 	<input data-filter title="/ to focus, ↓ to step into the results, Enter opens the first" bind:this={filterEl} onkeydown={filterKey} onfocus={() => (navAt = '')} bind:value={filter} placeholder="Filter by handle, system, host, description…" />
 	<button class="link" onclick={() => { expandAll = !expandAll; expanded = {}; }}>{expandAll ? 'Collapse descriptions' : 'Expand descriptions'}</button>
 	<span class="muted activecounts" title="Agents that worked (busy, went idle, or printed output) within each window">Active: {#each activeCounts as [l, n], i}{i ? ' · ' : ''}<b>{n}</b> last {l}{/each}</span>

@@ -19,6 +19,8 @@
 # loop (board watch-start, or the project's tmux.sh worker) starts the new version. Bump WATCH_VERSION
 # here to push a change to every agent.
 # Changelog (newest first), one entry per version:
+#   v68: once a week, without Claude, lists what newer shared code, libraries and security fixes this agent isn't using
+#     (board-updates.sh, installs nothing) and pushes it to the board; the session hears only of something new (#65/51).
 #   v67: opt-in routine checks: with an executable ~/.board/check-runner, owner-check prompts run in a fresh short
 #     claude -p instead of the main session, which is woken only on PROBLEM (#65/28, usage); no runner = unchanged.
 #   v66: the board CLI gains `board task depends ID OTHER [--remove]` (task dependencies, guy 12-22); watcher unchanged.
@@ -94,7 +96,7 @@
 #   v27: refreshes its board token daily (7-day tokens, api.refresh_my_token, #308/8)
 #   v26: /agents login accepts Claude Code's short sign-in link (claude.ai/oauth/authorize?z-...)
 #   v25: answers the workspace trust prompt with "Yes, I trust this folder"; menu picker searches down and up
-WATCH_VERSION=67
+WATCH_VERSION=68
 # v65: v64 went out first with only the trust-prompt fix; this carries its restart-onto-installed-version and pick parts
 # v64: restarts a session whose installed Claude Code is newer than the running one (updated from outside: no banner);
 #   picks options of unnumbered menus from /agents (kind pick); answers the newer workspace trust prompt ("Trust this folder?") with "Yes, I trust this folder" too (guy 12-22)
@@ -1070,6 +1072,50 @@ check_instr() {
     ( instr_run; expiry_run ) </dev/null >/dev/null 2>&1 &
 }
 
+# ---------------------------------------------------------------- weekly code check (v68, #65/51)
+# guy 12-25: every agent checks regularly what newer shared code, libraries and security fixes it isn't using. The board's
+# board-updates.sh finds out without Claude and installs nothing (git fetch, npm, pip, osv.dev). Its list goes to
+# $BOARD_HOME/updates.txt and to the board (/agents/updates), which answers with a line for the session only when something
+# NEW needs it. Where: the Claude pane's directory; $BOARD_HOME/updates-root overrides it (a path, or "off"). A person's
+# whole home (it has a Desktop) is never searched: such an agent names its project's folder in updates-root.
+UPDATES_EVERY="${BOARD_UPDATES_EVERY:-604800}"
+UPDATES_LAST="$BOARD_HOME/updates.last"     # when the last run started (unix time); survives restarts
+L_UPDATES=0
+updates_run() {
+    local root= s="$BOARD_HOME/bin/board-updates.sh" out="$BOARD_HOME/updates.txt" nice_= limit=
+    [ -r "$BOARD_HOME/updates-root" ] && IFS= read -r root < "$BOARD_HOME/updates-root"
+    [ "$root" = off ] && return 0
+    [ -n "$root" ] || root=$(tmux display-message -p -t "$T" '#{pane_current_path}' 2>/dev/null)
+    root="${root/#\~/$HOME}"; root="${root%/}"
+    if [ -z "$root" ] || [ ! -d "$root" ]; then
+        printf 'error\t.\tnot checked: no such folder: %s (put the project folder into ~/.board/updates-root)\n' "${root:-?}" > "$out.new"
+    elif [ "$root" = "${HOME%/}" ] && [ -d "$HOME/Desktop" ]; then
+        printf 'error\t.\tnot checked: this is a whole personal home (put the project folder into ~/.board/updates-root)\n' > "$out.new"
+    else
+        curl -fsS -m 30 "$BOARD_WEB/client/board-updates.sh" -o "$s.new" && bash -n "$s.new" && mv -f "$s.new" "$s" || rm -f "$s.new"
+        [ -s "$s" ] || { log "code check: no board-updates.sh"; return 1; }
+        command -v nice >/dev/null && nice_="nice -n 19"; command -v timeout >/dev/null && limit="timeout 1800"
+        $limit $nice_ bash "$s" "$root" > "$out.new" 2>/dev/null || { log "code check: failed or took over 30 minutes"; rm -f "$out.new"; return 1; }
+    fi
+    mv -f "$out.new" "$out"
+    rpc updates_push --data-urlencode "data@$out" --data-urlencode "root=$root" || { log "code check: push failed ($RPC_CODE): $RPC_OUT"; return 1; }
+    log "code check: $(grep -c . "$out") finding(s) in $root"
+    [[ "$RPC_OUT" == "[board] "* ]] && printf '%s\n' "${RPC_OUT//"~/.board/"/"$BOARD_HOME/"}" >> "$PENDING"
+    return 0
+}
+check_updates() {
+    local t last; t=$(now); [ $((t - L_UPDATES)) -ge "${BOARD_UPDATES_LOOK:-600}" ] || return 0
+    L_UPDATES=$t
+    last=$(cat "$UPDATES_LAST" 2>/dev/null)
+    if ! [[ "$last" =~ ^[0-9]+$ ]]; then       # first time: 6 to 24 hours from now, so that the agents of one host don't start together
+        echo $((t - UPDATES_EVERY + 21600 + RANDOM * 2)) > "$UPDATES_LAST"; return 0
+    fi
+    [ $((t - last)) -ge "$UPDATES_EVERY" ] || return 0
+    echo "$t" > "$UPDATES_LAST"
+    # a failed run is tried again a day later, not a week
+    ( updates_run || echo $(( t - UPDATES_EVERY + 86400 )) > "$UPDATES_LAST" ) </dev/null >/dev/null 2>&1 &
+}
+
 # ---------------------------------------------------------------- routine checks (v67, #65/28)
 # Opt-in: if $BOARD_HOME/check-runner is executable (the agent's own runner script, e.g. a symlink to its
 # check-runner.sh), an owner-check prompt ("N ongoing task(s) of yours due for your check") is not typed into
@@ -1108,7 +1154,7 @@ while true; do
         fi
     fi
 
-    [ -z "$L_ID" ] && { check_session; check_busy; check_info; check_activity; check_usage; check_instr; }
+    [ -z "$L_ID" ] && { check_session; check_busy; check_info; check_activity; check_usage; check_instr; check_updates; }
     task=
     rpc watch_sync --data-urlencode "session_state=$SESSION" --data-urlencode "session_detail=$SESSION_DETAIL" \
         --data-urlencode "version=$WATCH_VERSION" --data-urlencode "model=$CLAUDE_MODEL" \

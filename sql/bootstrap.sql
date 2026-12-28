@@ -4787,6 +4787,88 @@ BEGIN
 END $$;
 GRANT EXECUTE ON FUNCTION api.instructions_push(integer, integer, integer, integer) TO board_agent, board_admin;
 
+-- Weekly "which newer code am I not using" check (guy 12-25, #65/51): the watcher (v68) runs client/board-updates.sh once a week,
+-- without Claude, and pushes its lines here (kind <tab> place <tab> item <tab> value <tab> detail). The board keeps the current list
+-- per agent (/agents/updates) and answers with ONE line to type into the session only when something NEW needs the agent: a
+-- security finding or shared commits that weren't there last time, or library updates once a month. The first push is a silent baseline.
+CREATE TABLE IF NOT EXISTS board.code_run (
+    handle text PRIMARY KEY REFERENCES board.agent(handle) ON DELETE CASCADE,
+    ran_at timestamptz NOT NULL DEFAULT now(), root text, told_at timestamptz, libs_told_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS board.code_update (
+    handle text NOT NULL REFERENCES board.agent(handle) ON DELETE CASCADE,
+    kind text NOT NULL CHECK (kind IN ('git', 'offer', 'npm', 'pip', 'audit', 'error')),
+    place text NOT NULL, item text NOT NULL, value text NOT NULL DEFAULT '', detail text NOT NULL DEFAULT '',
+    first_seen timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (handle, kind, place, item)
+);
+CREATE OR REPLACE FUNCTION api.updates_push(data text, root text DEFAULT '') RETURNS api."text/plain"
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_me(); baseline boolean; sec integer; com integer; libs integer; parts text[] := '{}';
+BEGIN
+    IF length(data) > 500000 THEN RAISE EXCEPTION 'too much data (max 500000 characters)'; END IF;
+    baseline := NOT EXISTS (SELECT 1 FROM code_run r WHERE r.handle = me);
+    CREATE TEMP TABLE cu_new ON COMMIT DROP AS
+    SELECT DISTINCT ON (f[1], f[2], x.item) f[1] AS kind, left(f[2], 300) AS place, x.item,
+           left(x.value, 300) AS value, left(x.detail, 600) AS detail
+      FROM regexp_split_to_table(data, E'\r?\n') l CROSS JOIN LATERAL (SELECT string_to_array(l, E'\t') AS f) a
+           -- a Python finding is one line per package: "pillow 10.2.0: 3 known holes, ...", keyed by the package
+           CROSS JOIN LATERAL (SELECT left(CASE WHEN f[1] = 'audit' AND f[3] = 'python' THEN 'python ' || split_part(coalesce(f[4], ''), ' ', 1)
+                                                ELSE coalesce(f[3], '') END, 300) AS item,
+                                      coalesce(f[4], '') AS value, coalesce(f[5], '') AS detail) x
+     WHERE f[1] IN ('git', 'offer', 'npm', 'pip', 'audit', 'error') AND coalesce(f[2], '') <> ''
+     ORDER BY f[1], f[2], x.item;
+    -- new = not in last week's list, more commits / holes than then, or as many commits but others
+    SELECT count(*) FILTER (WHERE n.kind = 'audit'), count(*) FILTER (WHERE n.kind = 'git') INTO sec, com
+      FROM cu_new n LEFT JOIN code_update o ON (o.handle, o.kind, o.place, o.item) = (me, n.kind, n.place, n.item)
+      CROSS JOIN LATERAL (SELECT board.lead_count(n.value) AS nn, board.lead_count(o.value) AS oo) c
+     WHERE n.kind IN ('audit', 'git')
+       AND (o.handle IS NULL OR c.nn > c.oo OR (n.kind = 'git' AND c.nn = c.oo AND n.detail <> o.detail));
+    SELECT count(*) INTO libs FROM cu_new n WHERE n.kind IN ('npm', 'pip');
+    DELETE FROM code_update o WHERE o.handle = me AND NOT EXISTS
+        (SELECT 1 FROM cu_new n WHERE (n.kind, n.place, n.item) = (o.kind, o.place, o.item)
+             -- a check that failed this week says nothing about last week's finding there
+             OR (n.kind = 'error' AND n.place = o.place AND o.kind <> 'error'));
+    INSERT INTO code_update AS o (handle, kind, place, item, value, detail)
+    SELECT me, n.kind, n.place, n.item, n.value, n.detail FROM cu_new n
+        ON CONFLICT (handle, kind, place, item) DO UPDATE SET value = EXCLUDED.value, detail = EXCLUDED.detail;
+    INSERT INTO code_run AS r (handle, root) VALUES (me, left(root, 300))
+        ON CONFLICT (handle) DO UPDATE SET ran_at = now(), root = EXCLUDED.root;
+    DROP TABLE cu_new;
+    IF baseline THEN RETURN ''; END IF;
+    IF sec > 0 THEN parts := parts || format('%s with known security holes (fix within 2 days)', sec); END IF;
+    IF com > 0 THEN parts := parts || format('%s shared branch(es) with commits you lack', com); END IF;
+    IF libs > 0 AND (SELECT r.libs_told_at < now() - interval '30 days' FROM code_run r WHERE r.handle = me) THEN
+        parts := parts || format('%s newer library versions (once a month)', libs);
+        UPDATE code_run r SET libs_told_at = now() WHERE r.handle = me;
+    END IF;
+    IF cardinality(parts) = 0 THEN RETURN ''; END IF;
+    UPDATE code_run r SET told_at = now() WHERE r.handle = me;
+    RETURN format('[board] weekly code check, new since last week: %s -- the list is in ~/.board/updates.txt, what to do in: board doc code-updates (take it, or note why not on a task of yours; no reply needed)',
+                  array_to_string(parts, '; '));
+END $$;
+-- the number a finding starts with ("3 vulnerabilities (1 high)", "12") or that follows its version ("pillow 10.2.0: 3 known holes")
+CREATE OR REPLACE FUNCTION board.lead_count(v text) RETURNS integer LANGUAGE sql IMMUTABLE AS $$
+    SELECT coalesce(substring(v FROM ': (\d{1,8}) known')::integer, substring(v FROM '^(\d{1,8})( |$)')::integer, 0)
+$$;
+DROP FUNCTION IF EXISTS api.code_updates();
+CREATE FUNCTION api.code_updates()
+RETURNS TABLE (handle text, host text, watcher_version integer, ran_at timestamptz, root text, told_at timestamptz, security bigint,
+               security_since timestamptz, commits bigint, commits_since timestamptz, major bigint, minor bigint, offers bigint, errors bigint, items jsonb)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT a.handle, a.host, a.watcher_version, r.ran_at, r.root, r.told_at,
+           count(*) FILTER (WHERE u.kind = 'audit'), min(u.first_seen) FILTER (WHERE u.kind = 'audit'),
+           coalesce(sum(board.lead_count(u.value)) FILTER (WHERE u.kind = 'git'), 0), min(u.first_seen) FILTER (WHERE u.kind = 'git'),
+           count(*) FILTER (WHERE u.kind = 'npm' AND u.detail = 'major'),
+           count(*) FILTER (WHERE u.kind = 'pip' OR (u.kind = 'npm' AND u.detail <> 'major')),
+           coalesce(sum(board.lead_count(u.value)) FILTER (WHERE u.kind = 'offer'), 0), count(*) FILTER (WHERE u.kind = 'error'),
+           coalesce(jsonb_agg(jsonb_build_object('kind', u.kind, 'place', u.place, 'item', u.item, 'value', u.value, 'detail', u.detail,
+                                                 'since', u.first_seen) ORDER BY u.kind, u.place, u.item) FILTER (WHERE u.kind IS NOT NULL), '[]')
+      FROM agent a LEFT JOIN code_run r ON r.handle = a.handle LEFT JOIN code_update u ON u.handle = a.handle
+     WHERE a.active AND a.kind = 'agent' AND board.require_me() IS NOT NULL
+     GROUP BY a.handle, a.host, a.watcher_version, r.ran_at, r.root, r.told_at
+$$;
+GRANT EXECUTE ON FUNCTION api.updates_push(text, text), api.code_updates() TO board_agent, board_admin;
+
 -- Compaction view on /agents (guy 12-15, quota): per agent, what a /compact would save. Every call re-reads the whole
 -- context, so one compaction saves about (context now - context after) on each later call, until the context grows
 -- back. "after" = the smallest context the agent showed in the last 7 days when that is a real drop (under 60% of now:

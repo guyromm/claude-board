@@ -13,6 +13,7 @@
 # master and main of every remote are compared. Another shared branch (e.g. the vertical sites'): tell the script once,
 #   git -C <checkout> config --add board.shared origin/<branch>
 # Leave one out (not ours to follow):  git -C <checkout> config --add board.notshared origin/<branch>
+# Compare without fetching (e.g. an auto-updater rebuilds on every fetch):  git -C <checkout> config board.nofetch true
 set -u
 ROOT="${1:-$HOME}"; export GIT_TERMINAL_PROMPT=0
 export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=10}"
@@ -28,7 +29,7 @@ git_repo() {
     git -C "$(dirname "$d")" rev-parse --show-toplevel >/dev/null 2>&1 && [ "$d" != "$ROOT" ] && nested=1
     [ -n "$(git -C "$d" remote)" ] || return 0
     skip=" $(git -C "$d" config --get-all board.notshared 2>/dev/null | tr '\n' ' ') "
-    for r in $(git -C "$d" remote); do
+    [ "$(git -C "$d" config --bool board.nofetch 2>/dev/null)" = true ] || for r in $(git -C "$d" remote); do
         timeout 60 git -C "$d" fetch -q "$r" 2>/dev/null || { out error "$n" "git fetch $r failed"; continue; }
     done
     shared=$(git -C "$d" config --get-all board.shared 2>/dev/null)
