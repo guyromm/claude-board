@@ -1,6 +1,7 @@
 <script lang="ts">
 	import favicon from '#lib/assets/favicon.svg';
 	import { page } from '$app/state';
+	import { tick } from 'svelte';
 	import { goto, afterNavigate } from '$app/navigation';
 	import { head, sectionTitle } from '#lib/title.svelte.ts';
 	import { API, api, ago, session, signOut, syncAuth, sessionBlocked, watcherSilent, SESSION_PROBLEM, expiresSoon, expiresIn } from '#lib/api.svelte.ts';
@@ -136,6 +137,31 @@
 	// it closes again on every navigation
 	let menuOpen = $state(false);
 	$effect(() => { void page.url.pathname; menuOpen = false; });
+	// one low line (guy 12-29): the largest font from 14 px down to 10 px at which the whole bar fits this window; if even 10 px
+	// doesn't fit, or on a phone (up to 700 px), the nav folds behind the ☰ button
+	let bar = $state<HTMLElement>();
+	const fit = () => {
+		if (!bar) return;
+		const wide = window.innerWidth > 700;
+		bar.classList.toggle('fold', !wide);
+		let px = 14;
+		bar.style.fontSize = px + 'px';
+		if (!wide) return;
+		while (bar.scrollWidth > bar.clientWidth && px > 10) bar.style.fontSize = (px -= 0.5) + 'px';
+		if (bar.scrollWidth > bar.clientWidth) { bar.style.fontSize = '14px'; bar.classList.add('fold'); }
+	};
+	$effect(() => {
+		// everything in the bar whose width changes
+		void [counts.t, counts.r, blocked.length, expiring.length, tune, usage, push.on, push.error, session.current];
+		tick().then(fit);
+	});
+	$effect(() => {
+		if (!bar) return;
+		const ro = new ResizeObserver(fit); // window resize, zoom, the chat dock pinned beside the page
+		ro.observe(bar.parentElement!);
+		document.fonts?.ready.then(fit);
+		return () => ro.disconnect();
+	});
 	const hint = (n: { key?: string }) => (n.key ? `Alt+${n.key.toUpperCase()}` : undefined);
 	const active = (href: string) =>
 		href === '/' ? page.url.pathname === '/' || page.url.pathname.startsWith('/m/')
@@ -151,11 +177,11 @@
 </svelte:head>
 
 <header>
-	<div class="bar">
+	<div class="bar" bind:this={bar}>
 		<div class="brandcol">
-			<a class="mark" href="/"><img src={favicon} alt="" width="22" height="22" /><b>board<span>{brand}</span></b></a>
+			<a class="mark" href="/"><img src={favicon} alt="" width="16" height="16" /><b>board<span>{brand}</span></b></a>
 			<!-- the quota autotuner's multipliers (guy 12-22): nudge x (1/h) on idle nudges + PM sweep, compact x h on the auto-compact threshold -->
-			{#if tune}<a class="tune" href="/usage" title="Autotune ({tune.autotune ? 'on' : 'off'}): steers the weekly Claude quota toward the even pace (the dashed line on /usage). {tune.tune_note ?? ''}. Nudges and the PM sweep every {iv(tune.nudge_every_eff)} / {iv(tune.sweep_every_eff)} (set: {iv(tune.idle_nudge_every)} / {iv(tune.pm_sweep_every)}); auto-compact at {tune.compact_k_eff}k tokens (set: {tune.auto_compact_k}k). Updated {tune.tune_at?.slice(11, 16) ?? '?'}Z, hourly.">nudge ×{Number(tune.nudge_mult).toFixed(2)} · compact ×{Number(tune.compact_mult).toFixed(2)}</a>{/if}
+			{#if tune}<a class="tune" href="/usage" title="n = nudge, c = compact. Autotune ({tune.autotune ? 'on' : 'off'}): steers the weekly Claude quota toward the even pace (the dashed line on /usage). {tune.tune_note ?? ''}. Nudges and the PM sweep every {iv(tune.nudge_every_eff)} / {iv(tune.sweep_every_eff)} (set: {iv(tune.idle_nudge_every)} / {iv(tune.pm_sweep_every)}); auto-compact at {tune.compact_k_eff}k tokens (set: {tune.auto_compact_k}k). Updated {tune.tune_at?.slice(11, 16) ?? '?'}Z, hourly.">n×{+Number(tune.nudge_mult).toFixed(2)} c×{+Number(tune.compact_mult).toFixed(2)}</a>{/if}
 		</div>
 		{#if session.current}
 			<button class="menubtn" aria-expanded={menuOpen} aria-controls="mainnav" onclick={() => (menuOpen = !menuOpen)}>
@@ -289,13 +315,14 @@
 	header { background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
 	.bar {
 		/* the full window width (guy 12-15: the nav wrapped after Usage at 1100px with plenty of screen left) */
-		max-width: none; margin: 0 auto; padding: 0.6rem 1rem;
-		display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
+		max-width: none; margin: 0 auto; padding: 0 0.6rem; line-height: 1.3; font-size: 14px; /* font-size: fit() */
+		display: flex; align-items: center; gap: 0.9em; white-space: nowrap;
 	}
-	.mark { font-family: var(--mono); font-weight: 700; color: var(--ink); font-size: 1.05rem; display: inline-flex; align-items: center; gap: 0.45rem; }
+	.bar button { font-size: inherit; padding-block: 0; }
+	.mark { font-family: var(--mono); font-weight: 700; color: var(--ink); display: inline-flex; align-items: center; gap: 0.35em; }
 	.mark:hover { text-decoration: none; }
-	.brandcol { display: flex; flex-direction: column; line-height: 1.1; }
-	.tune { font-family: var(--mono); font-size: 0.68rem; color: var(--muted); padding-left: calc(22px + 0.45rem); white-space: nowrap; }
+	.brandcol { display: flex; align-items: center; gap: 0.6em; }
+	.tune { font-family: var(--mono); font-size: 0.8em; color: var(--muted); }
 	.mark img { display: block; }
 	.mark span { color: var(--muted); font-weight: 400; }
 	.sessions-alert {
@@ -307,19 +334,19 @@
 	.expiry-alert { display: block; background: #fff3bf; color: #5c3c00; text-align: center; padding: 0.35rem 1rem; font-size: 0.88rem; border-top: 1px solid #f0d060; }
 	.expiry-alert a { color: #5c3c00; }
 	@media (max-width: 700px) { .expiry-alert.scrolled { display: none; } }
-	nav { display: flex; gap: 0.85rem; flex: 1; flex-wrap: wrap; }
-	nav a { color: var(--muted); padding: 0.2rem 0; border-bottom: 2px solid transparent; }
+	nav { display: flex; gap: 0.85em; flex: 1 0 auto; }
+	nav a { color: var(--muted); padding: 0.1em 0 0; border-bottom: 2px solid transparent; }
 	nav a.on { color: var(--ink); border-bottom-color: var(--accent); text-decoration: none; }
-	.who { display: flex; gap: 0.75rem; align-items: center; font-size: 0.9rem; }
+	.who { display: flex; gap: 0.7em; align-items: center; }
 	.who span { font-family: var(--mono); }
-	.bell { font-size: 1rem; text-decoration: none; }
+	.bell { text-decoration: none; }
 	.bell.err { outline: 1px solid var(--warn); border-radius: 4px; }
 	.perr { color: var(--warn); font-size: 0.75rem; max-width: 18rem; }
 	.menubtn { display: none; }
-	@media (max-width: 700px) {
-		.bar { gap: 0.4rem 1rem; }
+	.bar:global(.fold) {
+		flex-wrap: wrap; gap: 0.2rem 0.8rem; padding-block: 0.2rem;
 		.menubtn { display: inline-flex; align-items: center; gap: 0.35rem; order: 2; background: var(--panel); color: var(--ink);
-			border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem 0.7rem; font: inherit; font-size: 0.95rem; cursor: pointer; }
+			border: 1px solid var(--line); border-radius: 6px; padding: 0.2rem 0.6rem; font: inherit; font-size: 0.95rem; cursor: pointer; }
 		.menubtn .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--warn); }
 		.who { order: 3; margin-left: auto; }
 		nav { display: none; order: 4; flex-basis: 100%; flex-direction: column; gap: 0; font-size: 1rem; }

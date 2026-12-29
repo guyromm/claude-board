@@ -11,7 +11,7 @@
 	// Kanban over board.task: one column per status. ?root=ID[,ID...] narrows to those tasks and everything under
 	// them, ?not=ID[,ID...] hides those trees (e.g. "all projects except pethelp": ?not=1), ?who=HANDLE narrows to
 	// one assignee. Cards are dragged between columns (and reordered within one).
-	let tasks = $state<Task[]>([]);
+	let tasks = $state.raw<Task[]>([]);
 	let agents = $state<Agent[]>([]);
 	let error = $state('');
 	let busy = $state(false);
@@ -25,10 +25,25 @@
 	let projOpen = $state(false);
 
 	// (guy 12-10: no "Answered recently" list here; answers stay on each task's page)
-	const load = () =>
-		apiAll<Task>('/tasks?status=neq.cancelled&order=position,id')
-			.then((r) => { tasks = r.data; error = ''; })
-			.catch((e) => (error = e.message));
+	// (guy 12-29: "takes ages to load") two small requests instead of every task with its full description: the open tasks (with
+	// the texts the cards show), and the done ones with only the short fields. A refresh asks only for the done ones that changed.
+	const SHORT = 'id,parent_id,title,status,assignee,position,activity_at,updated_at,needs_human,overdue_checkin,subtasks,subtasks_done,threads,path,umbrella,kind,slug,system,project_id,assignee_system,human_level';
+	let doneRows = new Map<number, Task>(), doneSince = '';
+	const load = async () => {
+		try {
+			const [open, done] = await Promise.all([
+				apiAll<Task>(`/tasks?select=${SHORT},human_reason,last_note&status=not.in.(done,cancelled)&order=position,id`),
+				apiAll<Task>(`/tasks?select=${SHORT}&${doneSince ? `status=in.(done,cancelled)&updated_at=gte.${encodeURIComponent(doneSince)}` : 'status=eq.done'}&order=position,id`)
+			]);
+			for (const t of done.data) {
+				if (t.updated_at > doneSince) doneSince = t.updated_at;
+				if (t.status === 'done') doneRows.set(t.id, t); else doneRows.delete(t.id);
+			}
+			for (const t of open.data) doneRows.delete(t.id);
+			tasks = [...open.data, ...doneRows.values()].sort((a, b) => a.position - b.position || a.id - b.id);
+			error = '';
+		} catch (e) { error = (e as Error).message; }
+	};
 	$effect(() => { load(); return every(REFRESH_MS, load, ['task']); });
 	$effect(() => { api<Agent[]>('/agents?select=handle,kind,active&active=is.true&order=kind.desc,handle').then((r) => (agents = r.data)); });
 	// the system catalog: which systems each agent runs and which projects use them (labels umbrella subtasks)
@@ -60,6 +75,10 @@
 		: !incl.length && excl.length ? `All except ${excl.map((id) => (byId.get(id) ? shortName(byId.get(id)!) : `#${id}`)).join(', ')}`
 		: '');
 	const column = (s: TaskStatus) => shown.filter((t) => t.status === s);
+	// the Done column shows the newest few; its heading and the link below open all of them
+	const DONE_CARDS = 40;
+	const cards = (s: TaskStatus) => s !== 'done' ? column(s)
+		: column(s).sort((a, b) => (a.activity_at < b.activity_at ? 1 : -1)).slice(0, DONE_CARDS);
 	// urgent first, then soon, then whenever (the PM's or the human's rating, api.task_urgency); within a level projects
 	// first, then systems, then operations; first-seen order within each
 	const lvl = (t: Task) => t.human_level ?? 2;
@@ -112,13 +131,13 @@
 		const prev = col[i - 1]?.position, next = col[i]?.position;
 		const position = prev === undefined && next === undefined ? 0 : prev === undefined ? next! - 1 : next === undefined ? prev + 1 : (prev + next) / 2;
 		if (t.status === status && t.position === position) return;
-		const old = { status: t.status, position: t.position };
-		t.status = status; t.position = position; // optimistic
+		tasks = tasks.map((x) => (x.id === t.id ? { ...x, status, position } : x)).sort((a, b) => a.position - b.position || a.id - b.id); // optimistic; load() below puts the truth back
 		try {
-			await api('/rpc/task_update', { body: { id: t.id, status: status === old.status ? null : status, position } });
+			await api('/rpc/task_update', { body: { id: t.id, status: status === t.status ? null : status, position } });
 		} catch (e) {
-			Object.assign(t, old);
+			await load();
 			error = (e as Error).message;
+			return;
 		}
 		load();
 	}
@@ -273,7 +292,7 @@
 			ondragleave={() => (over = over === s ? null : over)}
 			ondrop={(e) => { e.preventDefault(); drop(s, null); }}>
 			<h2><a href="/tasks/{s}{page.url.search}" title="{TASK_LABEL[s]}, one column per project">{TASK_LABEL[s]}</a> <span class="muted">{column(s).length}</span></h2>
-			{#each groupTree(column(s), byId) as { t, depth } (t.id)}
+			{#each groupTree(cards(s), byId) as { t, depth } (t.id)}
 				<a class="card panel" class:sub={depth > 0} href={taskHref(t)} style="--proj: {projColor(t)}; --depth: {depth}" title="project: #{rootOf(t).id} {rootOf(t).title}" draggable="true" class:human={t.needs_human} class:urgent={t.needs_human && lvl(t) === 1} class:dim={dragging === t.id}
 					ondragstart={(e) => { dragging = t.id; e.dataTransfer?.setData('text/plain', String(t.id)); }}
 					ondragend={() => { dragging = null; over = null; }}
@@ -291,11 +310,13 @@
 					{#if t.last_note && s !== 'done'}<div class="note muted">{t.last_note}</div>{/if}
 				</a>
 			{/each}
+			{#if s === 'done' && column(s).length > DONE_CARDS}<a class="more" href="/tasks/done{page.url.search}">all {column(s).length} done tasks</a>{/if}
 		</section>
 	{/each}
 </div>
 
 <style>
+	.more { display: block; padding: 0.5rem; text-align: center; }
 	.head { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-bottom: 1rem; }
 	.head h1 { margin: 0; flex: 1; min-width: 12rem; }
 	.head select { width: auto; max-width: 16rem; }
