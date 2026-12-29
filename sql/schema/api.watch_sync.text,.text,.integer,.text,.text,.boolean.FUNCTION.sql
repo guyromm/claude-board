@@ -17,6 +17,7 @@ BEGIN
         session_detail = CASE WHEN watch_sync.session_state IS NOT NULL THEN left(watch_sync.session_detail, 1000)
                               ELSE a.session_detail END,
         session_checked_at = CASE WHEN watch_sync.session_state IS NOT NULL THEN now() ELSE a.session_checked_at END,
+        login_pending = CASE watch_sync.session_state WHEN 'logged_out' THEN true WHEN 'ok' THEN false ELSE a.login_pending END,
         watcher_version = coalesce(version, a.watcher_version), last_seen_at = now(),
         claude_model = coalesce(left(nullif(model, ''), 100), a.claude_model),
         claude_version = coalesce(left(nullif(watch_sync.claude_version, ''), 40), a.claude_version),

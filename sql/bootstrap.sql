@@ -198,6 +198,7 @@ CREATE TABLE IF NOT EXISTS board.thread_lock (
 
 -- Claude session health, as seen by the agent's watcher (it reads the agent's tmux pane)
 ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS session_state text;          -- ok | logged_out | needs_input | no_claude
+ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS login_pending boolean NOT NULL DEFAULT false;  -- seen logged out, not yet seen working again
 ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS session_detail text;         -- the matching pane line / the dialog on screen
 ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS session_checked_at timestamptz;
 ALTER TABLE board.agent ADD COLUMN IF NOT EXISTS session_changed_at timestamptz;
@@ -3309,6 +3310,7 @@ BEGIN
         session_detail = CASE WHEN watch_sync.session_state IS NOT NULL THEN left(watch_sync.session_detail, 1000)
                               ELSE a.session_detail END,
         session_checked_at = CASE WHEN watch_sync.session_state IS NOT NULL THEN now() ELSE a.session_checked_at END,
+        login_pending = CASE watch_sync.session_state WHEN 'logged_out' THEN true WHEN 'ok' THEN false ELSE a.login_pending END,
         watcher_version = coalesce(version, a.watcher_version), last_seen_at = now(),
         claude_model = coalesce(left(nullif(model, ''), 100), a.claude_model),
         claude_version = coalesce(left(nullif(watch_sync.claude_version, ''), 40), a.claude_version),
@@ -5340,5 +5342,26 @@ DROP TRIGGER IF EXISTS notify_changed ON board.agent;
 CREATE TRIGGER notify_changed AFTER UPDATE ON board.agent FOR EACH ROW
     WHEN (OLD.session_state IS DISTINCT FROM NEW.session_state OR OLD.active IS DISTINCT FROM NEW.active)
     EXECUTE FUNCTION board.notify_changed();
+
+-- the PM is told when an agent is logged in (guy 12-29: a new agent got its login and board only learned it from guy):
+-- login_pending goes true at logged_out and false at the next ok, whatever dialogs come between
+ALTER TABLE board.task_notice ALTER COLUMN task_id DROP NOT NULL;   -- a notice about an agent has no task
+CREATE OR REPLACE FUNCTION board.agent_logged_in() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE pm text := (SELECT p.pm FROM board.policy p); n integer;
+BEGIN
+    IF pm IS NULL OR pm = NEW.handle THEN RETURN NULL; END IF;
+    SELECT count(*) INTO n FROM board.task t WHERE t.assignee = NEW.handle AND t.status IN ('todo', 'doing');
+    INSERT INTO board.task_notice (task_id, handle, line)
+    VALUES (NULL, pm, format('[board] agent %s@%s is logged in%s, %s open task%s -- check that it has its first job: board tasks --assignee %s',
+                             NEW.handle, coalesce(NEW.host, '?'),
+                             CASE WHEN NEW.created_at > now() - interval '7 days' THEN ' (new agent)' ELSE ' again' END,
+                             n, CASE WHEN n = 1 THEN '' ELSE 's' END, NEW.handle));
+    RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS agent_logged_in ON board.agent;
+CREATE TRIGGER agent_logged_in AFTER UPDATE ON board.agent FOR EACH ROW
+    WHEN (OLD.login_pending AND NOT NEW.login_pending AND NEW.kind = 'agent' AND NEW.active)
+    EXECUTE FUNCTION board.agent_logged_in();
 
 NOTIFY pgrst, 'reload schema';

@@ -332,7 +332,7 @@
 	.loggedout .detail { font-weight: 400; font-size: 0.75rem; white-space: pre-wrap; }
 	.loggedout .small { font-weight: 400; font-size: 0.78rem; }
 	.ver { margin-left: auto; font-size: 0.72rem; }
-	header { display: flex; gap: 0.4rem; align-items: center; }
+	header { display: flex; flex-wrap: wrap; gap: 0.2rem 0.4rem; align-items: center; }
 	.handle { font-weight: 700; color: var(--ink); }
 	.status { width: 9px; height: 9px; border-radius: 50%; background: var(--line); flex: none; }
 	.status.on { background: #22a06b; }

@@ -105,6 +105,7 @@ api.watch_sync.text,.text,.integer,.text,.text,.boolean.FUNCTION.sql
 api.whoami.FUNCTION.sql
 board.activity_painted.timestamp.with.time.zone,.timestamp.with.time.zone,.text.FUNCTION.sql
 board.activity_target.text,.timestamp.with.time.zone.FUNCTION.sql
+board.agent_logged_in.FUNCTION.sql
 board.agent_summary_inputs.text,.timestamp.with.time.zone,.timestamp.with.time.zone.FUNCTION.sql
 board.auth_handle.json.FUNCTION.sql
 board.auto_compact.FUNCTION.sql
@@ -388,6 +389,7 @@ board.task_slug_idx.INDEX.sql
 board.task_thread_thread_idx.INDEX.sql
 board.thread_link_other_idx.INDEX.sql
 board.thread_summary_version_idx.INDEX.sql
+board.agent.agent_logged_in.TRIGGER.sql
 board.recipient.guest_message_rcpt.TRIGGER.sql
 board.message.guest_message_sender.TRIGGER.sql
 board.message.message_human_answered.TRIGGER.sql
@@ -668,6 +670,7 @@ board.FUNCTION.guest_note_message.ACL.sql
 board.FUNCTION.guest_scope.ACL.sql
 board.FUNCTION.guest_tag.h.text.ACL.sql
 board.FUNCTION.is_admin.ACL.sql
+board.FUNCTION.lead_count.v.text.ACL.sql
 board.FUNCTION.me.ACL.sql
 board.FUNCTION.message_human_answered.ACL.sql
 board.FUNCTION.message_thread.ACL.sql
