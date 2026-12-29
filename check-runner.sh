@@ -27,6 +27,9 @@
 #   CHECK_TASKS="162/1/3 276/7"       only these tasks are checked here; the others go to the main session as before
 #   CHECK_DIR="$HOME/engine"          start here instead of $HOME, to load that folder's CLAUDE.md
 #   CHECK_TIMEOUT=900                 seconds
+# Name the allowed script in the CLAUDE.md of CHECK_DIR, and say there to record nothing when it fails: otherwise the run tries the
+# main session's commands, is refused, and records a PROBLEM that measured nothing (classifier, resource-manager 12-28/29).
+# ANTHROPIC_API_KEY is taken out of the run's environment: with one set, claude -p bills that API account, not the agent's login.
 # Logs: logs/check-runner/<UTC stamp>.{prompt,json,log}; tokens and cost are in the .json (usage, total_cost_usd).
 set -u
 DRY=0; WAKE=""; PEND=""
@@ -99,7 +102,7 @@ VERDICT: OK
 VERDICT: PROBLEM <one line: task, what is wrong>"
 
 START=$(date +%s)
-timeout "$CHECK_TIMEOUT" claude -p --model "${CHECK_MODEL:-opus}" --no-session-persistence --output-format json \
+timeout "$CHECK_TIMEOUT" env -u ANTHROPIC_API_KEY claude -p --model "${CHECK_MODEL:-opus}" --no-session-persistence --output-format json \
   --append-system-prompt "$RULES" "${PERM[@]}" <<< "$FULL" > "$D/$TS.json" 2> "$D/$TS.err"
 RC=$?
 SECS=$(( $(date +%s) - START ))
