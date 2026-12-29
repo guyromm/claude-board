@@ -19,7 +19,7 @@ ROOT="${1:-$HOME}"; export GIT_TERMINAL_PROMPT=0
 export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=10}"
 out() { local IFS=$'\t'; printf '%s\n' "$*"; }
 rel() { local p="${1#"$ROOT"/}"; [ "$1" = "$ROOT" ] && p="."; printf '%s' "$p"; }
-found() { find "$ROOT" -maxdepth "$1" \( -name node_modules -o -name .cache -o -name .npm -o -name .cargo -o -name .nvm -o -name .pyenv -o -name backups -o -name .claude -o -name site-packages \) -prune -o "${@:2}" -print 2>/dev/null; }
+found() { find "$ROOT" -maxdepth "$1" \( -name 'node_modules*' -o -name '.claude-code-*' -o -name .cache -o -name .npm -o -name .cargo -o -name .nvm -o -name .pyenv -o -name backups -o -name .claude -o -name site-packages \) -prune -o "${@:2}" -print 2>/dev/null; }
 
 git_repo() {
     local d="$1" n h r b ref miss own shared skip nested=0
