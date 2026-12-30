@@ -1,6 +1,6 @@
 // @ts-nocheck -- auth's file, kept close to upstream
-// board copy of auth's SvelteKit client (fetched 2026-11-21 from https://auth.webgma.co.il/client/sveltekit/auth.js,
-// reviewed; one change: the .env lookup also tries ../.env, the repo root, because the ui worker runs in web/; #275/5).
+// board copy of auth's SvelteKit client (fetched 2026-12-30 from https://auth.webgma.co.il/client/sveltekit/auth.js,
+// reviewed; board's changes are marked: ../.env lookup (#275/5), early renewal at /auth/token, signedIn() (#65/33/1)).
 // auth.webgma.co.il client for a SvelteKit app (server side only, no dependencies). Copy into src/lib/server/auth.js.
 // Guide: doc:auth-integration (https://board.webgma.co.il/docs/auth-integration).
 // Latest copy: https://auth.webgma.co.il/client/sveltekit/auth.js (source: git@git.webgma.co.il:auth client/sveltekit/auth.js)
@@ -45,12 +45,25 @@ function env(k) {
 const SECURE = { path: '/', httpOnly: true, secure: true, sameSite: 'lax' };
 const AT = 'auth_at', RT = 'auth_rt', ST = 'auth_state';
 
+// ---- every call to auth: at most 5 s, null when it can't be reached. After that pages don't try again for 10 s, so an
+// outage costs one slow page and not all of them; a sign-in (always) does try.
+let downUntil = 0;
+async function ask(path, opts = {}, always = false) {
+	if (!always && Date.now() < downUntil) return null;
+	try {
+		const r = await fetch(AUTH + path, { ...opts, signal: AbortSignal.timeout(5000) });
+		const body = await r.json().catch((e) => { if (e instanceof SyntaxError) return {}; throw e; }); // cut off halfway = not reached
+		downUntil = 0;
+		return { status: r.status, body };
+	} catch { downUntil = Date.now() + 10_000; return null; }
+}
+
 // ---- token verification against auth's public keys (cached 5 min, refetched on an unknown kid)
 let jwks = { at: 0, keys: new Map() };
 async function key(kid) {
 	if (!jwks.keys.has(kid) || Date.now() - jwks.at > 300_000) {
-		const r = await fetch(AUTH + '/.well-known/jwks.json');
-		if (r.ok) jwks = { at: Date.now(), keys: new Map((await r.json()).keys.map((k) => [k.kid, crypto.createPublicKey({ key: k, format: 'jwk' })])) };
+		const r = await ask('/.well-known/jwks.json'); // not reached: the keys we have still hold
+		if (r?.status === 200 && r.body.keys) jwks = { at: Date.now(), keys: new Map(r.body.keys.map((k) => [k.kid, crypto.createPublicKey({ key: k, format: 'jwk' })])) };
 	}
 	return jwks.keys.get(kid);
 }
@@ -70,12 +83,11 @@ async function verifyOrThrow(token) {
 	return c;
 }
 
-async function post(path, body) {
-	const r = await fetch(AUTH + path, {
+async function post(path, body, always) {
+	return (await ask(path, {
 		method: 'POST', headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ system: env('AUTH_SYSTEM'), secret: env('AUTH_CLIENT_SECRET'), ...body })
-	});
-	return { status: r.status, body: await r.json().catch(() => ({})) };
+	}, always)) ?? { status: 0, body: {} };
 }
 
 function store(cookies, r) {
@@ -107,7 +119,7 @@ export async function authenticate(event) {
 		const r = await post('/api/refresh', { refresh_token: cookies.get(RT) });
 		if (r.status === 200) { store(cookies, r.body); token = r.body.access_token; c = await verify(token); }
 		else if (r.status === 401 && !early) clear(cookies); // revoked at auth: signed out here too
-		// other errors (auth down): stay signed out for this request, keep the refresh handle for the next one
+		// other errors, or not reached (status 0): stay signed out for this request, keep the refresh handle for the next one
 	}
 	if (!c) return;
 	if (env('AUTH_LIVE_CHECK') === '1' && !(await isLive(c.sid))) { clear(cookies); return; }
@@ -137,7 +149,8 @@ export async function callback({ url, cookies }) {
 	const [state, next] = (cookies.get(ST) || '').split(' ');
 	cookies.delete(ST, { path: '/' });
 	if (!state || url.searchParams.get('state') !== state) error(400, 'Sign-in expired, try again.');
-	const r = await post('/api/exchange', { code: url.searchParams.get('code'), redirect_uri: env('AUTH_CALLBACK') });
+	const r = await post('/api/exchange', { code: url.searchParams.get('code'), redirect_uri: env('AUTH_CALLBACK') }, true);
+	if (!r.status || r.status >= 500) error(503, 'Sign-in is not available right now, please try again in a minute.');
 	if (r.status !== 200) error(r.status === 403 ? 403 : 400, r.body.error === 'no_access' ? 'No access.' : 'Sign-in failed, try again.');
 	store(cookies, r.body);
 	redirect(303, next || '/');
