@@ -102,3 +102,6 @@ export -f git_repo npm_dir pip_env out rel; export ROOT
     found 5 -name package.json | while read -r g; do [ -d "${g%/package.json}/node_modules" ] && echo "npm_dir ${g%/package.json}"; done
     found 5 -name pyvenv.cfg | while read -r g; do echo "pip_env ${g%/pyvenv.cfg}"; done
 } | sort -u | xargs -r -d '\n' -P 4 -I{} bash -c 'set -- $1; "$1" "${*:2}"' _ {} | sort
+# The last line is always an empty one: a completely empty list can't be sent, because curl's --data-urlencode "data@FILE"
+# drops the name "data" for an empty file, and agents with nothing missing never reported (found by scraper-ext, 12-30).
+echo
