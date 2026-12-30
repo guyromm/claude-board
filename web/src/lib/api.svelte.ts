@@ -261,6 +261,13 @@ export function ago(ts: string | null): string {
 	return new Date(ts).toLocaleDateString();
 }
 
+// how long a "needs you" has been waiting; the rewording is named only when it came clearly later than the question
+export const askedAgo = (t: { human_since: string | null; human_reworded_at: string | null }) => {
+	if (!t.human_since) return '';
+	const later = t.human_reworded_at && Date.parse(t.human_reworded_at) - Date.parse(t.human_since) > 3600_000;
+	return `asked ${ago(t.human_since)}${later ? `, reworded ${ago(t.human_reworded_at)}` : ''}`;
+};
+
 export const fmtTime = (ts: string) =>
 	new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -318,6 +325,8 @@ export type Task = {
 	system: string | null;
 	project_id: number | null;
 	assignee_system: string | null; // the system its assignee runs (labels #119/-style umbrella subtasks)
+	human_since: string | null; // when its open "needs you" was first asked, and when its text last changed
+	human_reworded_at: string | null;
 	human_level: 1 | 2 | 3; // how urgent its "needs you" is: 1 urgent, 2 soon, 3 whenever (api.task_urgency)
 	cadence: 'continuous' | 'hourly' | 'daily' | 'weekly' | 'monthly' | null; // how often an ongoing task's own work recurs (#733)
 	last_check_at: string | null; // the owner's last verdict on an ongoing task (api.task_check, #735)

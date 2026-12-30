@@ -646,6 +646,7 @@ api.FUNCTION.watch_sync.session_state.text,.session_detail.text,.version.integer
 api.FUNCTION.whoami.ACL.sql
 board.FUNCTION.activity_painted.since.timestamp.with.time.zone,.until.timestamp.with.time.zone,.who.text.ACL.sql
 board.FUNCTION.activity_target.ref.text,.at.timestamp.with.time.zone.ACL.sql
+board.FUNCTION.agent_logged_in.ACL.sql
 board.FUNCTION.agent_summary_inputs.h.text,.t0.timestamp.with.time.zone,.t1.timestamp.with.time.zone.ACL.sql
 board.FUNCTION.auth_handle.c.json.ACL.sql
 board.FUNCTION.auto_compact.ACL.sql

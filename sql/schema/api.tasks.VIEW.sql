@@ -2,24 +2,24 @@
 --
 
 CREATE OR REPLACE VIEW api.tasks AS
- SELECT id,
-    parent_id,
-    title,
-    description,
-    status,
-    assignee,
-    created_by,
-    (check_every)::text AS check_every,
-    due_at,
-    needs_human,
-    human_reason,
-    "position",
-    created_at,
-    updated_at,
-    status_changed_at,
-    activity_at,
-    pm_prompted_at,
-    ((status <> ALL (ARRAY['done'::text, 'cancelled'::text])) AND (activity_at < (now() - check_every))) AS overdue_checkin,
+ SELECT t.id,
+    t.parent_id,
+    t.title,
+    t.description,
+    t.status,
+    t.assignee,
+    t.created_by,
+    (t.check_every)::text AS check_every,
+    t.due_at,
+    t.needs_human,
+    t.human_reason,
+    t."position",
+    t.created_at,
+    t.updated_at,
+    t.status_changed_at,
+    t.activity_at,
+    t.pm_prompted_at,
+    ((t.status <> ALL (ARRAY['done'::text, 'cancelled'::text])) AND (t.activity_at < (now() - t.check_every))) AS overdue_checkin,
     ( SELECT count(*) AS count
            FROM board.task c
           WHERE ((c.parent_id = t.id) AND (c.status <> 'cancelled'::text))) AS subtasks,
@@ -37,25 +37,33 @@ CREATE OR REPLACE VIEW api.tasks AS
           WHERE ((n.task_id = t.id) AND (n.body <> ''::text))
           ORDER BY n.id DESC
          LIMIT 1) AS last_note,
-    path,
-    umbrella,
-    kind,
-    slug,
-    url,
-    system,
-    board.task_project(id) AS project_id,
+    t.path,
+    t.umbrella,
+    t.kind,
+    t.slug,
+    t.url,
+    t.system,
+    board.task_project(t.id) AS project_id,
     ( SELECT i.system
            FROM board.system_instance i
           WHERE (i.agent = t.assignee)
           ORDER BY i.system
          LIMIT 1) AS assignee_system,
-    human_level,
-    cadence,
-    last_check_at,
-    last_check_ok,
-    last_check_by,
-    COALESCE(((status = 'ongoing'::text) AND (owner_prompted_at < (now() - GREATEST('02:00:00'::interval, (check_every / (4)::double precision)))) AND (COALESCE(last_check_at, '-infinity'::timestamp with time zone) < owner_prompted_at)), false) AS check_late
-   FROM board.task t;
+    t.human_level,
+    t.cadence,
+    t.last_check_at,
+    t.last_check_ok,
+    t.last_check_by,
+    COALESCE(((t.status = 'ongoing'::text) AND (t.owner_prompted_at < (now() - GREATEST('02:00:00'::interval, (t.check_every / (4)::double precision)))) AND (COALESCE(t.last_check_at, '-infinity'::timestamp with time zone) < t.owner_prompted_at)), false) AS check_late,
+    h.human_since,
+    h.human_reworded_at
+   FROM (board.task t
+     LEFT JOIN LATERAL ( SELECT min(n.created_at) AS human_since,
+            max(n.created_at) AS human_reworded_at
+           FROM board.task_note n
+          WHERE ((n.task_id = t.id) AND (n.change ~ 'escalated to the human: '::text) AND (n.id > COALESCE(( SELECT max(e.id) AS max
+                   FROM board.task_note e
+                  WHERE ((e.task_id = t.id) AND (e.change ~ '(escalation answered by |escalation cleared)'::text))), (0)::bigint)))) h ON (t.needs_human));
 
 
 --

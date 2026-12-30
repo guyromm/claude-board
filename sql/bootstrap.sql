@@ -1802,8 +1802,17 @@ SELECT t.id, t.parent_id, t.title, t.description, t.status, t.assignee, t.create
        (SELECT i.system FROM board.system_instance i WHERE i.agent = t.assignee ORDER BY i.system LIMIT 1) AS assignee_system,
        t.human_level, t.cadence, t.last_check_at, t.last_check_ok, t.last_check_by,
        coalesce(t.status = 'ongoing' AND t.owner_prompted_at < now() - greatest(interval '2 hours', t.check_every / 4)
-                AND coalesce(t.last_check_at, '-infinity') < t.owner_prompted_at, false) AS check_late
-FROM board.task t;
+                AND coalesce(t.last_check_at, '-infinity') < t.owner_prompted_at, false) AS check_late,
+       h.human_since, h.human_reworded_at
+FROM board.task t
+-- since when the open "needs you" waits: the first escalation after the last answer or clearing, and its latest wording
+LEFT JOIN LATERAL (
+    SELECT min(n.created_at) AS human_since, max(n.created_at) AS human_reworded_at
+    FROM board.task_note n
+    WHERE n.task_id = t.id AND n.change ~ 'escalated to the human: '
+      AND n.id > coalesce((SELECT max(e.id) FROM board.task_note e WHERE e.task_id = t.id
+                           AND e.change ~ '(escalation answered by |escalation cleared)'), 0)
+) h ON t.needs_human;
 
 CREATE OR REPLACE VIEW api.task_notes AS
 SELECT n.id, n.task_id, n.author, n.body, n.change, n.created_at FROM board.task_note n;

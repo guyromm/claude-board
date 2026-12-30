@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { api, ago, fmtTime, taskRef, taskHref, TASK_STATUSES, TASK_LABEL, type Task, type TaskNote, type TaskThread, type TaskEscalation, type Agent } from '#lib/api.svelte.ts';
+	import { api, ago, askedAgo, fmtTime, taskRef, taskHref, TASK_STATUSES, TASK_LABEL, type Task, type TaskNote, type TaskThread, type TaskEscalation, type Agent } from '#lib/api.svelte.ts';
 	import { every, REFRESH_MS } from '#lib/poll.ts';
 	import { head } from '#lib/title.svelte.ts';
 	import Body from '#lib/Body.svelte';
@@ -98,6 +98,7 @@
 
 	{#if task.needs_human}
 		<div class="attn"><b>Needs you</b>
+			{#if task.human_since}<span class="muted small" title={fmtTime(task.human_since)}>{askedAgo(task)}</span>{/if}
 			<button class="link" disabled={busy} onclick={() => update({ needs_human: false })}>Clear</button>
 			<div class="need"><Md text={task.human_reason ?? ''} /></div></div>
 	{:else if lastEnded}

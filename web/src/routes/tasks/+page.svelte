@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { api, apiAll, ago, TASK_STATUSES, TASK_LABEL, HUMAN_LEVEL, type Task, type TaskStatus, type Agent, type SystemInfo, taskRef, taskHref } from '#lib/api.svelte.ts';
+	import { api, apiAll, ago, askedAgo, fmtTime, TASK_STATUSES, TASK_LABEL, HUMAN_LEVEL, type Task, type TaskStatus, type Agent, type SystemInfo, taskRef, taskHref } from '#lib/api.svelte.ts';
 	import { every, REFRESH_MS } from '#lib/poll.ts';
 	import { groupTree } from '#lib/tasktree.ts';
 	import Md from '#lib/Md.svelte';
@@ -27,12 +27,12 @@
 	// (guy 12-10: no "Answered recently" list here; answers stay on each task's page)
 	// (guy 12-29: "takes ages to load") two small requests instead of every task with its full description: the open tasks (with
 	// the texts the cards show), and the done ones with only the short fields. A refresh asks only for the done ones that changed.
-	const SHORT = 'id,parent_id,title,status,assignee,position,activity_at,updated_at,needs_human,overdue_checkin,subtasks,subtasks_done,threads,path,umbrella,kind,slug,system,project_id,assignee_system,human_level';
+	const SHORT = 'id,parent_id,title,status,assignee,position,activity_at,updated_at,needs_human,overdue_checkin,subtasks,subtasks_done,threads,path,umbrella,kind,slug,system,project_id,assignee_system,human_level,human_reason,human_since,human_reworded_at';
 	let doneRows = new Map<number, Task>(), doneSince = '';
 	const load = async () => {
 		try {
 			const [open, done] = await Promise.all([
-				apiAll<Task>(`/tasks?select=${SHORT},human_reason,last_note&status=not.in.(done,cancelled)&order=position,id`),
+				apiAll<Task>(`/tasks?select=${SHORT},last_note&status=not.in.(done,cancelled)&order=position,id`),
 				apiAll<Task>(`/tasks?select=${SHORT}&${doneSince ? `status=in.(done,cancelled)&updated_at=gte.${encodeURIComponent(doneSince)}` : 'status=eq.done'}&order=position,id`)
 			]);
 			for (const t of done.data) {
@@ -257,6 +257,7 @@
 					{#if groupStart(attention, i)}<li class="grp">{GROUP[labelOf(t).group]}</li>{/if}
 					<li class="need lvi{lvl(t)}" value={i + 1}><span class="pname" style="--proj: {projColor(t)}">{projName(t)}</span>
 						<a href={taskHref(t)}><b>{taskRef(t)}</b> {t.title}</a>
+						{#if t.human_since}<span class="muted small" title={fmtTime(t.human_since)}>{askedAgo(t)}</span>{/if}
 						{#if replying !== t.id}<button class="link reply" class:draft={!!replies[t.id]} onclick={() => (replying = t.id)}
 							title="answer with a note: it clears this from Needs you and tells {t.assignee ?? 'the PM'}">↩ {replies[t.id] ? 'draft' : 'reply'}</button>{/if}
 						<select class="rate" value={lvl(t)} disabled={busy} title="how urgent this is (re-rate it)" aria-label="urgency of {taskRef(t)}"
