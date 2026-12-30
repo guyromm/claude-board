@@ -16,21 +16,24 @@
 # Compare without fetching (e.g. an auto-updater rebuilds on every fetch):  git -C <checkout> config board.nofetch true
 set -u
 ROOT="${1:-$HOME}"; export GIT_TERMINAL_PROMPT=0
-export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=10}"
 out() { local IFS=$'\t'; printf '%s\n' "$*"; }
 rel() { local p="${1#"$ROOT"/}"; [ "$1" = "$ROOT" ] && p="."; printf '%s' "$p"; }
 found() { find "$ROOT" -maxdepth "$1" \( -name 'node_modules*' -o -name '.claude-code-*' -o -name .cache -o -name .npm -o -name .cargo -o -name .nvm -o -name .pyenv -o -name backups -o -name .claude -o -name site-packages \) -prune -o "${@:2}" -print 2>/dev/null; }
 
 git_repo() {
-    local d="$1" n h r b ref miss own shared skip nested=0
+    local d="$1" ssh n h r b ref miss own shared skip nested=0
     n=$(rel "$d"); h=$(git -C "$d" rev-parse -q --verify HEAD 2>/dev/null) || return 0
     # a linked worktree shares its repo with the main checkout: count it once
     [ -f "$d/.git" ] && grep -q '/worktrees/' "$d/.git" && return 0
     git -C "$(dirname "$d")" rev-parse --show-toplevel >/dev/null 2>&1 && [ "$d" != "$ROOT" ] && nested=1
     [ -n "$(git -C "$d" remote)" ] || return 0
     skip=" $(git -C "$d" config --get-all board.notshared 2>/dev/null | tr '\n' ' ') "
+    # the checkout's own ssh command (its own key) counts: GIT_SSH_COMMAND would override it, and on a home shared by several
+    # projects another project's key or open connection would be used (found by degoogle, 12-30)
+    ssh="$(git -C "$d" config core.sshCommand 2>/dev/null)"
+    ssh="${ssh:-${GIT_SSH_COMMAND:-ssh}} -o BatchMode=yes -o ConnectTimeout=10 -o ControlPath=none"
     [ "$(git -C "$d" config --bool board.nofetch 2>/dev/null)" = true ] || for r in $(git -C "$d" remote); do
-        timeout 60 git -C "$d" fetch -q "$r" 2>/dev/null || { out error "$n" "git fetch $r failed"; continue; }
+        timeout 60 env GIT_SSH_COMMAND="$ssh" git -C "$d" fetch -q "$r" 2>/dev/null || { out error "$n" "git fetch $r failed"; continue; }
     done
     shared=$(git -C "$d" config --get-all board.shared 2>/dev/null)
     for r in $(git -C "$d" remote); do for b in master main; do shared="$shared $r/$b"; done; done
