@@ -67,7 +67,10 @@
 			top = vv?.offsetTop ?? 0; height = h;
 			const at = document.activeElement;
 			const field = at instanceof HTMLIFrameElement || at instanceof HTMLTextAreaElement || at instanceof HTMLInputElement;
+			const was = typing;
 			typing = !wide && touch.matches && field && full - h > 150 ? [...(box?.querySelectorAll('section') ?? [])].findIndex((x) => x.contains(at)) : -1;
+			// the keyboard was closed with the phone's own button: the field still has the focus; let go, so its input folds away
+			if (was >= 0 && typing < 0 && field && full - h <= 150) (at as HTMLElement).blur();
 		};
 		// moving from one field to the other keeps the keyboard; a tap into the framed chat only shows as this window losing focus
 		const later = () => setTimeout(size, 60);
@@ -112,11 +115,11 @@
 				{#if h === 'board'}
 					<div class="own">
 						<div class="left">{@render left()}</div>
-						<ClaudePage permalinkBase="/claude" pgrst={API}
+						<ClaudePage foldInput={!wide} permalinkBase="/claude" pgrst={API}
 							getToken={() => session.current?.token ?? null} refreshToken={async () => { await syncAuth(); return session.current?.token ?? null; }}
 							isAdmin={() => !!session.current?.is_admin} loginUrl="/login?next=" summaryUrl="/summary" renderers={boardRenderers} title={null} />
 					</div>
-				{:else}<AgentChat docked handle={h} {left} />{/if}
+				{:else}<AgentChat docked fold={!wide} handle={h} {left} />{/if}
 			</section>
 		{/each}
 		{#if !wide}

@@ -13,7 +13,7 @@
 	import type { Snippet } from 'svelte';
 	import Md from '#lib/Md.svelte';
 
-	let { handle, onclose, docked = false, left }: { handle: string; onclose?: () => void; docked?: boolean; left?: Snippet } = $props();
+	let { handle, onclose, docked = false, fold = false, left }: { handle: string; onclose?: () => void; docked?: boolean; fold?: boolean; left?: Snippet } = $props();
 	const NOTE = 'board.chat.note';
 	let note = $state(!localStorage.getItem(NOTE));
 	const hideNote = () => { note = false; localStorage.setItem(NOTE, '1'); };
@@ -67,6 +67,20 @@
 	});
 	$effect(() => { if (tab === 'board' && frame !== null) { if (!docked) box?.focus(); list?.scrollTo({ top: list.scrollHeight }); } });
 
+	// fold (a phone with two chats): the input shows only while it is used, else a round ✎ button over the messages
+	let writing = $state(false);
+	let form = $state<HTMLFormElement>();
+	const folded = $derived(fold && !writing && !sending && !error);
+	function unfold() { writing = true; form?.classList.remove('folded'); box?.focus({ preventScroll: true }); } // within the tap, or iOS keeps the keyboard shut
+	const maybeFold = () => setTimeout(() => { if (!form?.contains(document.activeElement)) writing = false; }, 250);
+	$effect(() => {
+		if (!list) return;
+		let h = list.clientHeight;
+		const ro = new ResizeObserver(() => { if (!list) return; const low = list.scrollHeight - list.scrollTop - h < 80; h = list.clientHeight; if (low) list.scrollTop = list.scrollHeight; });
+		ro.observe(list);
+		return () => ro.disconnect();
+	});
+
 	const last = $derived(msgs.at(-1));
 	// a reply when the last exchange is less than a day old, else a new thread
 	const replies = $derived(!fresh && !!last && Date.now() - new Date(last.created_at).getTime() < 864e5);
@@ -118,7 +132,8 @@
 				</div>
 			{/each}
 		</div>
-		<form onsubmit={(e) => { e.preventDefault(); void send(); }}>
+		{#if folded && handle}<button class="write" class:has={!!draft} onclick={unfold} title="Write to {handle}" aria-label="Write to {handle}">✎</button>{/if}
+		<form class:folded bind:this={form} onfocusin={() => (writing = true)} onfocusout={maybeFold} onsubmit={(e) => { e.preventDefault(); void send(); }}>
 			<textarea bind:this={box} bind:value={draft} rows={docked ? 1 : 3} disabled={!handle} dir="auto" onkeydown={key} placeholder="Message {handle}… (Ctrl+Enter sends)" aria-label="Message {handle}"></textarea>
 			<div class="row">
 				{#if error}<span class="error">{error}</span>
@@ -154,7 +169,11 @@
 	form textarea { font-family: var(--sans); }
 	.row { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
 	.row button:not(.link) { padding: 0.3rem 0.9rem; }
-	.chat.docked { position: static; width: auto; height: auto; flex: 1; min-height: 0; border: 0; border-radius: 0; box-shadow: none; }
+	.chat.docked { position: relative; inset: auto; width: auto; height: auto; flex: 1; min-height: 0; border: 0; border-radius: 0; box-shadow: none; }
+	form.folded { display: none; }
+	.write { position: absolute; right: 0.6rem; bottom: 0.6rem; z-index: 5; width: 2.7rem; height: 2.7rem; border-radius: 50%; padding: 0;
+		background: #1e8f4e; color: #fff; font-size: 1.25rem; line-height: 1; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); }
+	.write.has::after { content: ''; position: absolute; top: 0.1rem; right: 0.1rem; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: #e0a800; }
 	.docked header { padding: 0.2rem 0.5rem; gap: 0.4rem; }
 	.docked form { padding: 0.3rem 0.5rem; }
 	.docked textarea { font-size: 1rem; field-sizing: content; max-height: 30dvh; } /* 16 px: iOS zooms into smaller fields */
