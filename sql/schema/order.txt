@@ -208,6 +208,8 @@ board.doc.TABLE.sql
 api.attachments.VIEW.sql
 board.policy.TABLE.sql
 api.autotune.VIEW.sql
+board.chat_api.TABLE.sql
+api.chat_api.VIEW.sql
 board.chat_open.TABLE.sql
 api.chat_open.VIEW.sql
 board.claude_session.TABLE.sql
@@ -310,6 +312,7 @@ board.activity_minute.activity_minute_pkey.CONSTRAINT.sql
 board.agent.agent_pkey.CONSTRAINT.sql
 board.agent_token.agent_token_pkey.CONSTRAINT.sql
 board.attachment.attachment_pkey.CONSTRAINT.sql
+board.chat_api.chat_api_pkey.CONSTRAINT.sql
 board.chat_open.chat_open_pkey.CONSTRAINT.sql
 board.claude_session.claude_session_pkey.CONSTRAINT.sql
 board.claude_usage.claude_usage_pkey.CONSTRAINT.sql
@@ -432,6 +435,7 @@ board.attachment.attachment_attached_by_fkey.FK.CONSTRAINT.sql
 board.attachment.attachment_doc_id_fkey.FK.CONSTRAINT.sql
 board.attachment.attachment_file_id_fkey.FK.CONSTRAINT.sql
 board.attachment.attachment_message_id_fkey.FK.CONSTRAINT.sql
+board.chat_api.chat_api_agent_fkey.FK.CONSTRAINT.sql
 board.chat_open.chat_open_agent_fkey.FK.CONSTRAINT.sql
 board.claude_usage.claude_usage_handle_fkey.FK.CONSTRAINT.sql
 board.code_run.code_run_handle_fkey.FK.CONSTRAINT.sql
@@ -738,6 +742,7 @@ api.TABLE.agents.ACL.sql
 api.TABLE.api_specs.ACL.sql
 api.TABLE.attachments.ACL.sql
 api.TABLE.autotune.ACL.sql
+api.TABLE.chat_api.ACL.sql
 api.TABLE.chat_open.ACL.sql
 api.TABLE.claude_sessions.ACL.sql
 api.TABLE.claude_usage_lst.ACL.sql

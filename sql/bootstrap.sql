@@ -5345,6 +5345,17 @@ CREATE TABLE IF NOT EXISTS board.chat_open (
 CREATE OR REPLACE VIEW api.chat_open AS SELECT id, agent, at, created_at FROM board.chat_open WHERE board.is_admin();
 GRANT SELECT ON api.chat_open TO board_agent, board_admin;
 
+-- where the board's pages reach an agent's claude-ui API with auth's short token for that system (guy 12-31, #1753). Rows are set on
+-- the host by hand, each after a test; the web server also allows exactly these hosts in the pages' content policy.
+CREATE TABLE IF NOT EXISTS board.chat_api (
+    agent  text PRIMARY KEY REFERENCES board.agent(handle) ON UPDATE CASCADE ON DELETE CASCADE,
+    url    text NOT NULL CHECK (url ~ '^https://[a-z0-9.-]+(/[A-Za-z0-9._/-]*[A-Za-z0-9])?$'),
+    system text NOT NULL,                      -- the name at auth (gitolite is 'git')
+    live   boolean NOT NULL DEFAULT false      -- false = known, not in use yet
+);
+CREATE OR REPLACE VIEW api.chat_api AS SELECT agent, url, system FROM board.chat_api WHERE live AND board.is_admin();
+GRANT SELECT ON api.chat_api TO board_agent, board_admin;
+
 CREATE OR REPLACE FUNCTION board.notify_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM pg_notify('board_changed', TG_TABLE_NAME);

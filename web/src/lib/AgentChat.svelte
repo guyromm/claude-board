@@ -4,7 +4,8 @@
 
 <script lang="ts">
 	// Chat with any agent without leaving the board (guy 12-31, #1746; opened from the quick menu). Two tabs:
-	//   its own chat: the agent's claude-ui page in a frame, when its site can be framed (/chat-frame)
+	//   its own chat: the board's own claude-ui on the agent's API, no second sign-in (chatApi, #1753); for the few agents whose API
+	//   doesn't take auth's token yet, their page in a frame, when their site can be framed (/chat-frame)
 	//   board messages: the messages between you and the agent as a conversation; works for every agent
 	// docked: one of the chats on /chats (#1750); left = its picker and buttons, in the header.
 	// The board agent's own chat is the dock at the bottom right; this panel sits at the bottom left, full screen on a phone.
@@ -14,6 +15,9 @@
 	import { untrack } from 'svelte';
 	import Attachments, { type Attachment } from '#lib/Attachments.svelte';
 	import Md from '#lib/Md.svelte';
+	import ClaudePage from '../../../claude-ui/web/ClaudePage.svelte';
+	import { chatApi, refusal, renew, tokenFor } from '#lib/chatApi.svelte.ts';
+	import { boardRenderers } from '#lib/claudeRenderers.ts';
 
 	let { handle, onclose, docked = false, fold = false, at = '', jump = 0, onat, left }: { handle: string; onclose?: () => void; docked?: boolean; fold?: boolean;
 		/** where to open it (/chats keeps this in its URL): m123 = a message of its own chat, 123 = a board message, messages = the board messages; a new jump number goes there again */
@@ -28,6 +32,9 @@
 	const host = $derived(url ? new URL(url).host : '');
 	let frame = $state<boolean | null>(null);   // null = being checked
 	let tab = $state<'own' | 'board'>('board');
+	let native = $state<{ url: string; system: string } | null>(null);   // the board runs this chat itself
+	let refused = $state('');
+	let cui = $state<{ show: (id: string, block?: ScrollLogicalPosition) => void }>();
 	let msgs = $state<Msg[]>([]);
 	let files = $state<Attachment[]>([]);
 	let loading = $state(true);
@@ -42,11 +49,21 @@
 
 	$effect(() => {
 		const h = handle;
-		frame = null; tab = 'board';
+		frame = null; tab = 'board'; native = null; refused = '';
 		if (!h) return;
-		fetch(`/chat-frame?handle=${encodeURIComponent(h)}`, { headers: { Authorization: `Bearer ${session.current?.token}` } })
-			.then((r) => (r.ok ? r.json() : { ok: false })).catch(() => ({ ok: false }))
-			.then((r: { ok?: boolean }) => { if (h !== handle) return; frame = !!r.ok; if (frame && !draft && !/^(\d+|messages)$/.test(untrack(() => at))) tab = 'own'; });
+		const ready = () => { if (!draft && !/^(\d+|messages)$/.test(untrack(() => at))) tab = 'own'; };
+		void (async () => {
+			const c = await chatApi(h);
+			const t = c && (await renew(c.system));
+			if (h !== handle) return;
+			if (c && t) { native = c; frame = true; return ready(); }
+			if (c) refused = refusal.get(c.system) ?? 'no answer';
+			const r: { ok?: boolean } = await fetch(`/chat-frame?handle=${encodeURIComponent(h)}`, { headers: { Authorization: `Bearer ${session.current?.token}` } })
+				.then((x) => (x.ok ? x.json() : {})).catch(() => ({}));
+			if (h !== handle) return;
+			frame = !!r.ok;
+			if (frame) ready();
+		})();
 	});
 
 	// WHERE THE READER IS, for the page's URL, and going to a given place
@@ -65,6 +82,9 @@
 		});
 	});
 	const plain = () => (frame ? 'messages' : '');
+	$effect(() => { void jump; const c = cui; if (c && /^m\d+$/.test(untrack(() => at))) c.show(untrack(() => at).slice(1), 'start'); });
+	function placed(id: number | null) { ownAt = id ? `m${id}` : ''; if (tab === 'own') onat?.(ownAt); }
+	const WHY: Record<string, string> = { no_session: 'your sign-in has ended', no_access: 'you have no admin rights there', not_listed: 'the sign-in service does not list it yet' };
 	function told(e: MessageEvent) {             // claude-ui in the frame says which message is at the top
 		if (!frameEl || e.source !== frameEl.contentWindow || !url || e.origin !== new URL(url).origin || e.data?.cui !== 'place') return;
 		ownAt = Number.isInteger(e.data.id) ? `m${e.data.id}` : '';
@@ -154,19 +174,29 @@
 <aside class="chat" class:docked aria-label="Chat with {handle}">
 	<header>
 		{#if left}{@render left()}{:else}<b class="mono">{handle}</b>{/if}
-		{#if frame}
+		{#if native && docked}
+			{#if tab === 'own'}<button class="mail" onclick={() => show('board')} title="Board messages with {handle}" aria-label="Board messages with {handle}">✉</button>
+			{:else}<button class="mail" onclick={() => show('own')}>chat</button><span class="muted small">board messages</span>{/if}
+		{:else if frame}
 			<span class="tabs">
 				<button class:on={tab === 'own'} onclick={() => show('own')}>{docked ? 'chat' : 'its chat'}</button>
 				<button class:on={tab === 'board'} onclick={() => show('board')}>{docked ? 'messages' : 'board messages'}</button>
 			</span>
 		{:else}<span class="muted small">board messages</span>{/if}
 		<span class="end">
-			{#if url}<a class="small" href={url} target="_blank" rel="noopener" title="{handle}'s own chat, in a new tab">{docked ? '↗' : 'own chat ↗'}</a>{/if}
+			{#if url && !(native && docked)}<a class="small" href={url} target="_blank" rel="noopener" title="{handle}'s own chat, in a new tab">{docked ? '↗' : 'own chat ↗'}</a>{/if}
 			{#if !docked}<a class="small" href="/chats/board,{handle}" title="This chat next to board's, on one screen">side by side</a>{/if}
 			{#if onclose}<button class="x" onclick={onclose} aria-label="Close" title="Close">×</button>{/if}
 		</span>
 	</header>
-	{#if frame && tab === 'own'}
+	{#if refused}<p class="note muted">{handle}'s chat can't open here: {WHY[refused] ?? `the sign-in service said "${refused}"`}. {#if refused === 'no_session'}<a href="/login?next={encodeURIComponent(location.pathname + location.search)}">Sign in again</a>{/if}</p>{/if}
+	{#if native && tab === 'own'}
+		{@const n = native}
+		<div class="cui">{#key n.url}
+			<ClaudePage bind:this={cui} pgrst={n.url} getToken={() => tokenFor(n.system)} refreshToken={() => renew(n.system)} isAdmin={() => true} quiet
+				permalinkBase={url ?? '/chats/' + handle} foldInput={fold} onPlace={placed} hideContext renderers={boardRenderers} title={null} />
+		{/key}</div>
+	{:else if frame && tab === 'own'}
 		{#if note}<p class="note muted">Empty, or it asks you to sign in? <a href={url} target="_blank" rel="noopener">Sign in at {host} ↗</a>, then reopen this. <button class="link" onclick={hideNote}>Hide this</button></p>{/if}
 		<iframe bind:this={frameEl} {src} title="{handle}'s chat" allow="microphone; clipboard-write; autoplay"></iframe>
 	{:else}
@@ -210,6 +240,15 @@
 	.x { background: none; color: var(--muted); font-size: 1.3rem; line-height: 1; padding: 0.1rem 0.4rem; }
 	.small { font-size: 0.8rem; }
 	.note { margin: 0; padding: 0.2rem 0.6rem; font-size: 0.72rem; border-bottom: 1px solid var(--line); }
+	/* ClaudePage sizes itself to the window; here it fills the panel. Light, like claude-ui itself */
+	.cui { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fff; color: #1c2733; }
+	.cui :global(.wrap) { height: 100%; max-width: none; flex: 1; min-height: 0; }
+	.cui :global(.wrap > header) { padding: 0.1rem 0.3rem; min-height: 1.9rem; }
+	/* on /chats: one row, claude-ui's buttons at the right of the picker */
+	.docked .cui :global(.wrap) { position: static; }
+	.docked .cui :global(.wrap > header) { position: absolute; top: 0; right: 0; z-index: 2; height: 2.4rem; min-height: 0; background: none; border: 0; gap: 0.25rem; }
+	.docked .cui :global(.wrap > header > b) { display: none; }
+	.mail { background: none; color: var(--accent); font-size: 0.9rem; padding: 0.15rem 0.45rem; }
 	iframe { flex: 1; width: 100%; border: 0; background: #fff; }
 	.list { flex: 1; overflow-y: auto; padding: 0.6rem; display: flex; flex-direction: column; gap: 0.4rem; }
 	.topic { align-self: center; max-width: 95%; font-size: 0.75rem; color: var(--muted); text-align: center; margin-top: 0.4rem; }
@@ -233,7 +272,7 @@
 	.docked .msg.mine .when, .docked .msg.mine :global(a) { color: #e3f4ea; }
 	.docked textarea { border-radius: 16px; padding: 0.5rem 0.9rem; resize: none; background: #fff; color: #1c2733; }
 	.docked .row button:not(.link) { border-radius: 999px; }
-	.docked header { padding: 0.2rem 0.5rem; gap: 0.4rem; }
+	.chat.docked > header { padding: 0.2rem 0.5rem; gap: 0.4rem; min-height: 2.4rem; box-sizing: border-box; }
 	.docked form { padding: 0.3rem 0.5rem; }
 	.docked textarea { font-size: 1rem; field-sizing: content; max-height: 30dvh; } /* 16 px: iOS zooms into smaller fields */
 	.note .link { font-size: inherit; }
