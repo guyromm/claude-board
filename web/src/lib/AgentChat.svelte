@@ -12,6 +12,7 @@
 	import { every, REFRESH_MS } from '#lib/poll.ts';
 	import type { Snippet } from 'svelte';
 	import { untrack } from 'svelte';
+	import Attachments, { type Attachment } from '#lib/Attachments.svelte';
 	import Md from '#lib/Md.svelte';
 
 	let { handle, onclose, docked = false, fold = false, at = '', jump = 0, onat, left }: { handle: string; onclose?: () => void; docked?: boolean; fold?: boolean;
@@ -28,6 +29,7 @@
 	let frame = $state<boolean | null>(null);   // null = being checked
 	let tab = $state<'own' | 'board'>('board');
 	let msgs = $state<Msg[]>([]);
+	let files = $state<Attachment[]>([]);
 	let loading = $state(true);
 	let error = $state('');
 	// svelte-ignore state_referenced_locally
@@ -69,7 +71,9 @@
 		if (tab === 'own') onat?.(ownAt);
 	}
 	let placeT: ReturnType<typeof setTimeout> | undefined;
+	let atEnd = true;                            // a picture that loads below must not push the newest message out of view
 	function scrolled() {
+		if (list) atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
 		clearTimeout(placeT);
 		placeT = setTimeout(() => {
 			if (!list || loading || goal) return;
@@ -90,6 +94,7 @@
 			const had = msgs.length;
 			const grew = data[0]?.id !== msgs.at(-1)?.id;
 			msgs = data.reverse(); error = '';
+			if (grew && data.length) api<Attachment[]>(`/attachments?message_id=in.(${data.map((m) => m.id)})&order=id`).then((r) => { if (h === handle) files = r.data; }).catch(() => {});
 			const low = !list || !had || list.scrollHeight - list.scrollTop - list.clientHeight < 80; // someone reading further up stays there
 			if (goal || (grew && low)) requestAnimationFrame(() => {
 				const el = goal ? list?.querySelector(`[data-id="${goal}"]`) : null;
@@ -165,7 +170,7 @@
 		{#if note}<p class="note muted">Empty, or it asks you to sign in? <a href={url} target="_blank" rel="noopener">Sign in at {host} ↗</a>, then reopen this. <button class="link" onclick={hideNote}>Hide this</button></p>{/if}
 		<iframe bind:this={frameEl} {src} title="{handle}'s chat" allow="microphone; clipboard-write; autoplay"></iframe>
 	{:else}
-		<div class="list" bind:this={list} onscroll={scrolled}>
+		<div class="list" bind:this={list} onscroll={scrolled} onloadcapture={() => { if (atEnd && list) list.scrollTop = list.scrollHeight; }}>
 			{#if !handle}<p class="muted">Choose an agent above.</p>
 			{:else if loading}<p class="muted">Loading…</p>
 			{:else if !msgs.length}<p class="muted">No messages between you and {handle} yet.</p>{/if}
@@ -174,6 +179,7 @@
 				<div class="msg" class:mine={m.sender === session.current?.handle} data-id={m.id} dir="auto">
 					{#if m.sender !== handle && m.sender !== session.current?.handle}<b class="small">{m.sender}</b>{/if}
 					<Md text={m.body} literal />
+					<Attachments items={files.filter((f) => f.message_id === m.id)} />
 					<a class="when" href="/m/{m.id}" title={fmtTime(m.created_at)}>{ago(m.created_at)}</a>
 				</div>
 			{/each}
