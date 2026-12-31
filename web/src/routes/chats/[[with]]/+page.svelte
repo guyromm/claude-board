@@ -156,7 +156,7 @@
 				{#if wide && i === shown.length - 1 && free}<button class="ic" onclick={() => go([...all, ''])} title="One more chat" aria-label="One more chat">+</button>{/if}
 				{#if wide && all.length > 1}<button class="ic" onclick={() => close(i)} title="Close this chat" aria-label="Close this chat">×</button>{/if}
 			{/snippet}
-			<section class:off={typing >= 0 && typing !== i} style:order={i * 2} style:flex-grow={i ? 1 - share : share} ontouchstart={touch} ontouchend={(e) => swipe(e, i)} aria-label="Chat with {h || 'an agent'}">
+			<section class:off={typing >= 0 && typing !== i} style:order={i * 2} style:flex-grow={typing >= 0 ? 1 : i ? 1 - share : share} ontouchstart={touch} ontouchend={(e) => swipe(e, i)} aria-label="Chat with {h || 'an agent'}">
 				{#if h === 'board'}
 					<div class="own">
 						<div class="left">{@render left()}</div>
