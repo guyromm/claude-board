@@ -22,7 +22,18 @@ export default defineConfig({
 						: true
 			},
 			// adapter-node: ui-prod (tmux.sh) runs `node build`; the live ui worker is the vite dev server
-			adapter: adapter()
+			adapter: adapter(),
+			// STRICT CONTENT POLICY (guy 12-31, #1753; auth's condition for the pages that hold other agents' short tokens): only our
+			// own scripts run, on every page. The API hosts are added at run time (hooks.server.ts).
+			csp: {
+				mode: 'hash',
+				directives: {
+					'default-src': ['self'], 'script-src': ['self'], 'style-src': ['self', 'unsafe-inline'],
+					'img-src': ['self', 'data:', 'blob:'], 'media-src': ['self', 'data:', 'blob:'], 'font-src': ['self', 'data:'],
+					'connect-src': ['self'], 'frame-src': ['self'], 'worker-src': ['self'], 'manifest-src': ['self'],
+					'object-src': ['none'], 'base-uri': ['none'], 'form-action': ['self'], 'frame-ancestors': ['self']
+				}
+			}
 		})
 	],
 	server: {
