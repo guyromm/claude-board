@@ -174,6 +174,13 @@
 	.write { position: absolute; right: 0.6rem; bottom: 0.6rem; z-index: 5; width: 2.7rem; height: 2.7rem; border-radius: 50%; padding: 0;
 		background: #1e8f4e; color: #fff; font-size: 1.25rem; line-height: 1; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); }
 	.write.has::after { content: ''; position: absolute; top: 0.1rem; right: 0.1rem; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: #e0a800; }
+	/* the same look as claude-ui's chat beside it */
+	.docked .list { background: var(--bg); gap: 0.5rem; }
+	.docked .msg { max-width: 100%; background: var(--panel); border-radius: 14px; border-top-left-radius: 4px; padding: 0.5rem 0.65rem; font-size: 0.95rem; line-height: 1.45; }
+	.docked .msg.mine { max-width: 88%; background: #1e8f4e; border-color: #1e8f4e; color: #fff; border-radius: 14px; border-top-right-radius: 4px; }
+	.docked .msg.mine .when, .docked .msg.mine :global(a) { color: #e3f4ea; }
+	.docked textarea { border-radius: 16px; padding: 0.5rem 0.9rem; resize: none; background: #fff; color: #1c2733; }
+	.docked .row button:not(.link) { border-radius: 999px; }
 	.docked header { padding: 0.2rem 0.5rem; gap: 0.4rem; }
 	.docked form { padding: 0.3rem 0.5rem; }
 	.docked textarea { font-size: 1rem; field-sizing: content; max-height: 30dvh; } /* 16 px: iOS zooms into smaller fields */

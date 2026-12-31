@@ -131,9 +131,12 @@
 {/if}
 
 <style>
-	.chats { position: fixed; left: 0; right: 0; z-index: 1001; display: flex; flex-direction: column; background: var(--line); overflow: hidden; }
+	.chats { position: fixed; left: 0; right: 0; z-index: 1001; display: flex; flex-direction: column; background: var(--line); overflow: hidden;
+		/* one look for every chat here: claude-ui's, which is light also when the phone is in dark mode (guy 12-31: black field, dark text) */
+		--bg: #f7f9fa; --panel: #ffffff; --ink: #1c2733; --muted: #5b6570; --line: #dfe4e8; --accent: #1e8f4e; --accent-ink: #ffffff; --accent-soft: #eaf6ef; --warn: #c0392b;
+		color: var(--ink); color-scheme: light; font-family: system-ui, sans-serif; }
 	section { flex: 1 1 0; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--panel); }
-	.own { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: #fff; color: #1c2733; color-scheme: light; }
+	.own { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 	/* ClaudePage sizes itself to the window; here it fills its part, under the picker at the left of its header */
 	.own :global(.wrap) { height: 100%; max-width: none; flex: 1; min-height: 0; }
 	.own :global(.wrap > header) { padding: 0.2rem 0.3rem; min-height: 2.2rem; justify-content: flex-end; }
