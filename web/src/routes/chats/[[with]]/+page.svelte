@@ -153,7 +153,7 @@
 		const on = e.target as HTMLElement, s = (e.currentTarget as HTMLElement).getBoundingClientRect();
 		const control = !!on.closest('button, select, a, input, textarea');
 		if (!line && (e.clientY - s.top > TITLE || (control && e.pointerType === 'mouse'))) return;
-		const y = e.clientY, x = e.clientX, id = e.pointerId, room = Math.max(80, box.clientHeight - all.length * TITLE);
+		const y = e.clientY, x = e.clientX, id = e.pointerId, room = Math.max(80, box.clientHeight - 34 - all.length * TITLE);
 		pull = { i, was: all.map(sz), moving: line, dx: null };
 		const move = (m: PointerEvent) => {
 			if (m.pointerId !== id || !pull) return;
@@ -225,11 +225,17 @@
 	<p class="muted">Only board admins can use this page.</p>
 {:else}
 	<div class="chats" class:wide class:deck={!wide} class:dragging={!!pull?.moving} class:typing={typing >= 0} bind:this={box} style:top="{top}px" style:height="{height}px" style:--title="{TITLE}px">
+		{#if !wide}
+			<div class="head">
+				<button class="ic" onclick={leave} title="Back to the board" aria-label="Back to the board">←</button>
+				<button class="add" onclick={() => { choosing = true; bar = null; }}>+ Add a chat</button>
+			</div>
+		{/if}
 		{#each shown as h, i (h)}
 			{#snippet left()}
-				{#if i === 0}<button class="ic" onclick={leave} title="Back to the board" aria-label="Back to the board">←</button>{/if}
+				{#if wide && i === 0}<button class="ic" onclick={leave} title="Back to the board" aria-label="Back to the board">←</button>{/if}
 				<AgentPick value={h} {agents} onpick={(x) => pick(i, x)} />
-				{#if i === (wide ? shown.length - 1 : 0)}<button class="ic" class:add={!wide} onclick={() => { choosing = true; bar = null; }} title="Add chats" aria-label="Add chats">+</button>{/if}
+				{#if wide && i === shown.length - 1}<button class="ic" onclick={() => { choosing = true; bar = null; }} title="Add chats" aria-label="Add chats">+</button>{/if}
 				{#if wide && all.length > 1}<button class="ic" onclick={() => close(i)} title="Close this chat" aria-label="Close this chat">×</button>{/if}
 			{/snippet}
 			<section class:off={typing >= 0 && typing !== i} style:order={i * 2} style:flex-grow={wide || typing >= 0 ? 1 : sz(h)} style:transform={pull?.i === i && pull.dx ? `translateX(${pull.dx}px)` : null} style:opacity={pull?.i === i && (pull.dx ?? 0) < -80 ? 0.5 : null} ontouchstart={touch} ontouchend={(e) => swipe(e, i)} onpointerdown={(e) => grab(e, i)} aria-label="Chat with {h || 'an agent'}">
@@ -298,7 +304,9 @@
 	.own :global(.wrap > header) { padding: 0.2rem 0.3rem; min-height: 2.2rem; justify-content: flex-end; }
 	.left { position: absolute; top: 0.25rem; left: 0.4rem; z-index: 2; display: flex; gap: 0.25rem; align-items: center; }
 	.ic { background: none; color: inherit; font-size: 1.1rem; line-height: 1; padding: 0.3rem 0.35rem; }
-	.ic.add { width: 1.75rem; height: 1.75rem; padding: 0; border-radius: 50%; background: var(--accent); color: #fff; flex: none; margin-left: 0.2rem; }
+	.head { order: -1; flex: none; height: 34px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; padding: 0 0.4rem; background: var(--panel); border-bottom: 1px solid var(--line); }
+	.add { background: var(--accent); color: #fff; border-radius: 999px; padding: 0.2rem 0.9rem; font-size: 0.88rem; font-weight: 600; }
+	.deck .own :global(.wrap > header > b) { display: none; }
 	.choose { position: absolute; inset: 0 0 auto; z-index: 1002; max-height: 100%; overflow-y: auto; box-sizing: border-box; padding: 0.6rem; background: var(--panel); border-bottom: 1px solid var(--line); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25); }
 	.choose p { display: flex; align-items: center; gap: 0.6rem; margin: 0 0 0.6rem; }
 	.choose p button { margin-left: auto; }
@@ -312,6 +320,6 @@
 	.grip::after { content: ''; width: 3rem; height: 4px; border-radius: 2px; background: var(--muted); }
 	.dragging :global(iframe) { pointer-events: none; }
 	/* hidden, not unmounted: the other chat keeps its place and its draft */
-	section.off, .typing .grip, .typing .rest { display: none; }
+	section.off, .typing .head, .typing .grip, .typing .rest { display: none; }
 	.wide { display: grid; gap: 1px; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); grid-auto-rows: minmax(0, 1fr); }
 </style>
