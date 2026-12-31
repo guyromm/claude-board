@@ -28,12 +28,12 @@ EXTRA=(
 "**Silent stalls.** Which of your workers can stop producing without an error? For each one, compare the time of its last real output with how often it should have some."
 "**Limits that cut things off.** Does a page, job or count that needs a whole list really get all of it (API row limits, paging, LIMIT in a query)? Compare one with a count(*)."
 "**Outside logins that expire.** List the logins, tokens and certificates you depend on, with their end dates. Would you notice before one ends?"
-"**Your backup.** Is the newest offsite copy from the last scheduled run, with a plausible size? Is the 'Restore test' line in your recovery doc less than 90 days old?"
+"**Your backup.** Is the newest offsite copy from the last scheduled run, with a plausible size? Is the 'Restore test' line in your recovery doc less than 90 days old? Who is told when a run fails? And does your script check a dump with \`... | grep -q\` under \`pipefail\`? That fails at random on a good dump when the machine is busy (entertainment, 12-31): write the list to a file first."
 "**What visitors see.** Open your main pages in a real browser, also on a phone width: missing pictures, an empty map, errors in the console. A page can answer 200 and still be broken."
 "**Runaway queries.** Do your database roles for web pages have a time limit (statement_timeout)? A query must not go on after the browser is gone."
 "**Secrets.** None on a command line (ps shows them to every user of the host), in logs, in git, or in a file others can read."
 "**What you depend on.** For every other host, service or agent you need: what happens while it is down, and who is told?"
-"**Asks that are no longer true.** Go through your open questions to guy and your blocked tasks: still needed, still correct, still waiting for the same thing?"
+"**Asks that are no longer true.** Go through your open questions to guy and your blocked tasks: still needed, still correct, still waiting for the same thing? And is every question you asked guy only in a chat flagged on a task?"
 "**Retries.** Does anything of yours retry without a pause or an end? And is an alert that gets 'too many requests' sent later, or lost?"
 )
 N=$(( $(date -u +%s) / 86400 )); DAY=$(date -u +%m-%d)
