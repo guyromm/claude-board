@@ -8,6 +8,8 @@
 	import { every, REFRESH_MS } from '#lib/poll.ts';
 	import { installHoverInfo } from '#lib/hoverinfo.ts';
 	import { push, pushSupported, pushRefresh, pushEnable, pushDisable } from '#lib/push.svelte.ts';
+	import QuickMenu from '#lib/QuickMenu.svelte';
+	import AgentChat from '#lib/AgentChat.svelte';
 	import ClaudeDock from '../../../claude-ui/web/ClaudeDock.svelte';
 	import { boardRenderers } from '#lib/claudeRenderers.ts';
 	import type { LayoutProps } from './$types';
@@ -133,6 +135,10 @@
 		e.preventDefault();
 		goto(n.href);
 	};
+	// quick menu (Alt+/, Ctrl+K, the 🔍 button) and the chat panel it opens; the panel stays open across pages and a reload
+	let quick = $state<QuickMenu>();
+	let chatWith = $state<string | null>(sessionStorage.getItem('board.chat'));
+	$effect(() => { if (chatWith) sessionStorage.setItem('board.chat', chatWith); else sessionStorage.removeItem('board.chat'); });
 	// phone menu (guy 12-22, from /summaries): under 700 px the nav folds behind a ☰ button that shows the current page;
 	// it closes again on every navigation
 	let menuOpen = $state(false);
@@ -194,6 +200,7 @@
 				{/each}
 			</nav>
 			<div class="who">
+				<button class="link" onclick={() => quick?.toggle()} title="Quick menu: message or chat with an agent, go anywhere (Alt+/ or Ctrl+K)" aria-label="Quick menu" aria-keyshortcuts="Alt+/ Control+K">🔍</button>
 				{#if pushSupported}
 					<button class="link bell" disabled={push.busy} onclick={() => (push.on ? pushDisable() : pushEnable())}
 						title={push.error || (push.on ? 'Browser notifications are on: you are told when an agent or a decision needs you. Click to turn off.'
@@ -227,6 +234,11 @@
 		{@render children()}
 	{/if}
 </main>
+
+{#if session.current}
+	<QuickMenu bind:this={quick} nav={[...nav, ...(session.current.is_admin ? adminNav : [])]} onchat={(h) => (chatWith = h)} />
+	{#if chatWith}<AgentChat handle={chatWith} onclose={() => (chatWith = null)} />{/if}
+{/if}
 
 <!-- claude-ui's dock: this agent's chat on every page (launcher -> popup -> pinned side panel);
      /claude is the same chat full page, so the dock steps aside there -->
