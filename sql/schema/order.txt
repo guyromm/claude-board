@@ -208,6 +208,8 @@ board.doc.TABLE.sql
 api.attachments.VIEW.sql
 board.policy.TABLE.sql
 api.autotune.VIEW.sql
+board.chat_open.TABLE.sql
+api.chat_open.VIEW.sql
 board.claude_session.TABLE.sql
 board.TABLE.claude_session.COMMENT.sql
 board.COLUMN.claude_session.who.COMMENT.sql
@@ -270,6 +272,7 @@ board.thread_summary_version.TABLE.sql
 api.thread_summary_versions.VIEW.sql
 board.attachment_id_seq.SEQUENCE.sql
 board.attention.VIEW.sql
+board.chat_open_id_seq.SEQUENCE.sql
 board.claude_session_id_seq.SEQUENCE.sql
 board.claude_session_id_seq.SEQUENCE.OWNED.BY.sql
 board.claude_usage_id_seq.SEQUENCE.sql
@@ -307,6 +310,7 @@ board.activity_minute.activity_minute_pkey.CONSTRAINT.sql
 board.agent.agent_pkey.CONSTRAINT.sql
 board.agent_token.agent_token_pkey.CONSTRAINT.sql
 board.attachment.attachment_pkey.CONSTRAINT.sql
+board.chat_open.chat_open_pkey.CONSTRAINT.sql
 board.claude_session.claude_session_pkey.CONSTRAINT.sql
 board.claude_usage.claude_usage_pkey.CONSTRAINT.sql
 board.client.client_pkey.CONSTRAINT.sql
@@ -396,6 +400,7 @@ board.message.message_human_answered.TRIGGER.sql
 board.message.message_thread.TRIGGER.sql
 board.agent.notify_changed.TRIGGER.sql
 board.attachment.notify_changed.TRIGGER.sql
+board.chat_open.notify_changed.TRIGGER.sql
 board.doc.notify_changed.TRIGGER.sql
 board.doc_comment.notify_changed.TRIGGER.sql
 board.file.notify_changed.TRIGGER.sql
@@ -427,6 +432,7 @@ board.attachment.attachment_attached_by_fkey.FK.CONSTRAINT.sql
 board.attachment.attachment_doc_id_fkey.FK.CONSTRAINT.sql
 board.attachment.attachment_file_id_fkey.FK.CONSTRAINT.sql
 board.attachment.attachment_message_id_fkey.FK.CONSTRAINT.sql
+board.chat_open.chat_open_agent_fkey.FK.CONSTRAINT.sql
 board.claude_usage.claude_usage_handle_fkey.FK.CONSTRAINT.sql
 board.code_run.code_run_handle_fkey.FK.CONSTRAINT.sql
 board.code_update.code_update_handle_fkey.FK.CONSTRAINT.sql
@@ -732,6 +738,7 @@ api.TABLE.agents.ACL.sql
 api.TABLE.api_specs.ACL.sql
 api.TABLE.attachments.ACL.sql
 api.TABLE.autotune.ACL.sql
+api.TABLE.chat_open.ACL.sql
 api.TABLE.claude_sessions.ACL.sql
 api.TABLE.claude_usage_lst.ACL.sql
 api.TABLE.clients.ACL.sql

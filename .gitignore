@@ -9,6 +9,7 @@
 !/backup.sh
 !/private-rules-sync.sh
 !/idle-nudge.sh
+!/open-chat.sh
 !/daily-round.sh
 !/check-runner.sh
 !/pgrst-jwks.sh

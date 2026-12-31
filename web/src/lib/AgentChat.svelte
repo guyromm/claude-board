@@ -1,5 +1,5 @@
 <script module lang="ts">
-	const drafts = new Map<string, string>(); // unsent text per agent, while the tab is open
+	export const drafts = new Map<string, string>(); // unsent text per agent, while the tab is open
 </script>
 
 <script lang="ts">
@@ -11,9 +11,12 @@
 	import { api, ago, fmtTime, session, chatUrls, loadChatUrls, pgEl } from '#lib/api.svelte.ts';
 	import { every, REFRESH_MS } from '#lib/poll.ts';
 	import type { Snippet } from 'svelte';
+	import { untrack } from 'svelte';
 	import Md from '#lib/Md.svelte';
 
-	let { handle, onclose, docked = false, fold = false, left }: { handle: string; onclose?: () => void; docked?: boolean; fold?: boolean; left?: Snippet } = $props();
+	let { handle, onclose, docked = false, fold = false, at = '', jump = 0, onat, left }: { handle: string; onclose?: () => void; docked?: boolean; fold?: boolean;
+		/** where to open it (/chats keeps this in its URL): m123 = a message of its own chat, 123 = a board message, messages = the board messages; a new jump number goes there again */
+		at?: string; jump?: number; onat?: (at: string) => void; left?: Snippet } = $props();
 	const NOTE = 'board.chat.note';
 	let note = $state(!localStorage.getItem(NOTE));
 	const hideNote = () => { note = false; localStorage.setItem(NOTE, '1'); };
@@ -41,18 +44,58 @@
 		if (!h) return;
 		fetch(`/chat-frame?handle=${encodeURIComponent(h)}`, { headers: { Authorization: `Bearer ${session.current?.token}` } })
 			.then((r) => (r.ok ? r.json() : { ok: false })).catch(() => ({ ok: false }))
-			.then((r: { ok?: boolean }) => { if (h !== handle) return; frame = !!r.ok; if (frame && !draft) tab = 'own'; });
+			.then((r: { ok?: boolean }) => { if (h !== handle) return; frame = !!r.ok; if (frame && !draft && !/^(\d+|messages)$/.test(untrack(() => at))) tab = 'own'; });
 	});
+
+	// WHERE THE READER IS, for the page's URL, and going to a given place
+	let src = $state<string | null>(null);       // the frame's address: only a jump changes it, never the reader's scrolling
+	let frameEl = $state<HTMLIFrameElement>();
+	let ownAt = '';
+	let extra = $state(0);                       // the board message to show: also one that isn't between the two, and everything after it
+	let goal = 0;
+	$effect(() => {
+		void jump; const u = url;
+		untrack(() => {
+			if (/^\d+$/.test(at)) { goal = extra = Number(at); tab = 'board'; void load(handle); }
+			else { extra = 0; if (at === 'messages') tab = 'board'; else if (at && frame) tab = 'own'; }
+			src = u && (/^m\d+$/.test(at) ? `${u}#${at}` : src ?? u);
+			if (/^m\d+$/.test(at)) ownAt = at;
+		});
+	});
+	const plain = () => (frame ? 'messages' : '');
+	function told(e: MessageEvent) {             // claude-ui in the frame says which message is at the top
+		if (!frameEl || e.source !== frameEl.contentWindow || !url || e.origin !== new URL(url).origin || e.data?.cui !== 'place') return;
+		ownAt = Number.isInteger(e.data.id) ? `m${e.data.id}` : '';
+		if (tab === 'own') onat?.(ownAt);
+	}
+	let placeT: ReturnType<typeof setTimeout> | undefined;
+	function scrolled() {
+		clearTimeout(placeT);
+		placeT = setTimeout(() => {
+			if (!list || loading || goal) return;
+			const y = list.getBoundingClientRect().top;
+			const top = list.scrollHeight - list.scrollTop - list.clientHeight < 80 ? null : [...list.querySelectorAll<HTMLElement>('.msg')].find((x) => x.getBoundingClientRect().bottom > y + 4);
+			const asked = extra ? list.querySelector(`[data-id="${extra}"]`)?.getBoundingClientRect() : null; // at the end, but the one it was opened at is still in view
+			onat?.(top?.dataset.id ?? (asked && asked.bottom > y ? String(extra) : plain()));
+		}, 250);
+	}
+	function show(t: 'own' | 'board') { tab = t; onat?.(t === 'own' ? ownAt : plain()); }
 
 	async function load(h: string) {
 		const me = session.current?.handle ?? '';
 		try {
-			const { data } = await api<Msg[]>(`/messages?select=id,sender,subject,body,thread_id,created_at,to_me,my_read_at&order=id.desc&limit=40&or=${encodeURIComponent(
-				`(and(sender.eq.${h},recipients.cs.{${pgEl(me)}}),and(sender.eq.${me},recipients.cs.{${pgEl(h)}}))`)}`);
+			const { data } = await api<Msg[]>(`/messages?select=id,sender,subject,body,thread_id,created_at,to_me,my_read_at&order=id.desc&limit=${extra ? 400 : 40}${extra ? `&id=gte.${extra}` : ''}&or=${encodeURIComponent(
+				`(${extra ? `id.eq.${extra},` : ''}and(sender.eq.${h},recipients.cs.{${pgEl(me)}}),and(sender.eq.${me},recipients.cs.{${pgEl(h)}}))`)}`);
 			if (h !== handle) return;
+			const had = msgs.length;
 			const grew = data[0]?.id !== msgs.at(-1)?.id;
 			msgs = data.reverse(); error = '';
-			if (grew) requestAnimationFrame(() => list?.scrollTo({ top: list.scrollHeight }));
+			const low = !list || !had || list.scrollHeight - list.scrollTop - list.clientHeight < 80; // someone reading further up stays there
+			if (goal || (grew && low)) requestAnimationFrame(() => {
+				const el = goal ? list?.querySelector(`[data-id="${goal}"]`) : null;
+				if (el && list) list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - 4; else list?.scrollTo({ top: list.scrollHeight });
+				goal = 0;
+			});
 			const unread = data.filter((m) => m.to_me && !m.my_read_at).map((m) => m.id);
 			if (unread.length && tab === 'board') api('/rpc/mark_read', { body: { ids: unread } }).catch(() => {});
 		} catch (e) { error = (e as Error).message; }
@@ -65,7 +108,7 @@
 		void load(h);
 		return every(REFRESH_MS, () => void load(h), ['message', 'recipient']);
 	});
-	$effect(() => { if (tab === 'board' && frame !== null) { if (!docked) box?.focus(); list?.scrollTo({ top: list.scrollHeight }); } });
+	$effect(() => { if (tab === 'board' && frame !== null) { if (!docked) box?.focus(); if (!untrack(() => goal || extra)) list?.scrollTo({ top: list.scrollHeight }); } });
 
 	// fold (a phone with two chats): the input shows only while it is used, else a round ✎ button over the messages
 	let writing = $state(false);
@@ -101,13 +144,15 @@
 	const key = (e: KeyboardEvent) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); } };
 </script>
 
+<svelte:window onmessage={told} />
+
 <aside class="chat" class:docked aria-label="Chat with {handle}">
 	<header>
 		{#if left}{@render left()}{:else}<b class="mono">{handle}</b>{/if}
 		{#if frame}
 			<span class="tabs">
-				<button class:on={tab === 'own'} onclick={() => (tab = 'own')}>{docked ? 'chat' : 'its chat'}</button>
-				<button class:on={tab === 'board'} onclick={() => (tab = 'board')}>{docked ? 'messages' : 'board messages'}</button>
+				<button class:on={tab === 'own'} onclick={() => show('own')}>{docked ? 'chat' : 'its chat'}</button>
+				<button class:on={tab === 'board'} onclick={() => show('board')}>{docked ? 'messages' : 'board messages'}</button>
 			</span>
 		{:else}<span class="muted small">board messages</span>{/if}
 		<span class="end">
@@ -118,15 +163,16 @@
 	</header>
 	{#if frame && tab === 'own'}
 		{#if note}<p class="note muted">Empty, or it asks you to sign in? <a href={url} target="_blank" rel="noopener">Sign in at {host} ↗</a>, then reopen this. <button class="link" onclick={hideNote}>Hide this</button></p>{/if}
-		<iframe src={url} title="{handle}'s chat" allow="microphone; clipboard-write; autoplay"></iframe>
+		<iframe bind:this={frameEl} {src} title="{handle}'s chat" allow="microphone; clipboard-write; autoplay"></iframe>
 	{:else}
-		<div class="list" bind:this={list}>
+		<div class="list" bind:this={list} onscroll={scrolled}>
 			{#if !handle}<p class="muted">Choose an agent above.</p>
 			{:else if loading}<p class="muted">Loading…</p>
 			{:else if !msgs.length}<p class="muted">No messages between you and {handle} yet.</p>{/if}
 			{#each msgs as m, i (m.id)}
 				{#if m.thread_id !== msgs[i - 1]?.thread_id}<a class="topic" href="/m/{m.thread_id}" dir="auto">{m.subject}</a>{/if}
-				<div class="msg" class:mine={m.sender !== handle} dir="auto">
+				<div class="msg" class:mine={m.sender === session.current?.handle} data-id={m.id} dir="auto">
+					{#if m.sender !== handle && m.sender !== session.current?.handle}<b class="small">{m.sender}</b>{/if}
 					<Md text={m.body} literal />
 					<a class="when" href="/m/{m.id}" title={fmtTime(m.created_at)}>{ago(m.created_at)}</a>
 				</div>

@@ -2,13 +2,15 @@
 	// /chats/board,flights (guy 12-31, #1750): several chats on one screen, each with its own agent picker. On a phone two, one above
 	// the other; while its keyboard is open only the chat being typed in shows, in all the room that is left; the line between them
 	// drags. On a wide screen up to MAX side by side (+ adds, × closes). Covers the whole window: ← goes back to the board.
-	import { goto } from '$app/navigation';
+	import { untrack } from 'svelte';
+	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
-	import ClaudePage from '../../../../../claude-ui/web/ClaudePage.svelte';
-	import AgentChat from '#lib/AgentChat.svelte';
+	import ClaudePage, { PAGE_MARK } from '../../../../../claude-ui/web/ClaudePage.svelte';
+	import AgentChat, { drafts } from '#lib/AgentChat.svelte';
 	import AgentPick from '#lib/AgentPick.svelte';
 	import { API, api, session, syncAuth } from '#lib/api.svelte.ts';
 	import { boardRenderers } from '#lib/claudeRenderers.ts';
+	import { every, REFRESH_MS } from '#lib/poll.ts';
 	import { head } from '#lib/title.svelte.ts';
 
 	const store = (k: string, v?: string) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { /* private mode */ } return null; };
@@ -21,8 +23,51 @@
 	// the open chats are the address: 'board,flights'; '' = nobody chosen yet; plain /chats = the last ones
 	const saved = store(WITH) || 'board,';
 	const all = $derived([...new Set((page.params.with ?? saved).split(','))].slice(0, MAX));
-	const go = (l: string[]) => void goto(`/chats/${l.map(encodeURIComponent).join(',')}`, { replace: true });
-	$effect(() => { store(WITH, all.join(',')); head.title = all.filter(Boolean).join(' + '); });
+	// ... and where each one is scrolled to: ?at=board:m205158,flights:17066 (m = a message of the agent's own chat, a bare number = a
+	// board message, 'messages' = its board messages). Nothing for a chat at its newest message.
+	const at = new Map((page.url.searchParams.get('at') ?? '').split(',').map((x) => x.split(':')).filter((x) => /^(m?\d+|messages)$/.test(x[1] ?? '')) as [string, string][]);
+	let jump = $state(1);                        // up = every chat goes to its place in `at` again
+	const address = (l: string[]) => {
+		const w = l.filter((h) => at.get(h)).map((h) => `${encodeURIComponent(h)}:${at.get(h)}`).join(',');
+		return `/chats/${l.map(encodeURIComponent).join(',')}${w ? '?at=' + w : ''}`;
+	};
+	const go = (l: string[]) => void goto(address(l), { replace: true, keepFocus: true });
+	const place = (h: string, a: string) => { if (a) at.set(h, a); else at.delete(h); keep(); };
+	const keep = () => { const u = address(all); if (u !== location.pathname + location.search) void replaceState(u, {}); };
+	let own = $state<{ show: (id: string, block?: ScrollLogicalPosition) => void }[]>([]);
+	$effect(() => { const c = own.find(Boolean), a = untrack(() => at.get('board')); if (c && a) c.show(a.slice(1), 'start'); });
+
+	// THE BOARD AGENT OPENS A CHAT for what it is answering (./open-chat.sh, table chat_open): beside its own when there is room, else
+	// in the other place. Never under someone's hands: while that chat is typed in or holds an unsent text it only offers.
+	type Open = { id: number; agent: string; at: string };
+	let seen = -1;
+	let bar = $state<{ text: string; label: string; act: () => void } | null>(null);
+	let barT: ReturnType<typeof setTimeout> | undefined;
+	const say = (text: string, label: string, act: () => void) => { clearTimeout(barT); bar = { text, label, act: () => { bar = null; act(); } }; barT = setTimeout(() => (bar = null), 20_000); };
+	function open(o: Open, asked = false) {
+		const before = [...all], there = shown.includes(o.agent), l = wide ? [...all] : [...shown, ...all.slice(2)];
+		const i = there ? l.indexOf(o.agent) : wide && l.length < MAX && !l.includes('') ? -1 : l.includes('') ? l.indexOf('') : l[1] === 'board' ? 0 : wide ? l.length - 1 : 1;
+		const now = i < 0 ? '' : l[i];
+		if (!asked && now && (typing === i || drafts.get(now)?.trim())) return say(`board suggests ${o.agent}`, 'open', () => open(o, true));
+		const was = at.get(o.agent);
+		if (o.at) at.set(o.agent, o.at);
+		if (!there) { const k = l.indexOf(o.agent); if (k >= 0) l.splice(k, 1); if (i < 0) l.splice(1, 0, o.agent); else l[Math.min(i, l.length)] = o.agent; go(l); }
+		else keep();
+		jump++;
+		say(`board opened ${o.agent}${o.at ? ' at a message' : ''}`, there ? 'back' : now ? `back to ${now}` : 'close it', () => { if (was) at.set(o.agent, was); else at.delete(o.agent); go(before); jump++; });
+	}
+	$effect(() => {
+		const look = async () => {
+			const r = (await api<Open[]>('/chat_open?select=id,agent,at&order=id.desc&limit=1').catch(() => null))?.data;
+			if (!r) return;
+			const o = r[0];
+			if (seen >= 0 && o && o.id > seen) open(o);
+			seen = Math.max(seen, o?.id ?? 0);
+		};
+		untrack(() => void look());
+		return every(REFRESH_MS, () => void look(), ['chat_open']);
+	});
+	$effect(() => { store(WITH, all.join(',')); untrack(keep); head.title = all.filter(Boolean).join(' + '); });
 	const roomy = matchMedia('(min-width: 900px)');
 	let wide = $state(roomy.matches);
 	$effect(() => { const f = () => (wide = roomy.matches); f(); roomy.addEventListener('change', f); return () => roomy.removeEventListener('change', f); });
@@ -115,13 +160,14 @@
 				{#if h === 'board'}
 					<div class="own">
 						<div class="left">{@render left()}</div>
-						<ClaudePage foldInput={!wide} permalinkBase="/claude" pgrst={API}
+						<ClaudePage bind:this={own[i]} onPlace={(id) => place('board', id ? `m${id}` : '')} context={() => PAGE_MARK + '\n' + location.href} hideContext foldInput={!wide} permalinkBase="/claude" pgrst={API}
 							getToken={() => session.current?.token ?? null} refreshToken={async () => { await syncAuth(); return session.current?.token ?? null; }}
 							isAdmin={() => !!session.current?.is_admin} loginUrl="/login?next=" summaryUrl="/summary" renderers={boardRenderers} title={null} />
 					</div>
-				{:else}<AgentChat docked fold={!wide} handle={h} {left} />{/if}
+				{:else}<AgentChat docked fold={!wide} handle={h} at={at.get(h) ?? ''} {jump} onat={(a) => place(h, a)} {left} />{/if}
 			</section>
 		{/each}
+		{#if bar}<div class="bar" role="status"><span>{bar.text}</span><button class="link" onclick={bar.act}>{bar.label}</button><button class="ic" onclick={() => (bar = null)} aria-label="Hide">×</button></div>{/if}
 		{#if !wide}
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 			<div class="grip" role="separator" aria-orientation="horizontal" aria-label="Move the line between the two chats" aria-valuenow={Math.round(share * 100)}
@@ -142,6 +188,9 @@
 	.own :global(.wrap > header) { padding: 0.2rem 0.3rem; min-height: 2.2rem; justify-content: flex-end; }
 	.left { position: absolute; top: 0.25rem; left: 0.4rem; z-index: 2; display: flex; gap: 0.25rem; align-items: center; }
 	.ic { background: none; color: inherit; font-size: 1.1rem; line-height: 1; padding: 0.3rem 0.35rem; }
+	.bar { position: absolute; left: 50%; top: 2.7rem; transform: translateX(-50%); z-index: 10; display: flex; gap: 0.7rem; align-items: center; white-space: nowrap;
+		padding: 0.25rem 0.4rem 0.25rem 0.8rem; border-radius: 999px; background: #1c2733; color: #fff; font-size: 0.85rem; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3); }
+	.bar .link { color: #8fe0ae; }
 	.grip { order: 1; flex: none; height: 14px; cursor: row-resize; touch-action: none; display: grid; place-items: center; }
 	.grip::after { content: ''; width: 3rem; height: 4px; border-radius: 2px; background: var(--muted); }
 	.dragging :global(iframe) { pointer-events: none; }

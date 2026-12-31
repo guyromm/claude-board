@@ -47,6 +47,12 @@ this agent's own board identity and duties) go in CLAUDE.local.md, which is not 
 Weekly, run `client/board-updates.sh` (no Claude; changes nothing): it lists shared code (claude-ui, shared branches), libraries and
 security advisories this checkout lags behind. Take what's useful, or note why not. Rules: doc:code-updates.
 
+## The human's page with several chats (/chats, guy 12-31, #1750)
+A message sent from there starts with its address: `/chats/board,flights?at=board:m123,flights:456` = which chats are open and at which message
+(m123 = a message of that agent's own chat, 456 = a board message; none = the newest). When an answer to the human is about another agent's
+work, open that agent's chat beside yours BEFORE answering: `./open-chat.sh AGENT [PLACE]`, PLACE = the board message that shows it best (any
+message, also one between two agents). Only when they write from /chats and it helps the answer; once per answer, not when it's open already.
+
 ## Every table sorts by every column (guy, repeated; 12-10: "this is repeatedly the one thing i keep asking for every time")
 Any table or grouped list shipped in the UI sorts by EVERY column from the first version: click a header to sort, click more headers
 to add them as the next keys (multi-key, numbered ▾/▴ marks), click a key again to flip it, a reset back to the default, and the
