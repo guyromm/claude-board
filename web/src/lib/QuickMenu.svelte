@@ -57,7 +57,7 @@
 	// /chats with this agent: added to the chats open there (on a phone it takes the second place), else next to board's
 	function beside(h: string): [string, string] {
 		const now = page.url.pathname.startsWith('/chats/') ? decodeURIComponent(page.url.pathname.slice(7)).split(',').filter((x) => x && x !== h) : [];
-		if (now.length) return [`Add ${h} to these chats`, `/chats/${[...(window.innerWidth >= 900 ? now : now.slice(0, 1)), h].join(',')}`];
+		if (now.length) return [`Add ${h} to these chats`, `/chats/${[...now, h].join(',')}`];
 		return h === 'board' ? ['Several chats at once', '/chats'] : [`Chat with board and ${h} side by side`, `/chats/board,${h}`];
 	}
 
