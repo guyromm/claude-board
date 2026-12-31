@@ -21,6 +21,7 @@ const SECTIONS: [RegExp, string][] = [
 	[/^\/load/, 'Load'],
 	[/^\/compose/, 'Compose'],
 	[/^\/admin/, 'Admin'],
+	[/^\/chats/, 'Chats'],
 	[/^\/claude/, 'Claude chat'],
 	[/^\/login/, 'Sign in'],
 	[/^\/join/, 'Join']

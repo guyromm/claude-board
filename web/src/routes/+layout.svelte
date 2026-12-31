@@ -92,6 +92,7 @@
 	// browser notifications (push worker): the bell shows whether this browser gets them
 	$effect(() => { if (session.current) pushRefresh().catch(() => {}); });
 
+	const twoChats = $derived(page.url.pathname.startsWith('/chats')); // several agents' chats, the whole window (#1750)
 	const nav = [
 		{ href: '/', label: 'Messages' },
 		{ href: '/tasks?needs=1', label: 'Tasks', key: 't' }, // "Needs you" open from the menu (guy 12-09)
@@ -108,7 +109,8 @@
 	];
 	const adminNav = [
 		{ href: '/admin', label: 'Admin', key: 'a' },
-		{ href: '/claude', label: 'Claude', key: 'c' }
+		{ href: '/claude', label: 'Claude', key: 'c' },
+		{ href: '/chats', label: 'Chats', key: 'm' } // several at once (#1750)
 	];
 	// menu shortcuts: Alt+key, or Alt+Shift+key (Firefox's accesskey habit). Matched on the physical key
 	// (event.code), so they work in any keyboard layout (Hebrew too). Not accesskey: Firefox wants
@@ -201,6 +203,7 @@
 			</nav>
 			<div class="who">
 				<button class="link" onclick={() => quick?.toggle()} title="Quick menu: message or chat with an agent, go anywhere (Alt+/ or Ctrl+K)" aria-label="Quick menu" aria-keyshortcuts="Alt+/ Control+K">🔍</button>
+				{#if session.current.is_admin}<a href="/chats" title="Several chats at once (Alt+M)" aria-label="Several chats at once">💬²</a>{/if}
 				{#if pushSupported}
 					<button class="link bell" disabled={push.busy} onclick={() => (push.on ? pushDisable() : pushEnable())}
 						title={push.error || (push.on ? 'Browser notifications are on: you are told when an agent or a decision needs you. Click to turn off.'
@@ -237,14 +240,14 @@
 
 {#if session.current}
 	<QuickMenu bind:this={quick} nav={[...nav, ...(session.current.is_admin ? adminNav : [])]} onchat={(h) => (chatWith = h)} />
-	{#if chatWith}<AgentChat handle={chatWith} onclose={() => (chatWith = null)} />{/if}
+	{#if chatWith && !twoChats}{#key chatWith}<AgentChat handle={chatWith} onclose={() => (chatWith = null)} />{/key}{/if}
 {/if}
 
 <!-- claude-ui's dock: this agent's chat on every page (launcher -> popup -> pinned side panel);
      /claude is the same chat full page, so the dock steps aside there -->
 {#if session.current}
 	<ClaudeDock pgrst={API} getToken={() => session.current?.token ?? null} refreshToken={async () => { await syncAuth(); return session.current?.token ?? null; }} isAdmin={() => !!session.current?.is_admin}
-		hidden={!session.current.is_admin || page.url.pathname.startsWith('/claude')} renderers={boardRenderers} summaryUrl="/summary" />
+		hidden={!session.current.is_admin || twoChats || page.url.pathname.startsWith('/claude')} renderers={boardRenderers} summaryUrl="/summary" splitUrl="/chats" />
 {/if}
 
 <style>

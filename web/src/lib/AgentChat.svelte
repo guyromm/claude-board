@@ -1,13 +1,22 @@
+<script module lang="ts">
+	const drafts = new Map<string, string>(); // unsent text per agent, while the tab is open
+</script>
+
 <script lang="ts">
 	// Chat with any agent without leaving the board (guy 12-31, #1746; opened from the quick menu). Two tabs:
 	//   its own chat: the agent's claude-ui page in a frame, when its site can be framed (/chat-frame)
 	//   board messages: the messages between you and the agent as a conversation; works for every agent
+	// docked: one of the chats on /chats (#1750); left = its picker and buttons, in the header.
 	// The board agent's own chat is the dock at the bottom right; this panel sits at the bottom left, full screen on a phone.
 	import { api, ago, fmtTime, session, chatUrls, loadChatUrls, pgEl } from '#lib/api.svelte.ts';
 	import { every, REFRESH_MS } from '#lib/poll.ts';
+	import type { Snippet } from 'svelte';
 	import Md from '#lib/Md.svelte';
 
-	let { handle, onclose }: { handle: string; onclose: () => void } = $props();
+	let { handle, onclose, docked = false, left }: { handle: string; onclose?: () => void; docked?: boolean; left?: Snippet } = $props();
+	const NOTE = 'board.chat.note';
+	let note = $state(!localStorage.getItem(NOTE));
+	const hideNote = () => { note = false; localStorage.setItem(NOTE, '1'); };
 	type Msg = { id: number; sender: string; subject: string; body: string; thread_id: number; created_at: string; to_me: boolean; my_read_at: string | null };
 
 	loadChatUrls();
@@ -18,7 +27,9 @@
 	let msgs = $state<Msg[]>([]);
 	let loading = $state(true);
 	let error = $state('');
-	let draft = $state('');
+	// svelte-ignore state_referenced_locally
+	let draft = $state(drafts.get(handle) ?? '');
+	$effect(() => { drafts.set(handle, draft); });
 	let fresh = $state(false);                   // "new topic" instead of a reply in the last thread
 	let sending = $state(false);
 	let list = $state<HTMLElement>();
@@ -27,6 +38,7 @@
 	$effect(() => {
 		const h = handle;
 		frame = null; tab = 'board';
+		if (!h) return;
 		fetch(`/chat-frame?handle=${encodeURIComponent(h)}`, { headers: { Authorization: `Bearer ${session.current?.token}` } })
 			.then((r) => (r.ok ? r.json() : { ok: false })).catch(() => ({ ok: false }))
 			.then((r: { ok?: boolean }) => { if (h !== handle) return; frame = !!r.ok; if (frame && !draft) tab = 'own'; });
@@ -48,11 +60,12 @@
 	}
 	$effect(() => {
 		const h = handle;
-		msgs = []; loading = true; fresh = false;
+		msgs = []; loading = !!h; fresh = false;
+		if (!h) return;
 		void load(h);
 		return every(REFRESH_MS, () => void load(h), ['message', 'recipient']);
 	});
-	$effect(() => { if (tab === 'board' && frame !== null) { box?.focus(); list?.scrollTo({ top: list.scrollHeight }); } });
+	$effect(() => { if (tab === 'board' && frame !== null) { if (!docked) box?.focus(); list?.scrollTo({ top: list.scrollHeight }); } });
 
 	const last = $derived(msgs.at(-1));
 	// a reply when the last exchange is less than a day old, else a new thread
@@ -74,26 +87,28 @@
 	const key = (e: KeyboardEvent) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); } };
 </script>
 
-<aside class="chat" aria-label="Chat with {handle}">
+<aside class="chat" class:docked aria-label="Chat with {handle}">
 	<header>
-		<b class="mono">{handle}</b>
+		{#if left}{@render left()}{:else}<b class="mono">{handle}</b>{/if}
 		{#if frame}
 			<span class="tabs">
-				<button class:on={tab === 'own'} onclick={() => (tab = 'own')}>its chat</button>
-				<button class:on={tab === 'board'} onclick={() => (tab = 'board')}>board messages</button>
+				<button class:on={tab === 'own'} onclick={() => (tab = 'own')}>{docked ? 'chat' : 'its chat'}</button>
+				<button class:on={tab === 'board'} onclick={() => (tab = 'board')}>{docked ? 'messages' : 'board messages'}</button>
 			</span>
 		{:else}<span class="muted small">board messages</span>{/if}
 		<span class="end">
-			{#if url}<a class="small" href={url} target="_blank" rel="noopener" title="{handle}'s own chat, in a new tab">own chat ↗</a>{/if}
-			<button class="x" onclick={onclose} aria-label="Close" title="Close">×</button>
+			{#if url}<a class="small" href={url} target="_blank" rel="noopener" title="{handle}'s own chat, in a new tab">{docked ? '↗' : 'own chat ↗'}</a>{/if}
+			{#if !docked}<a class="small" href="/chats/board,{handle}" title="This chat next to board's, on one screen">side by side</a>{/if}
+			{#if onclose}<button class="x" onclick={onclose} aria-label="Close" title="Close">×</button>{/if}
 		</span>
 	</header>
 	{#if frame && tab === 'own'}
-		<p class="note muted">Empty, or it asks you to sign in? <a href={url} target="_blank" rel="noopener">Sign in at {host} ↗</a>, then reopen this.</p>
+		{#if note}<p class="note muted">Empty, or it asks you to sign in? <a href={url} target="_blank" rel="noopener">Sign in at {host} ↗</a>, then reopen this. <button class="link" onclick={hideNote}>Hide this</button></p>{/if}
 		<iframe src={url} title="{handle}'s chat" allow="microphone; clipboard-write; autoplay"></iframe>
 	{:else}
 		<div class="list" bind:this={list}>
-			{#if loading}<p class="muted">Loading…</p>
+			{#if !handle}<p class="muted">Choose an agent above.</p>
+			{:else if loading}<p class="muted">Loading…</p>
 			{:else if !msgs.length}<p class="muted">No messages between you and {handle} yet.</p>{/if}
 			{#each msgs as m, i (m.id)}
 				{#if m.thread_id !== msgs[i - 1]?.thread_id}<a class="topic" href="/m/{m.thread_id}" dir="auto">{m.subject}</a>{/if}
@@ -104,7 +119,7 @@
 			{/each}
 		</div>
 		<form onsubmit={(e) => { e.preventDefault(); void send(); }}>
-			<textarea bind:this={box} bind:value={draft} rows="3" dir="auto" onkeydown={key} placeholder="Message {handle}… (Ctrl+Enter sends)" aria-label="Message {handle}"></textarea>
+			<textarea bind:this={box} bind:value={draft} rows={docked ? 1 : 3} disabled={!handle} dir="auto" onkeydown={key} placeholder="Message {handle}… (Ctrl+Enter sends)" aria-label="Message {handle}"></textarea>
 			<div class="row">
 				{#if error}<span class="error">{error}</span>
 				{:else if last && replies}<span class="muted small">reply in <a href="/m/{last.thread_id}">#{last.thread_id}</a> · <button type="button" class="link" onclick={() => (fresh = true)}>new topic</button></span>
@@ -139,5 +154,10 @@
 	form textarea { font-family: var(--sans); }
 	.row { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
 	.row button:not(.link) { padding: 0.3rem 0.9rem; }
-	@media (max-width: 600px) { .chat { inset: 0; width: auto; height: auto; border-radius: 0; border: 0; z-index: 1001; } }
+	.chat.docked { position: static; width: auto; height: auto; flex: 1; min-height: 0; border: 0; border-radius: 0; box-shadow: none; }
+	.docked header { padding: 0.2rem 0.5rem; gap: 0.4rem; }
+	.docked form { padding: 0.3rem 0.5rem; }
+	.docked textarea { font-size: 1rem; field-sizing: content; max-height: 30dvh; } /* 16 px: iOS zooms into smaller fields */
+	.note .link { font-size: inherit; }
+	@media (max-width: 600px) { .chat:not(.docked) { inset: 0; width: auto; height: auto; border-radius: 0; border: 0; z-index: 1001; } }
 </style>

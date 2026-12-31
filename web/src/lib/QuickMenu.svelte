@@ -54,6 +54,13 @@
 		onchat(h);
 	}
 
+	// /chats with this agent: added to the chats open there (on a phone it takes the second place), else next to board's
+	function beside(h: string): [string, string] {
+		const now = page.url.pathname.startsWith('/chats/') ? decodeURIComponent(page.url.pathname.slice(7)).split(',').filter((x) => x && x !== h) : [];
+		if (now.length) return [`Add ${h} to these chats`, `/chats/${[...(window.innerWidth >= 900 ? now : now.slice(0, 1)), h].join(',')}`];
+		return h === 'board' ? ['Several chats at once', '/chats'] : [`Chat with board and ${h} side by side`, `/chats/board,${h}`];
+	}
+
 	// one agent's rows, for its name typed or for the open page (about = what the message is about)
 	function rows(h: string, group: string, about: About | null = null, text = ''): Item[] {
 		const a = agents.find((x) => x.handle === h), on = about ? ` about ${about.subject.split(':')[0]}` : '';
@@ -61,6 +68,7 @@
 		return [
 			{ id: `${group}m-${h}`, group, name: h, label: `Message ${h}${on}`, note: text ? `“${text}”` : undefined, words: w('message send write msg'), run: () => message(h, text, about) },
 			{ id: `${group}c-${h}`, group, name: h, label: `Chat with ${h} here`, note: a?.busy ? 'working now' : undefined, words: w('chat talk here'), run: () => chat(h) },
+			...(session.current?.is_admin ? [{ id: `${group}t-${h}`, group, name: h, label: beside(h)[0], words: w('add side by side both two chats chat'), href: beside(h)[1] }] : []),
 			...(a?.claude_ui_url ? [{ id: `${group}o-${h}`, group, name: h, label: `Open ${h}${h.endsWith('s') ? '’' : '’s'} own chat`, note: 'new tab', words: w('open chat tab session claude'), href: a.claude_ui_url, out: true }] : []),
 			{ id: `${group}h-${h}`, group, name: h, label: `Correspondence with ${h}`, words: w('correspondence messages history threads'), href: `/?involving=${h}` }
 		];
