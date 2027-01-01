@@ -21,7 +21,7 @@
 		]);
 		const all = new Map<string, Person>();
 		for (const p of [...before, ...known]) all.set(p.email.toLowerCase(), p);
-		people = [...all.values()].sort((a, b) => (a.name ?? a.email).localeCompare(b.name ?? b.email));
+		people = [...all.values()].sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email));
 	}
 	const link = (s: Share) => `${location.origin}/shared/${s.id}`;
 	// the person's sign-in at auth: given with the first share, taken back with the last
