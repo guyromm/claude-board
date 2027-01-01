@@ -15,9 +15,14 @@ map_check() {   # one line per difference; nothing = in step
     for slug in $(sq "select slug from board.doc where slug like 'recovery-%' order by 1"); do
         row=$(grep -F "docs/$slug)" <<<"$map" | grep '^|' | head -1 || true)
         [ -n "$row" ] || { echo "$slug is not in the systems table"; continue; }
-        # the newest date right after "Restore test:" in the doc, as MM-DD, must appear in the map's row
+        # the newest date right after "Restore test:" in the doc; the map's "restore test" column must name that day or a later one
         d=$(sq "select body from board.doc where slug='$slug'" | grep -oiE 'restore test\**:? *\**:? *20[0-9]{2}-[01][0-9]-[0-3][0-9]' | grep -oE '20[0-9-]{8}' | sort | tail -1 || true)
-        [ -z "$d" ] || grep -qF "${d:5}" <<<"$row" || grep -qiE 'daily|nightly|each run|every night' <<<"$row" || echo "$slug: restore test $d, the map says otherwise"
+        row=$(cut -d'|' -f7 <<<"$row")
+        { [ -n "$d" ] && ! grep -qiE '(restored|tested) (daily|nightly|each run|every night)' <<<"$row"; } || continue
+        # the map writes MM-DD: a month later than this one was last year
+        m=$(grep -oE '\b[01][0-9]-[0-3][0-9]\b' <<<"$row" | while read -r x; do
+            [ "${x%-*}" -gt "$(date -u +%m)" ] && echo "$(( $(date -u +%Y) - 1 ))-$x" || echo "$(date -u +%Y)-$x"; done | sort | tail -1 || true)
+        [[ ! "$m" < "$d" ]] || echo "$slug: restore test $d, the map says ${m:-nothing}"
     done
     sq "select 'agent '||handle||' is retired but still in the systems table' from board.agent where not active" | while read -r l; do
         grep '^|' <<<"$map" | grep -qF "[$(cut -d' ' -f2 <<<"$l")](" && echo "$l" || true; done
