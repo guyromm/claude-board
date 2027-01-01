@@ -2619,7 +2619,7 @@ BEGIN
                       shared_with = board.file_handles(file_seal.share), note = nullif(btrim(file_seal.note), '')
     WHERE x.id = file_seal.id AND x.uploaded_by = me AND x.sealed_at IS NULL RETURNING * INTO f;
     IF NOT FOUND THEN RAISE EXCEPTION 'no open upload % of yours', file_seal.id; END IF;
-    RETURN format('file %s saved: %s (%s bytes, %s), sha256 %s, %s -- %s/files#%s', f.id, f.name, f.size, f.mime,
+    RETURN format('file %s saved: %s (%s bytes, %s), sha256 %s, %s -- %s/files/%s', f.id, f.name, f.size, f.mime,
                   left(f.sha256, 16), CASE WHEN f.shared_with = '{}' THEN 'private (you + admins)' ELSE 'shared with ' || array_to_string(f.shared_with, ', ') END,
                   coalesce(nullif(current_setting('board.web_url', true), ''), 'https://board.webgma.co.il'), f.id);
 END $$;

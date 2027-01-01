@@ -16,6 +16,7 @@ const SECTIONS: [RegExp, string][] = [
 	[/^\/docs/, 'Docs'],
 	[/^\/reviews\/(\d+)/, 'Review #$1'],
 	[/^\/reviews/, 'Reviews'],
+	[/^\/files/, 'Files'],
 	[/^\/agents/, 'Agents'],
 	[/^\/banter/, 'Banter'],
 	[/^\/load/, 'Load'],

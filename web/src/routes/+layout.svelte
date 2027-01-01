@@ -26,7 +26,7 @@
 	const PUBLIC = ['/login'];
 	$effect(() => {
 		if (!session.current && !PUBLIC.includes(page.url.pathname)) {
-			goto(`/login?next=${encodeURIComponent(page.url.pathname + page.url.search)}`, { replace: true });
+			goto(`/login?next=${encodeURIComponent(page.url.pathname + page.url.search + page.url.hash)}`, { replace: true });
 		}
 	});
 

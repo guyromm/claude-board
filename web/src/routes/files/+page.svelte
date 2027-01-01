@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { api, ago, session } from '#lib/api.svelte.ts';
 	import { every, REFRESH_MS } from '#lib/poll.ts';
 
@@ -73,7 +75,8 @@
 		if (!confirm(`Delete "${f.name}" for good?`)) return;
 		try { await api('/rpc/file_delete', { body: { id: f.id } }); load(); } catch (e) { error = (e as Error).message; }
 	}
-	const hash = typeof location !== 'undefined' ? location.hash.slice(1) : '';
+	// older links: /files#ID opens that file's own page
+	$effect(() => { const id = page.url.hash.slice(1); if (/^[0-9a-f-]{36}$/.test(id)) goto(`/files/${id}`, { replace: true }); });
 </script>
 
 <div class="head">
@@ -91,20 +94,21 @@
 {#if !files.length && !error}<p class="muted">No files yet. Upload one above, or from a shell: <code>board file put PATH</code>.</p>{/if}
 <ul class="list">
 	{#each shown as f (f.id)}
-		<li class="panel" id={f.id} class:hit={f.id === hash}>
-			<button class="link title" onclick={() => download(f)} title="download">{f.name}</button>
+		<li class="panel" id={f.id}>
+			<a class="title" href="/files/{f.id}">{f.name}</a>
 			<div class="muted small">
 				{size(f.size)} · {f.mime} · by {f.uploaded_by} · {ago(f.created_at)}
 				· {f.shared_with.length ? `shared with ${f.shared_with.join(', ')}` : 'private'}
 				· <span class="mono" title="sha256 {f.sha256}">{f.id.slice(0, 8)}</span>
 			</div>
 			{#if f.note}<div class="small">{f.note}</div>{/if}
-			{#if mine(f)}
 				<div class="small acts">
+					<button class="link" onclick={() => download(f)}>Download</button>
+			{#if mine(f)}
 					<button class="link" onclick={() => reshare(f)}>Share…</button>
 					<button class="link danger" onclick={() => remove(f)}>Delete</button>
-				</div>
 			{/if}
+				</div>
 		</li>
 	{/each}
 </ul>
@@ -116,7 +120,6 @@
 	.up { padding: 0.7rem 0.9rem; display: grid; gap: 0.4rem; margin-bottom: 1rem; }
 	.list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.5rem; }
 	.list li { padding: 0.7rem 0.9rem; display: grid; gap: 0.2rem; }
-	.list li.hit { outline: 2px solid var(--accent, #36c); }
 	.title { font-weight: 600; text-align: left; }
 	.small { font-size: 0.8rem; }
 	.link { background: none; border: 0; padding: 0; color: var(--link, #36c); cursor: pointer; font: inherit; }
