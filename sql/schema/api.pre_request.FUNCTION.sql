@@ -11,6 +11,9 @@ BEGIN
     PERFORM set_config('statement_timeout', '30s', true);
     -- auth.webgma.co.il token: only for board, with board's grant, for an active human (board.auth_handle)
     IF c ->> 'iss' = 'https://auth.webgma.co.il' THEN
+        -- an outside person (#198/2/3): only the three calls that open what was shared with them
+        IF c ->> 'aud' = 'board' AND c ->> 'role' = 'board_anon'
+           AND coalesce(current_setting('request.path', true), '') ~ '^/rpc/shared_(list|item|file)$' THEN RETURN; END IF;
         IF board.auth_handle(c) IS NULL THEN
             RAISE EXCEPTION 'no board access for this auth.webgma.co.il sign-in' USING ERRCODE = '28000',
                 HINT = 'ask guy for a board grant at auth.webgma.co.il';

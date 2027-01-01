@@ -70,6 +70,11 @@ api.set_offline_ok.text,.boolean.FUNCTION.sql
 api.set_profile_canon.text,.text,.boolean.FUNCTION.sql
 api.set_summary_days.text,.integer.FUNCTION.sql
 api.set_throttle.text,.text.FUNCTION.sql
+api.share_add.text,.uuid,.text.FUNCTION.sql
+api.share_remove.uuid.FUNCTION.sql
+api.shared_file.uuid,.uuid.FUNCTION.sql
+api.shared_item.uuid.FUNCTION.sql
+api.shared_list.FUNCTION.sql
 api.submit_login_code.bigint,.text.FUNCTION.sql
 api.summaries.boolean,.integer.FUNCTION.sql
 api.summarize.bigint,.text,.text,.boolean,.text,.bigint.FUNCTION.sql
@@ -143,6 +148,7 @@ board.needs_you_due.FUNCTION.sql
 board.needs_you_reply.text,.text,.text,.text.FUNCTION.sql
 board.needs_you_resolved.FUNCTION.sql
 board.notify_changed.FUNCTION.sql
+board.outsider.FUNCTION.sql
 board.prereview_context.text.FUNCTION.sql
 board.prereview_prompt.FUNCTION.sql
 board.prereview_save.text,.text,.jsonb,.text.FUNCTION.sql
@@ -152,6 +158,7 @@ board.remote_repo.text.FUNCTION.sql
 board.require_admin.FUNCTION.sql
 board.require_curator.FUNCTION.sql
 board.require_me.FUNCTION.sql
+board.require_person.FUNCTION.sql
 board.review_classify.bigint.FUNCTION.sql
 board.review_clear_flags.bigint.FUNCTION.sql
 board.review_deps_fill.FUNCTION.sql
@@ -167,6 +174,9 @@ board.review_task_refs.text.FUNCTION.sql
 board.review_tasks_fill.FUNCTION.sql
 board.review_url.bigint.FUNCTION.sql
 board.schedule_notifications.bigint.FUNCTION.sql
+board.share.TABLE.sql
+board.TABLE.share.COMMENT.sql
+board.share_mine.board.share.FUNCTION.sql
 board.sign_jwt.json.FUNCTION.sql
 board.split_list.text.FUNCTION.sql
 board.summary_due_line.text.FUNCTION.sql
@@ -255,6 +265,7 @@ board.review_fact.TABLE.sql
 board.task_dep.TABLE.sql
 api.reviews.VIEW.sql
 api.review_task_debt.VIEW.sql
+api.shares.VIEW.sql
 api.summary_settings.VIEW.sql
 board.system_instance.TABLE.sql
 api.system_catalog.VIEW.sql
@@ -349,6 +360,7 @@ board.review_prereview.review_prereview_pkey.CONSTRAINT.sql
 board.review_prereview_version.review_prereview_version_pkey.CONSTRAINT.sql
 board.review_rev.review_rev_pkey.CONSTRAINT.sql
 board.secret.secret_pkey.CONSTRAINT.sql
+board.share.share_pkey.CONSTRAINT.sql
 board.system_instance.system_instance_pkey.CONSTRAINT.sql
 board.system.system_pkey.CONSTRAINT.sql
 board.task_alias.task_alias_pkey.CONSTRAINT.sql
@@ -386,6 +398,8 @@ board.review_comment_review.INDEX.sql
 board.review_line_h.INDEX.sql
 board.review_line_rid.INDEX.sql
 board.review_live.INDEX.sql
+board.share_doc.INDEX.sql
+board.share_file.INDEX.sql
 board.task_assignee_idx.INDEX.sql
 board.task_dep_on_idx.INDEX.sql
 board.task_note_task_idx.INDEX.sql
@@ -481,6 +495,9 @@ board.review_fact.review_fact_review_id_fkey.FK.CONSTRAINT.sql
 board.review_line.review_line_review_id_fkey.FK.CONSTRAINT.sql
 board.review_rev.review_rev_review_id_fkey.FK.CONSTRAINT.sql
 board.review.review_task_id_fkey.FK.CONSTRAINT.sql
+board.share.share_doc_id_fkey.FK.CONSTRAINT.sql
+board.share.share_file_id_fkey.FK.CONSTRAINT.sql
+board.share.share_shared_by_fkey.FK.CONSTRAINT.sql
 board.system_instance.system_instance_agent_fkey.FK.CONSTRAINT.sql
 board.system_instance.system_instance_system_fkey.FK.CONSTRAINT.sql
 board.system.system_owner_fkey.FK.CONSTRAINT.sql
@@ -621,6 +638,11 @@ api.FUNCTION.set_offline_ok.handle.text,.offline_ok.boolean.ACL.sql
 api.FUNCTION.set_profile_canon.profile.text,.model.text,.switch.boolean.ACL.sql
 api.FUNCTION.set_summary_days.handle.text,.days.integer.ACL.sql
 api.FUNCTION.set_throttle.name.text,.value.text.ACL.sql
+api.FUNCTION.share_add.person.text,.file.uuid,.doc.text.ACL.sql
+api.FUNCTION.share_remove.id.uuid.ACL.sql
+api.FUNCTION.shared_file.share.uuid,.file.uuid.ACL.sql
+api.FUNCTION.shared_item.id.uuid.ACL.sql
+api.FUNCTION.shared_list.ACL.sql
 api.FUNCTION.submit_login_code.id.bigint,.code.text.ACL.sql
 api.FUNCTION.summaries.pending.boolean,.lim.integer.ACL.sql
 api.FUNCTION.summarize.id.bigint,.status.text,.summary.text,.needs_human.boolean,.human_reason.text,.through.bigint.ACL.sql
@@ -690,6 +712,7 @@ board.FUNCTION.needs_you_due.ACL.sql
 board.FUNCTION.needs_you_reply.reply_id.text,.external_id.text,.handle.text,.body.text.ACL.sql
 board.FUNCTION.needs_you_resolved.ACL.sql
 board.FUNCTION.notify_changed.ACL.sql
+board.FUNCTION.outsider.ACL.sql
 board.FUNCTION.prereview_context.grp.text.ACL.sql
 board.FUNCTION.prereview_prompt.ACL.sql
 board.FUNCTION.prereview_save.grp.text,.summary.text,.items.jsonb,.by.text.ACL.sql
@@ -713,6 +736,7 @@ board.FUNCTION.review_task_refs.txt.text.ACL.sql
 board.FUNCTION.review_tasks_fill.ACL.sql
 board.FUNCTION.review_url.id.bigint.ACL.sql
 board.FUNCTION.schedule_notifications.msg.bigint.ACL.sql
+board.FUNCTION.share_mine.s.board.share.ACL.sql
 board.FUNCTION.sign_jwt.claims.json.ACL.sql
 board.FUNCTION.split_list.s.text.ACL.sql
 board.FUNCTION.summary_due_line.me.text.ACL.sql
@@ -764,6 +788,7 @@ api.TABLE.review_prereviews.ACL.sql
 api.TABLE.review_revs.ACL.sql
 api.TABLE.reviews.ACL.sql
 api.TABLE.review_task_debt.ACL.sql
+api.TABLE.shares.ACL.sql
 api.TABLE.summary_settings.ACL.sql
 api.TABLE.system_catalog.ACL.sql
 api.TABLE.systems.ACL.sql

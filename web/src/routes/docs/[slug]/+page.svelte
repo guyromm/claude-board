@@ -7,6 +7,7 @@
 	import { head } from '#lib/title.svelte.ts';
 	import { tick, untrack } from 'svelte';
 	import { norm, type DocComment as Cmt } from '#lib/anchor.ts';
+	import ShareOut from '#lib/ShareOut.svelte';
 	import DocComments from '#lib/DocComments.svelte';
 	import Attachments, { type Attachment } from '#lib/Attachments.svelte';
 
@@ -202,6 +203,7 @@
 		<article class="doc panel" bind:this={article} onclick={sortTable}></article>
 		<p class="hint muted">Select any passage to comment on it. The doc's author gets a board message.</p>{/if}
 
+	<ShareOut doc={doc.slug} version={doc.version} />
 	{#if attachments.length}<section class="attachments"><h2>Attached files</h2><Attachments items={attachments} /></section>{/if}
 
 	<DocComments bind:this={cbox} slug={doc.slug} version={shown.version} current={doc.version} root={raw ? null : article} {rendered} bind:comments bind:composing />

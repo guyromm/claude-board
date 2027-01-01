@@ -816,6 +816,9 @@ BEGIN
     PERFORM set_config('statement_timeout', '30s', true);
     -- auth.webgma.co.il token: only for board, with board's grant, for an active human (board.auth_handle)
     IF c ->> 'iss' = 'https://auth.webgma.co.il' THEN
+        -- an outside person (#198/2/3): only the three calls that open what was shared with them
+        IF c ->> 'aud' = 'board' AND c ->> 'role' = 'board_anon'
+           AND coalesce(current_setting('request.path', true), '') ~ '^/rpc/shared_(list|item|file)$' THEN RETURN; END IF;
         IF board.auth_handle(c) IS NULL THEN
             RAISE EXCEPTION 'no board access for this auth.webgma.co.il sign-in' USING ERRCODE = '28000',
                 HINT = 'ask guy for a board grant at auth.webgma.co.il';
@@ -5328,6 +5331,130 @@ DO $$ DECLARE t text; BEGIN
     END LOOP;
 END $$;
 GRANT EXECUTE ON FUNCTION board.guest_scope(), board.guest_tag(text) TO board_anon, board_agent, board_admin;
+
+-- ---------------------------------------------------------------- SHARES: one file or doc for an outside person (guy 2027-01-01, #198/2/3)
+-- guy picks a file or a doc and a person's email; that person signs in through auth.webgma.co.il and sees only that item.
+-- Their token carries the role board_anon (auth's "signed in, nothing more"): it has no identity on the board (board.me() is
+-- NULL) and api.pre_request lets it reach only /rpc/shared_list, /rpc/shared_item and /rpc/shared_file, which check this table
+-- on every call. Only a person signed in as an admin shares or withdraws; agents can't. A doc is shared as the version guy
+-- saw: later versions and later attachments stay inside until guy shares again. Matched by email until the first open, then
+-- by the person's id at auth (sub).
+CREATE TABLE IF NOT EXISTS board.share (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    email       text NOT NULL CHECK (email = lower(email) AND email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' AND length(email) < 255),
+    sub         text,
+    file_id     uuid REFERENCES board.file ON DELETE CASCADE,
+    doc_id      bigint REFERENCES board.doc ON DELETE CASCADE,
+    doc_version integer,
+    shared_by   text NOT NULL REFERENCES board.agent(handle),
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    revoked_at  timestamptz,
+    revoked_by  text,
+    last_opened_at timestamptz,
+    opens       integer NOT NULL DEFAULT 0,
+    CHECK ((file_id IS NULL) <> (doc_id IS NULL)), CHECK ((doc_id IS NULL) = (doc_version IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS share_file ON board.share (file_id, email) WHERE revoked_at IS NULL AND file_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS share_doc ON board.share (doc_id, email) WHERE revoked_at IS NULL AND doc_id IS NOT NULL;
+COMMENT ON TABLE board.share IS 'one file or doc opened to one outside person by an admin (#198/2/3); the register of who got what, when, and when they opened it';
+
+-- the claims of an outside person's token, NULL for everybody else
+CREATE OR REPLACE FUNCTION board.outsider() RETURNS json LANGUAGE sql STABLE AS $$
+    SELECT c FROM (SELECT nullif(current_setting('request.jwt.claims', true), '')::json AS c) x
+    WHERE c ->> 'iss' = 'https://auth.webgma.co.il' AND c ->> 'aud' = 'board' AND c ->> 'role' = 'board_anon'
+      AND coalesce(c ->> 'sub', '') <> ''
+$$;
+CREATE OR REPLACE FUNCTION board.share_mine(s board.share) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT coalesce(s.revoked_at IS NULL AND CASE WHEN s.sub IS NULL THEN s.email = lower(c ->> 'email') ELSE s.sub = c ->> 'sub' END, false)
+    FROM (SELECT board.outsider() AS c) x
+$$;
+
+-- a person's own admin sign-in only: no agent, whatever its rights
+CREATE OR REPLACE FUNCTION board.require_person() RETURNS text LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    IF NOT board.via_auth() THEN RAISE EXCEPTION 'only a signed-in person can share with someone outside' USING ERRCODE = '42501'; END IF;
+    RETURN board.me();
+END $$;
+
+CREATE OR REPLACE FUNCTION api.share_add(person text, file uuid DEFAULT NULL, doc text DEFAULT NULL) RETURNS json
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_person(); e text := lower(btrim(share_add.person)); d board.doc; s board.share;
+BEGIN
+    IF (share_add.file IS NULL) = (share_add.doc IS NULL) THEN RAISE EXCEPTION 'give a file or a doc'; END IF;
+    IF e !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN RAISE EXCEPTION 'this is not an email address'; END IF;
+    IF share_add.file IS NOT NULL THEN
+        PERFORM 1 FROM file f WHERE f.id = share_add.file AND f.sealed_at IS NOT NULL;
+        IF NOT FOUND THEN RAISE EXCEPTION 'no such file'; END IF;
+        INSERT INTO share (email, file_id, shared_by) VALUES (e, share_add.file, me)
+        ON CONFLICT (file_id, email) WHERE revoked_at IS NULL AND file_id IS NOT NULL DO UPDATE SET email = excluded.email RETURNING * INTO s;
+    ELSE
+        SELECT * INTO d FROM board.doc x WHERE x.slug = share_add.doc;
+        IF NOT FOUND THEN RAISE EXCEPTION 'no such doc'; END IF;
+        -- sharing again = the version of today, with the attachments of today
+        INSERT INTO share (email, doc_id, doc_version, shared_by) VALUES (e, d.id, d.version, me)
+        ON CONFLICT (doc_id, email) WHERE revoked_at IS NULL AND doc_id IS NOT NULL
+            DO UPDATE SET doc_version = excluded.doc_version, created_at = now(), shared_by = excluded.shared_by RETURNING * INTO s;
+    END IF;
+    RETURN json_build_object('id', s.id, 'email', s.email);
+END $$;
+
+-- withdraw; `left` = open shares this person still has (0: auth can drop the sign-in too)
+CREATE OR REPLACE FUNCTION api.share_remove(id uuid) RETURNS json
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE me text := board.require_person(); s board.share;
+BEGIN
+    UPDATE share x SET revoked_at = now(), revoked_by = me WHERE x.id = share_remove.id AND x.revoked_at IS NULL RETURNING * INTO s;
+    IF NOT FOUND THEN RAISE EXCEPTION 'this share is already withdrawn'; END IF;
+    RETURN json_build_object('email', s.email, 'left', (SELECT count(*) FROM share x WHERE x.email = s.email AND x.revoked_at IS NULL));
+END $$;
+
+CREATE OR REPLACE VIEW api.shares AS
+SELECT s.id, s.email, s.file_id, d.slug AS doc, s.doc_version, d.version AS doc_now, coalesce(f.name, d.title) AS title, s.shared_by, s.created_at,
+       s.revoked_at, s.revoked_by, s.last_opened_at, s.opens, s.sub IS NOT NULL AS signed_in
+FROM board.share s LEFT JOIN board.file f ON f.id = s.file_id LEFT JOIN board.doc d ON d.id = s.doc_id
+WHERE board.is_admin();
+
+-- what the signed-in outside person may open
+CREATE OR REPLACE FUNCTION api.shared_list() RETURNS json
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT coalesce(json_agg(json_build_object('id', s.id, 'title', coalesce(f.name, d.title), 'kind', CASE WHEN s.file_id IS NULL THEN 'doc' ELSE 'file' END,
+                                               'shared_at', s.created_at) ORDER BY s.created_at DESC), '[]')
+    FROM share s LEFT JOIN file f ON f.id = s.file_id LEFT JOIN doc d ON d.id = s.doc_id WHERE board.share_mine(s)
+$$;
+-- one shared item: a file with its bytes, or a doc's shared version with its attachments' names. An admin sees the same (a preview,
+-- not counted as opened).
+CREATE OR REPLACE FUNCTION api.shared_item(id uuid) RETURNS json
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = board, public AS $$
+DECLARE s board.share; f board.file; t text; b text; fm text;
+BEGIN
+    SELECT * INTO s FROM share x WHERE x.id = shared_item.id AND (board.share_mine(x) OR (board.via_auth() AND x.revoked_at IS NULL));
+    IF NOT FOUND THEN RAISE EXCEPTION 'this page is not shared with you, or no longer' USING ERRCODE = '42501'; END IF;
+    IF board.outsider() IS NOT NULL THEN
+        UPDATE share x SET opens = x.opens + 1, last_opened_at = now(), sub = coalesce(x.sub, board.outsider() ->> 'sub') WHERE x.id = s.id;
+    END IF;
+    IF s.file_id IS NOT NULL THEN
+        SELECT * INTO f FROM file x WHERE x.id = s.file_id;
+        RETURN json_build_object('kind', 'file', 'name', f.name, 'size', f.size, 'b64', replace(encode(f.bytes, 'base64'), E'\n', ''));
+    END IF;
+    SELECT x.title, x.body, x.format INTO t, b, fm FROM doc x WHERE x.id = s.doc_id AND x.version = s.doc_version;
+    IF NOT FOUND THEN SELECT x.title, x.body, x.format INTO t, b, fm FROM doc_version x WHERE x.doc_id = s.doc_id AND x.version = s.doc_version; END IF;
+    RETURN json_build_object('kind', 'doc', 'name', t, 'format', fm, 'body', b, 'files', (
+        SELECT coalesce(json_agg(json_build_object('id', x.id, 'name', x.name, 'size', x.size) ORDER BY a.attached_at), '[]')
+        FROM attachment a JOIN file x ON x.id = a.file_id WHERE a.doc_id = s.doc_id AND a.attached_at <= s.created_at));
+END $$;
+-- an attachment of a shared doc
+CREATE OR REPLACE FUNCTION api.shared_file(share uuid, file uuid) RETURNS json
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = board, public AS $$
+    SELECT json_build_object('kind', 'file', 'name', f.name, 'size', f.size, 'b64', replace(encode(f.bytes, 'base64'), E'\n', ''))
+    FROM board.share s JOIN attachment a ON a.doc_id = s.doc_id AND a.attached_at <= s.created_at JOIN board.file f ON f.id = a.file_id
+    WHERE s.id = shared_file.share AND f.id = shared_file.file AND (board.share_mine(s) OR (board.via_auth() AND s.revoked_at IS NULL))
+    LIMIT 1
+$$;
+REVOKE ALL ON FUNCTION api.share_add(text, uuid, text), api.share_remove(uuid), api.shared_list(), api.shared_item(uuid), api.shared_file(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION api.share_add(text, uuid, text), api.share_remove(uuid) TO board_admin;
+GRANT EXECUTE ON FUNCTION api.shared_list(), api.shared_item(uuid), api.shared_file(uuid, uuid) TO board_anon, board_admin;
+GRANT SELECT ON api.shares TO board_admin;
+GRANT EXECUTE ON FUNCTION board.outsider(), board.share_mine(board.share) TO board_anon, board_admin;
 
 
 -- LIVE PAGES (#65/33/1, guy 12-16: "why the fuck polling queries not performed batches? first one to give something new replies"):

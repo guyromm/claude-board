@@ -23,7 +23,7 @@
 	afterNavigate((n) => { if (n.from?.url?.pathname !== n.to?.url?.pathname) head.title = ''; });
 	const tabTitle = $derived([head.title || sectionTitle(page.url.pathname), 'board'].filter(Boolean).join(' · '));
 
-	const PUBLIC = ['/login'];
+	const PUBLIC = { includes: (p: string) => p === '/login' || /^\/shared(\/|$)/.test(p) }; // /shared: what an outside person was given (#198/2/3)
 	$effect(() => {
 		if (!session.current && !PUBLIC.includes(page.url.pathname)) {
 			goto(`/login?next=${encodeURIComponent(page.url.pathname + page.url.search + page.url.hash)}`, { replace: true });

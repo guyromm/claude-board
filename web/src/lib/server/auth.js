@@ -129,7 +129,7 @@ export async function authenticate(event) {
 /** board (#65/33/1): is this request signed in? Reads only: never refreshes or clears the cookies, so a held request can't race /auth/token. */
 export async function signedIn({ cookies }) {
 	const token = cookies.get(AT), c = token && (await verify(token));
-	return !!c && (env('AUTH_LIVE_CHECK') !== '1' || (await isLive(c.sid)));
+	return !!c && c.role === 'board_admin' && (env('AUTH_LIVE_CHECK') !== '1' || (await isLive(c.sid)));
 }
 
 /** GET /auth/login?next=/path : bounce through auth.webgma.co.il */
@@ -160,4 +160,11 @@ export async function callback({ url, cookies }) {
 export function logout({ cookies }) {
 	clear(cookies);
 	redirect(303, '/');
+}
+
+/** board (#198/2/3): let an outside person's address sign in (role board_anon: signed in, nothing more), or take that back.
+ *  Carries the admin's own token, so auth checks that a person with board_admin asks; the board's secret alone is not enough. */
+export async function outsideAccess(auth, email, remove) {
+	if (auth?.role !== 'board_admin') return { status: 403, body: { error: 'admins only' } };
+	return post('/api/guest_grant', { access_token: auth.token, email, ...(remove ? { remove: true } : {}) }, true);
 }
