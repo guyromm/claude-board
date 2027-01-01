@@ -13,6 +13,7 @@
 	async function signIn(person: string, remove: boolean) {
 		const r = await fetch('/auth/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: person, remove }) });
 		if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? 'the sign-in service did not answer');
+		return (await r.json()).result as string;
 	}
 	async function run(f: () => Promise<void>) {
 		busy = true; error = msg = '';
@@ -22,7 +23,7 @@
 	const add = () => run(async () => {
 		const s = (await api<{ id: string; email: string }>('/rpc/share_add', { body: { person: email, ...(file ? { file } : { doc }) } })).data;
 		email = '';
-		try { await signIn(s.email, false); msg = `${s.email} can open it now. Send them the link below.`; }
+		try { await signIn(s.email, false); msg = `${s.email} can open it by signing in with Google. Send them the link below.`; }
 		catch (e) { throw new Error(`${s.email} is on the list, but can't sign in yet: ${(e as Error).message}. Add them again to retry.`); }
 	});
 	const remove = (s: Share) => run(async () => {
@@ -38,10 +39,10 @@
 	<details class="share" open={list.length > 0}>
 		<summary>Share with someone outside{list.length ? ` (${list.length})` : ''}</summary>
 		<form onsubmit={(e) => { e.preventDefault(); add(); }}>
-			<input type="email" required bind:value={email} placeholder="Their email address" disabled={busy} />
+			<input type="email" required bind:value={email} placeholder="The address they use with Google" disabled={busy} />
 			<button disabled={busy || !email}>Share</button>
 		</form>
-		<p class="muted">They sign in with this address and see only {file ? 'this file' : 'this doc and its attached files, as they are now'}, nothing else of the board.</p>
+		<p class="muted">They sign in with Google, with exactly this address, and see only {file ? 'this file' : 'this doc and its attached files, as they are now'}, nothing else of the board.</p>
 		{#if msg}<p>{msg}</p>{/if}{#if error}<p class="error">{error}</p>{/if}
 		{#each list as s (s.id)}
 			<div class="one"><b>{s.email}</b>

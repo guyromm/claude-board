@@ -9,5 +9,5 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 	const b = await request.json().catch(() => ({}));
 	if (typeof b.email !== 'string') return json({ error: 'email is missing' }, { status: 400 });
 	const r = await outsideAccess(locals.auth, b.email, b.remove === true);
-	return r.status === 200 ? json({ ok: true }) : json({ error: r.body?.error || 'the sign-in service did not answer' }, { status: r.status || 503 });
+	return r.status === 200 ? json({ result: r.body?.result }) : json({ error: r.body?.message || r.body?.error || 'the sign-in service did not answer' }, { status: r.status || 503 });
 };

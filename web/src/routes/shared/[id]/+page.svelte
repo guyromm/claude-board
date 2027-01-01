@@ -40,7 +40,7 @@
 </script>
 
 {#if out}
-	<div class="in"><h1>A page was shared with you</h1><p>Sign in with the address it was shared with.</p><a class="sso" href={signInHref()} data-sveltekit-reload>Sign in</a></div>
+	<div class="in"><h1>A page was shared with you</h1><p>Sign in with Google, with the address it was shared with.</p><a class="sso" href={signInHref()} data-sveltekit-reload>Sign in</a></div>
 {:else if error}<p class="error">{error}</p>
 {:else if !item}<p class="muted">Opening…</p>
 {:else if item.kind === 'file'}<h1>{item.name}</h1><FileView name={item.name} b64={item.b64} plain />
