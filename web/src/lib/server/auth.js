@@ -168,3 +168,9 @@ export async function outsideAccess(auth, email, remove) {
 	if (auth?.role !== 'board_admin') return { status: 403, body: { error: 'admins only' } };
 	return post('/api/guest_grant', { access_token: auth.token, email, ...(remove ? { remove: true } : {}) }, true);
 }
+
+/** board (#198/2/3): people with a sign-in at auth, to suggest while an admin types an address. Same check as above. */
+export async function knownPeople(auth) {
+	if (auth?.role !== 'board_admin') return { status: 403, body: { error: 'admins only' } };
+	return post('/api/people', { access_token: auth.token });
+}

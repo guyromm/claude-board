@@ -5,9 +5,24 @@
 	let { file, doc, version }: { file?: string; doc?: string; version?: number } = $props();
 	type Share = { id: string; email: string; doc_version: number | null; created_at: string; last_opened_at: string | null; opens: number };
 	let list = $state<Share[]>([]);
+	let open = $state(false); // opened once when something is shared already; from then on only by a click
 	let email = $state(''), msg = $state(''), error = $state(''), busy = $state(false), copied = $state('');
 	const load = () => api<Share[]>(`/shares?revoked_at=is.null&${file ? `file_id=eq.${file}` : `doc=eq.${doc}`}&order=created_at&select=id,email,doc_version,created_at,last_opened_at,opens`).then((r) => (list = r.data));
-	$effect(() => { void [file, doc]; if (session.current?.is_admin) load().catch((e) => (error = e.message)); });
+	$effect(() => { void [file, doc]; if (session.current?.is_admin) load().then((l) => { if (l.length) open = true; }).catch((e) => (error = e.message)); });
+	// suggestions: people who have a sign-in at auth, and everyone something was shared with before
+	type Person = { email: string; name?: string };
+	let people = $state.raw<Person[]>([]), asked = false;
+	async function suggest() {
+		if (asked) return;
+		asked = true;
+		const [known, before] = await Promise.all([
+			fetch('/auth/people', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])).catch(() => []) as Promise<Person[]>,
+			api<Person[]>('/shares?select=email&order=email').then((r) => r.data).catch(() => [] as Person[])
+		]);
+		const all = new Map<string, Person>();
+		for (const p of [...before, ...known]) all.set(p.email.toLowerCase(), p);
+		people = [...all.values()].sort((a, b) => (a.name ?? a.email).localeCompare(b.name ?? b.email));
+	}
 	const link = (s: Share) => `${location.origin}/shared/${s.id}`;
 	// the person's sign-in at auth: given with the first share, taken back with the last
 	async function signIn(person: string, remove: boolean) {
@@ -36,10 +51,11 @@
 </script>
 
 {#if session.current?.is_admin}
-	<details class="share" open={list.length > 0}>
+	<details class="share" bind:open>
 		<summary>Share with someone outside{list.length ? ` (${list.length})` : ''}</summary>
 		<form onsubmit={(e) => { e.preventDefault(); add(); }}>
-			<input type="email" required bind:value={email} placeholder="The address they use with Google" disabled={busy} />
+			<input type="email" required list="share-people" autocomplete="off" onfocus={suggest} bind:value={email} placeholder="The address they use with Google" disabled={busy} />
+			<datalist id="share-people">{#each people as p (p.email)}<option value={p.email}>{p.name ?? ''}</option>{/each}</datalist>
 			<button disabled={busy || !email}>Share</button>
 		</form>
 		<p class="muted">They sign in with Google, with exactly this address, and see only {file ? 'this file' : 'this doc and its attached files, as they are now'}, nothing else of the board.</p>
